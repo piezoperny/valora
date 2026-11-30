@@ -13,9 +13,11 @@ import com.piezoperny.valora.sync.SqliteSafetyHelper
 import com.piezoperny.valora.sync.SyncConflictDetector
 import com.piezoperny.valora.sync.SyncResolutionState
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,6 +29,16 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ValoraUnitTests {
+
+    @Before
+    fun setUp() {
+        ValoraDatabase.closeForFileOperation()
+    }
+
+    @After
+    fun tearDown() {
+        ValoraDatabase.closeForFileOperation()
+    }
 
     @Test
     fun `csv export neutralizes spreadsheet formula prefixes`() {
