@@ -29,7 +29,7 @@ object SqliteSafetyHelper {
                 "Invalid SQLite file header"
             }
         }
-        val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
         db.use { sqlite ->
             sqlite.rawQuery("PRAGMA quick_check", null).use { cursor ->
                 require(cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true)) {

@@ -127,9 +127,7 @@ class ValoraUnitTests {
         )
 
         val out = ByteArrayOutputStream()
-        val exportRes = SqliteSafetyHelper.exportDatabaseCopy(context, out)
-        if (exportRes.isFailure) System.err.println("EXPORT_ERR: " + exportRes.exceptionOrNull()?.stackTraceToString())
-        assertTrue(exportRes.isSuccess)
+        SqliteSafetyHelper.exportDatabaseCopy(context, out).getOrThrow()
         val exportedBytes = out.toByteArray()
         assertTrue("exportedBytes=${exportedBytes.size}", exportedBytes.size > 100)
 
@@ -144,12 +142,10 @@ class ValoraUnitTests {
         assertTrue("txsAfterCorrupt=${txsAfterCorrupt.size}", txsAfterCorrupt.any { it.notes == "test_item" })
 
         // Valid restore succeeds
-        val validRes = SqliteSafetyHelper.restoreDatabaseFromStream(
+        SqliteSafetyHelper.restoreDatabaseFromStream(
             context,
             ByteArrayInputStream(exportedBytes)
-        )
-        if (validRes.isFailure) System.err.println("VALID_ERR: " + validRes.exceptionOrNull()?.stackTraceToString())
-        assertTrue(validRes.isSuccess)
+        ).getOrThrow()
     }
 
     @Test
