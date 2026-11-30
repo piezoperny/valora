@@ -61,7 +61,7 @@ abstract class ValoraDatabase : RoomDatabase() {
 
         suspend fun checkpointWal(context: Context) {
             val db = getInstance(context)
-            db.valoraDao().rawQuery(SimpleSQLiteQuery("PRAGMA wal_checkpoint(TRUNCATE)"))
+            db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
         }
 
         fun closeForFileOperation() {
