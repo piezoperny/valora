@@ -128,26 +128,28 @@ class ValoraUnitTests {
 
         val out = ByteArrayOutputStream()
         val exportRes = SqliteSafetyHelper.exportDatabaseCopy(context, out)
-        assertTrue(exportRes.exceptionOrNull()?.stackTraceToString() ?: "", exportRes.isSuccess)
+        if (exportRes.isFailure) System.err.println("EXPORT_ERR: " + exportRes.exceptionOrNull()?.stackTraceToString())
+        assertTrue(exportRes.isSuccess)
         val exportedBytes = out.toByteArray()
-        assertTrue(exportedBytes.size > 100)
+        assertTrue("exportedBytes=${exportedBytes.size}", exportedBytes.size > 100)
 
         // Corrupt restore should fail and keep existing data intact
         val corruptRes = SqliteSafetyHelper.restoreDatabaseFromStream(
             context,
             ByteArrayInputStream("not a sqlite file".toByteArray())
         )
-        assertTrue(corruptRes.isFailure)
+        assertTrue("corruptRes should fail", corruptRes.isFailure)
 
         val txsAfterCorrupt = ValoraDatabase.getInstance(context).valoraDao().getAllTransactions()
-        assertTrue(txsAfterCorrupt.any { it.notes == "test_item" })
+        assertTrue("txsAfterCorrupt=${txsAfterCorrupt.size}", txsAfterCorrupt.any { it.notes == "test_item" })
 
         // Valid restore succeeds
         val validRes = SqliteSafetyHelper.restoreDatabaseFromStream(
             context,
             ByteArrayInputStream(exportedBytes)
         )
-        assertTrue(validRes.exceptionOrNull()?.stackTraceToString() ?: "", validRes.isSuccess)
+        if (validRes.isFailure) System.err.println("VALID_ERR: " + validRes.exceptionOrNull()?.stackTraceToString())
+        assertTrue(validRes.isSuccess)
     }
 
     @Test
