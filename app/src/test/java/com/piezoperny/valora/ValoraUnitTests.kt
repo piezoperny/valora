@@ -128,7 +128,7 @@ class ValoraUnitTests {
 
         val out = ByteArrayOutputStream()
         val exportRes = SqliteSafetyHelper.exportDatabaseCopy(context, out)
-        assertTrue(exportRes.isSuccess)
+        assertTrue(exportRes.exceptionOrNull()?.stackTraceToString() ?: "", exportRes.isSuccess)
         val exportedBytes = out.toByteArray()
         assertTrue(exportedBytes.size > 100)
 
@@ -147,7 +147,7 @@ class ValoraUnitTests {
             context,
             ByteArrayInputStream(exportedBytes)
         )
-        assertTrue(validRes.isSuccess)
+        assertTrue(validRes.exceptionOrNull()?.stackTraceToString() ?: "", validRes.isSuccess)
     }
 
     @Test
