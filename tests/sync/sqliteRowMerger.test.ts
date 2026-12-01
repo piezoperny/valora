@@ -1,4 +1,5 @@
 // @vitest-environment node
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDirectDbClient } from '../../src/db/dbClient';
 import {
@@ -11,13 +12,72 @@ import {
 } from '../../src/sync';
 import type { Transaction } from '../../src/types/models';
 
+const V1_REMOTE_DDL = `
+PRAGMA foreign_keys = ON;
+PRAGMA user_version = 1;
+CREATE TABLE _sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE categories (
+  id TEXT PRIMARY KEY, primary_name TEXT NOT NULL, secondary_name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('expense', 'income')),
+  icon_key TEXT NOT NULL DEFAULT 'category', color_hex TEXT NOT NULL DEFAULT '#9AA5B1',
+  sort_order INTEGER NOT NULL DEFAULT 0, is_archived INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms INTEGER NOT NULL, deleted_at_ms INTEGER DEFAULT NULL,
+  UNIQUE(primary_name, secondary_name)
+);
+CREATE TABLE transactions (
+  id TEXT PRIMARY KEY, date TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('withdrawal', 'deposit')),
+  amount REAL NOT NULL, category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+  primary_category TEXT NOT NULL, secondary_category TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '', created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL, deleted_at_ms INTEGER DEFAULT NULL
+);
+CREATE TABLE accounts (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+  group_type TEXT NOT NULL DEFAULT 'cash_liquidity'
+    CHECK (group_type IN ('cash_liquidity', 'savings', 'cash_on_hand')),
+  country_code TEXT NOT NULL DEFAULT '', currency TEXT NOT NULL DEFAULT 'EUR',
+  sort_order INTEGER NOT NULL DEFAULT 0, is_archived INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms INTEGER NOT NULL, deleted_at_ms INTEGER DEFAULT NULL
+);
+CREATE TABLE etf_holdings (
+  id TEXT PRIMARY KEY, symbol TEXT NOT NULL UNIQUE, quote_ticker TEXT NOT NULL,
+  exchange_label TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '',
+  current_shares REAL NOT NULL DEFAULT 0.0, last_unit_price REAL NOT NULL DEFAULT 0.0,
+  last_price_updated_at TEXT NOT NULL DEFAULT '', ytd_start_price REAL NOT NULL DEFAULT 0.0,
+  sort_order INTEGER NOT NULL DEFAULT 0, is_archived INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms INTEGER NOT NULL, deleted_at_ms INTEGER DEFAULT NULL
+);
+CREATE TABLE monthly_snapshots (
+  id TEXT PRIMARY KEY, year_month TEXT NOT NULL UNIQUE,
+  total_liquidity REAL NOT NULL DEFAULT 0.0, total_stocks REAL NOT NULL DEFAULT 0.0,
+  total_net_worth REAL NOT NULL DEFAULT 0.0, override_income REAL DEFAULT NULL,
+  override_expenses REAL DEFAULT NULL, notes TEXT NOT NULL DEFAULT '',
+  updated_at_ms INTEGER NOT NULL, deleted_at_ms INTEGER DEFAULT NULL
+);
+CREATE TABLE account_snapshots (
+  id TEXT PRIMARY KEY, year_month TEXT NOT NULL REFERENCES monthly_snapshots(year_month) ON DELETE CASCADE,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  balance REAL NOT NULL DEFAULT 0.0, updated_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER DEFAULT NULL, UNIQUE(year_month, account_id)
+);
+CREATE TABLE etf_snapshots (
+  id TEXT PRIMARY KEY, year_month TEXT NOT NULL REFERENCES monthly_snapshots(year_month) ON DELETE CASCADE,
+  holding_id TEXT NOT NULL REFERENCES etf_holdings(id) ON DELETE CASCADE,
+  shares REAL NOT NULL DEFAULT 0.0, unit_price REAL NOT NULL DEFAULT 0.0,
+  total_value REAL NOT NULL DEFAULT 0.0, updated_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER DEFAULT NULL, UNIQUE(year_month, holding_id)
+);
+CREATE TABLE financial_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at_ms INTEGER NOT NULL);
+`;
+
 afterEach(() => {
   setInMemorySession(null);
   vi.restoreAllMocks();
 });
 
-describe('Smart Row-Level SQLite Merge & Sync Engine (WS4)', () => {
-  it('merges Android offline edits (2 coffees + 1 delete) with PC offline edits (monthly snapshot + salary) with zero data loss and recomputed monthly_snapshots', async () => {
+describe('Smart Row-Level SQLite Merge & Sync Engine (M1 v2)', () => {
+  it('merges Android offline edits (2 coffees + 1 delete) with PC offline edits (monthly snapshot + salary) with zero data loss', async () => {
     const base = createDirectDbClient();
     await base.init();
 
@@ -32,13 +92,11 @@ describe('Smart Row-Level SQLite Merge & Sync Engine (WS4)', () => {
       quote_ticker: 'SWRD.AS',
       exchange_label: 'AMS:SWRD',
       name: 'SPDR MSCI World',
-      current_shares: 100,
-      last_unit_price: 45,
-      last_price_updated_at: '2026-11-30',
-      ytd_start_price: 40,
+      asset_class: 'etf',
+      portfolio_group: 'Core Portfolio',
     });
     await base.snapshots.upsertAccountSnapshot('2026-11', account.id, 10000);
-    await base.snapshots.upsertEtfSnapshot('2026-11', etf.id, 100, 45, 4500);
+    await base.snapshots.upsertHoldingSnapshot('2026-11', etf.id, 100, 45);
 
     const toDelete = await base.transactions.create({
       date: '2026-11-29',
@@ -91,14 +149,13 @@ describe('Smart Row-Level SQLite Merge & Sync Engine (WS4)', () => {
       notes: 'December salary',
     });
     await pc.snapshots.upsertAccountSnapshot('2026-12', account.id, 13100);
-    await pc.snapshots.upsertEtfSnapshot('2026-12', etf.id, 100, 47, 4700);
+    await pc.snapshots.upsertHoldingSnapshot('2026-12', etf.id, 100, 47);
 
     // Merge PC into Android
     const pcBytes = await pc.exportDatabaseBytes();
     const result = await mergeRemoteDatabase(android, pcBytes, lastSyncedAtMs);
 
     expect(result.conflicts).toHaveLength(0);
-    expect(result.recomputedMonths).toContain('2026-12');
 
     const activeTxs = await android.transactions.list();
     const activeIds = activeTxs.map((t: Transaction) => t.id);
@@ -108,11 +165,68 @@ describe('Smart Row-Level SQLite Merge & Sync Engine (WS4)', () => {
     expect(activeIds).not.toContain(toDelete.id);
     expect(activeTxs).toHaveLength(3);
 
-    const dec26 = await android.snapshots.getMonthly('2026-12');
-    expect(dec26).not.toBeNull();
-    expect(dec26!.total_liquidity).toBeCloseTo(13100, 2);
-    expect(dec26!.total_stocks).toBeCloseTo(4700, 2);
-    expect(dec26!.total_net_worth).toBeCloseTo(17800, 2);
+    const accSnaps = await android.snapshots.listAccountSnapshots('2026-12');
+    expect(accSnaps).toHaveLength(1);
+    expect(accSnaps[0].balance).toBeCloseTo(13100, 2);
+
+    const holdSnaps = await android.snapshots.listHoldingSnapshots('2026-12');
+    expect(holdSnaps).toHaveLength(1);
+    expect(holdSnaps[0].shares).toBeCloseTo(100, 2);
+    expect(holdSnaps[0].unit_price).toBeCloseTo(47, 2);
+  });
+
+  it('auto-migrates a v1 remote DB before merging into a v2 local DB', async () => {
+    const local = createDirectDbClient();
+    await local.init();
+    await local.transactions.create({
+      date: '2026-12-01',
+      type: 'withdrawal',
+      amount: -12,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Local v2 tx',
+    });
+
+    const sqlite3 = await sqlite3InitModule();
+    const v1Remote = new sqlite3.oo1.DB(':memory:', 'ct');
+    let remoteV1Bytes: Uint8Array;
+    try {
+      v1Remote.exec(V1_REMOTE_DDL);
+      const ts = Date.now() + 5000;
+      v1Remote.exec(`
+        INSERT INTO _sync_meta (key, value) VALUES ('db_instance_id', 'remote-v1');
+        INSERT INTO transactions (id, date, type, amount, category_id, primary_category, secondary_category, notes, created_at_ms, updated_at_ms)
+          VALUES ('rem-tx-1', '2026-12-02', 'deposit', 1200, NULL, 'income', 'salary', 'Remote v1 salary', ${ts}, ${ts});
+        INSERT INTO etf_holdings (id, symbol, quote_ticker, exchange_label, name, current_shares, last_unit_price, last_price_updated_at, ytd_start_price, updated_at_ms)
+          VALUES ('rem-etf-1', 'VWCE', 'VWCE.DE', 'XETRA:VWCE', 'Vanguard FTSE All-World', 10, 120, '2026-12-02', 100, ${ts});
+        INSERT INTO monthly_snapshots (id, year_month, total_liquidity, total_stocks, total_net_worth, notes, updated_at_ms)
+          VALUES ('2026-12', '2026-12', 0, 1200, 1200, 'v1 month', ${ts});
+        INSERT INTO etf_snapshots (id, year_month, holding_id, shares, unit_price, total_value, updated_at_ms)
+          VALUES ('2026-12:rem-etf-1', '2026-12', 'rem-etf-1', 10, 120, 1200, ${ts});
+      `);
+      remoteV1Bytes = new Uint8Array(sqlite3.capi.sqlite3_js_db_export(v1Remote));
+    } finally {
+      v1Remote.close();
+    }
+
+    const res = await mergeRemoteDatabase(local, remoteV1Bytes, 0);
+    expect(res.conflicts).toHaveLength(0);
+    expect(res.insertedCount).toBeGreaterThanOrEqual(4);
+
+    const txs = await local.transactions.list();
+    expect(txs.map((t) => t.notes).sort()).toEqual(['Local v2 tx', 'Remote v1 salary']);
+
+    const holdings = await local.holdings.list();
+    expect(holdings).toHaveLength(1);
+    expect(holdings[0].symbol).toBe('VWCE');
+    expect(JSON.parse(holdings[0].metadata_json).legacyLastUnitPrice).toBe(120);
+
+    const holdSnaps = await local.snapshots.listHoldingSnapshots('2026-12');
+    expect(holdSnaps).toHaveLength(1);
+    expect(holdSnaps[0].shares).toBe(10);
+    expect(holdSnaps[0].unit_price).toBe(120);
+
+    await local.close();
   });
 
   it('flags true same-row conflict and resolves cleanly via local, remote, and both', async () => {

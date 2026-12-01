@@ -1,29 +1,49 @@
 /**
- * Pure TypeScript Financial Analytics Engine for Valora.
+ * Pure TypeScript Financial Analytics Engine for Valora (`src/domain/analytics.ts`).
  *
- * Implements:
- * - Net Worth Timeline (snapshots + transactions + overrides, MoM/YoY, Stocks vs Liquidity, 12M Moving Avg)
+ * Implements Hydrogen Plan §4:
+ * - Net Worth Timeline (multi-asset wealth via `wealth.ts` + cashflow via `ledger.ts` + overrides)
  * - Runway & Burn Rate (12M Moving Avg, 18M non-zero burn avg, runway months, 1Y no-income projection)
- * - Expenses Breakdown (Primary + Secondary categories for YYYY-MM, YYYY, or ALL)
- * - Monthly Category Recap Matrix (Category x Month abs(SUMIFS) grid)
- * - FIRE Calculator (FU Number, FI%, Months Left, FIRE Date, Safe Allowance, Current WR, Years of Expenses)
+ * - Expenses Breakdown (routed through `ledger.ts`: splits, refund linking, exclusions)
+ * - Monthly Category Recap Matrix (routed through `ledger.ts`)
+ * - Multi-Tier FIRE Calculator (Lean 0.75x, Regular 1.0x, Coast, Fat 1.5x),
+ *   Next Milestone (10/25/50/75/100%), On Pace vs 12M Ago, and Honest Compound Projection (5/10/20/30y)
  */
 
+import type { QuoteCacheMap } from '../market/quoteCache';
 import type {
+  Account,
+  AccountSnapshot,
   Category,
+  Holding,
+  HoldingSnapshot,
   MonthlySnapshot,
   Transaction,
 } from '../types/models';
 import { DEFAULT_FINANCIAL_SETTINGS } from '../types/models';
+import { getMonthlyCashflowMap, normalizeLedger } from './ledger';
+import { computeWealthSnapshot } from './wealth';
 
 // ============================================================================
 // Exported Types & Interfaces
 // ============================================================================
 
+export interface WealthTimelineInputs {
+  accounts: readonly Account[];
+  holdings: readonly Holding[];
+  accountSnapshots: readonly AccountSnapshot[];
+  holdingSnapshots: readonly HoldingSnapshot[];
+  quoteCache?: QuoteCacheMap;
+  useQuoteCacheFallback?: boolean;
+}
+
 export interface NetWorthTimelinePoint {
   yearMonth: string; // 'YYYY-MM'
   totalLiquidity: number;
   totalStocks: number;
+  totalOtherAssets: number;
+  totalLiabilities: number;
+  totalAssets: number;
   totalNetWorth: number;
   netWorth: number; // alias of totalNetWorth
   stocksPct: number; // 0..100
@@ -105,6 +125,55 @@ export interface FireSafeAllowance {
   daily: number;
 }
 
+export interface FireTierSummary {
+  tier: 'lean' | 'regular' | 'fat';
+  label: string;
+  multiplier: number;
+  fuNumber: number;
+  progressPct: number;
+  remaining: number;
+  monthsLeft: number | null;
+  fireDate: string | null;
+}
+
+export interface CoastFireSummary {
+  tier: 'coast';
+  label: string;
+  yearsToRetirement: number;
+  annualRealReturn: number;
+  coastNumber: number;
+  isCoastReached: boolean;
+  progressPct: number;
+  remaining: number;
+}
+
+export type FireMilestoneThreshold = 10 | 25 | 50 | 75 | 100;
+
+export interface FireMilestone {
+  thresholdPct: FireMilestoneThreshold;
+  targetAmount: number;
+  remainingAmount: number;
+  isReached: boolean;
+  projectedYearMonth: string | null;
+  projectedLabel: string | null; // e.g. 'Mar 2029'
+}
+
+export interface OnPaceStatus {
+  status: 'ahead' | 'on_pace' | 'behind' | 'insufficient_data';
+  currentNw: number;
+  nw12mAgo: number | null;
+  delta12m: number | null;
+  expectedDelta12m: number | null;
+}
+
+export interface CompoundProjectionHorizon {
+  years: number;
+  months: number;
+  projectedNetWorth: number;
+  totalContributions: number;
+  totalGrowth: number;
+}
+
 export interface FireCalculatorInput {
   currentNw?: number;
   currentNetWorth?: number;
@@ -115,6 +184,10 @@ export interface FireCalculatorInput {
   avgMonthlySavings?: number;
   asOfYearMonth?: string;
   trailingMonths?: number; // default 12
+  annualRealReturn?: number; // default 0.05 (5%)
+  yearsToRetirement?: number; // default 20 (for Coast FIRE)
+  leanMultiplier?: number; // default 0.75
+  fatMultiplier?: number; // default 1.5
 }
 
 export interface FireMetrics {
@@ -126,6 +199,7 @@ export interface FireMetrics {
   fiProgressPct: number; // 0..100+
   remainingToFi: number;
   avgMonthlyNwChange: number;
+  avgMonthlySavings: number;
   monthsLeft: number | null; // null if not progressing toward FI
   fireDate: string | null; // 'YYYY-MM'
   currentSafeAllowance: FireSafeAllowance;
@@ -134,6 +208,18 @@ export interface FireMetrics {
   dailySafeAllowance: number;
   currentWr: number | null; // decimal, yearlyTarget / currentNw
   yearsOfExpenses: number | null; // currentNw / yearlyTarget
+  // v2 Multi-tier FIRE, Milestones, Pace & Honest Compound Projection
+  tiers: {
+    lean: FireTierSummary;
+    regular: FireTierSummary;
+    coast: CoastFireSummary;
+    fat: FireTierSummary;
+  };
+  milestones: FireMilestone[];
+  nextMilestone: FireMilestone | null;
+  onPaceVs12mAgo: OnPaceStatus;
+  annualRealReturn: number;
+  compoundProjection: CompoundProjectionHorizon[];
 }
 
 export interface AnalyticsSettings {
@@ -142,6 +228,21 @@ export interface AnalyticsSettings {
   fireDesiredWr: number;
   runwayBurnWindowMonths: number;
 }
+
+const MONTH_ABBR = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
 
 // ============================================================================
 // Helpers
@@ -193,8 +294,15 @@ export function addMonthsToYearMonth(
   }
   const totalMonths = year * 12 + (month - 1) + deltaMonths;
   const newYear = Math.floor(totalMonths / 12);
-  const newMonth = (totalMonths % 12 + 12) % 12 + 1;
+  const newMonth = ((totalMonths % 12) + 12) % 12 + 1;
   return `${String(newYear).padStart(4, '0')}-${String(newMonth).padStart(2, '0')}`;
+}
+
+export function formatYearMonthLabel(yearMonth: string): string {
+  const [yStr, mStr] = yearMonth.split('-');
+  const m = Number(mStr);
+  if (!Number.isInteger(m) || m < 1 || m > 12) return yearMonth;
+  return `${MONTH_ABBR[m - 1]} ${yStr}`;
 }
 
 function getPreviousYearMonth(yearMonth: string): string {
@@ -206,42 +314,24 @@ function getPreviousYearMonth(yearMonth: string): string {
 // ============================================================================
 
 /**
- * Builds a chronologically sorted Net Worth Timeline by merging `monthly_snapshots`
- * with monthly `transactions` sums (`income`, `expenses`, `savings`, `savingsRatePct`),
- * honoring `override_income` / `override_expenses` when present.
+ * Builds a chronologically sorted Net Worth Timeline by computing monthly multi-asset
+ * wealth from `wealthInputs` (via `wealth.ts`) and monthly cashflow from `transactions`
+ * (via `ledger.ts`), honoring `override_income` / `override_expenses` when present.
  */
 export function buildNetWorthTimeline(
   snapshots: readonly MonthlySnapshot[],
   transactions: readonly Transaction[],
+  wealthInputs?: WealthTimelineInputs,
 ): NetWorthTimelinePoint[] {
   const activeSnapshots = snapshots
     .filter((s) => s.deleted_at_ms === null)
     .slice()
     .sort((a, b) => a.year_month.localeCompare(b.year_month));
 
-  // Group active transactions by YYYY-MM
-  const txByMonth = new Map<string, { income: number; expenses: number }>();
-  for (const tx of transactions) {
-    if (tx.deleted_at_ms !== null) continue;
-    const ym = tx.date.slice(0, 7);
-    let bucket = txByMonth.get(ym);
-    if (!bucket) {
-      bucket = { income: 0, expenses: 0 };
-      txByMonth.set(ym, bucket);
-    }
-    if (tx.type === 'deposit' || tx.amount > 0) {
-      bucket.income += Math.abs(tx.amount);
-    } else if (tx.type === 'withdrawal' || tx.amount < 0) {
-      bucket.expenses += Math.abs(tx.amount);
-    }
-  }
-
-  const snapshotByMonth = new Map<string, MonthlySnapshot>();
-  for (const snap of activeSnapshots) {
-    snapshotByMonth.set(snap.year_month, snap);
-  }
+  const txByMonth = getMonthlyCashflowMap(transactions);
 
   const points: NetWorthTimelinePoint[] = [];
+  const pointByMonth = new Map<string, NetWorthTimelinePoint>();
 
   for (let i = 0; i < activeSnapshots.length; i++) {
     const snap = activeSnapshots[i];
@@ -260,14 +350,36 @@ export function buildNetWorthTimeline(
     const savings = income - expenses;
     const savingsRatePct = income > 0 ? (savings / income) * 100 : 0;
 
-    const totalStocks = snap.total_stocks;
-    const totalLiquidity = snap.total_liquidity;
-    const totalNetWorth = snap.total_net_worth;
+    let totalLiquidity = 0;
+    let totalStocks = 0;
+    let totalOtherAssets = 0;
+    let totalLiabilities = 0;
+    let totalAssets = 0;
+    let totalNetWorth = 0;
 
+    if (wealthInputs) {
+      const w = computeWealthSnapshot({
+        accounts: wealthInputs.accounts,
+        holdings: wealthInputs.holdings,
+        accountSnapshots: wealthInputs.accountSnapshots,
+        holdingSnapshots: wealthInputs.holdingSnapshots,
+        yearMonth: snap.year_month,
+        quoteCache: wealthInputs.quoteCache,
+        useQuoteCacheFallback: wealthInputs.useQuoteCacheFallback,
+      });
+      totalLiquidity = w.totalLiquidity;
+      totalStocks = w.totalHoldings;
+      totalOtherAssets = w.totalOtherAssets;
+      totalLiabilities = w.totalLiabilities;
+      totalAssets = w.totalAssets;
+      totalNetWorth = w.totalNetWorth;
+    }
+
+    const weightDenominator = totalAssets > 0 ? totalAssets : totalNetWorth;
     const stocksPct =
-      totalNetWorth > 0 ? (totalStocks / totalNetWorth) * 100 : 0;
+      weightDenominator > 0 ? (totalStocks / weightDenominator) * 100 : 0;
     const liquidityPct =
-      totalNetWorth > 0 ? (totalLiquidity / totalNetWorth) * 100 : 0;
+      weightDenominator > 0 ? (totalLiquidity / weightDenominator) * 100 : 0;
 
     // MoM change
     const prev = i > 0 ? points[i - 1] : null;
@@ -279,19 +391,19 @@ export function buildNetWorthTimeline(
 
     // YoY change (lookup exact YYYY-MM 12 months prior)
     const prevYearYm = getPreviousYearMonth(snap.year_month);
-    const prevYearSnap = snapshotByMonth.get(prevYearYm) ?? null;
+    const prevYearPoint = pointByMonth.get(prevYearYm) ?? null;
     const yoyChange =
-      prevYearSnap !== null
-        ? totalNetWorth - prevYearSnap.total_net_worth
+      prevYearPoint !== null
+        ? totalNetWorth - prevYearPoint.totalNetWorth
         : null;
     const yoyChangePct =
-      prevYearSnap !== null &&
-      prevYearSnap.total_net_worth !== 0 &&
+      prevYearPoint !== null &&
+      prevYearPoint.totalNetWorth !== 0 &&
       yoyChange !== null
-        ? (yoyChange / Math.abs(prevYearSnap.total_net_worth)) * 100
+        ? (yoyChange / Math.abs(prevYearPoint.totalNetWorth)) * 100
         : null;
 
-    // 12-month trailing moving average of expenses (matching `over time` col F)
+    // 12-month trailing moving average of expenses
     let movingAvg12m: number | null = null;
     if (i >= 11) {
       let sum12 = expenses;
@@ -301,10 +413,13 @@ export function buildNetWorthTimeline(
       movingAvg12m = sum12 / 12;
     }
 
-    points.push({
+    const pt: NetWorthTimelinePoint = {
       yearMonth: snap.year_month,
       totalLiquidity,
       totalStocks,
+      totalOtherAssets,
+      totalLiabilities,
+      totalAssets,
       totalNetWorth,
       netWorth: totalNetWorth,
       stocksPct,
@@ -320,7 +435,10 @@ export function buildNetWorthTimeline(
       movingAvg12m,
       isOverrideIncome,
       isOverrideExpenses,
-    });
+    };
+
+    points.push(pt);
+    pointByMonth.set(snap.year_month, pt);
   }
 
   return points;
@@ -334,7 +452,7 @@ export const computeNetWorthTimeline = buildNetWorthTimeline;
 
 /**
  * Computes 12-month moving average expenses, 18-month non-zero average monthly burn,
- * runway in months, and 12-month future no-income Net Worth projection (`over time` sheet).
+ * runway in months, and 12-month future no-income Net Worth projection.
  */
 export function computeRunwayAndProjection(
   timeline: readonly NetWorthTimelinePoint[],
@@ -371,7 +489,6 @@ export function computeRunwayAndProjection(
     if (idx !== -1) {
       asOfIndex = idx;
     } else {
-      // Find latest point <= asOfYearMonth
       const fallbackIdx = timeline.reduce(
         (best, p, i) => (p.yearMonth <= options.asOfYearMonth! ? i : best),
         -1,
@@ -380,20 +497,11 @@ export function computeRunwayAndProjection(
         asOfIndex = fallbackIdx;
       }
     }
-  } else {
-    // Default to the latest month with non-zero Net Worth if trailing months are empty
-    for (let i = timeline.length - 1; i >= 0; i--) {
-      if (timeline[i].totalNetWorth > 0) {
-        asOfIndex = i;
-        break;
-      }
-    }
   }
 
   const asOfPoint = timeline[asOfIndex];
   const sliceUpToAsOf = timeline.slice(0, asOfIndex + 1);
 
-  // Last N non-zero expense months up to asOf
   const nonZeroExpenses: number[] = [];
   for (let i = sliceUpToAsOf.length - 1; i >= 0; i--) {
     if (sliceUpToAsOf[i].expenses > 0) {
@@ -433,12 +541,13 @@ export function computeRunwayAndProjection(
 export const computeRunwayAndBurn = computeRunwayAndProjection;
 
 // ============================================================================
-// 3. Expenses Breakdown
+// 3. Expenses Breakdown (routed through ledger.ts)
 // ============================================================================
 
 /**
- * Aggregates withdrawal transactions by Primary + Secondary category and percentages
+ * Aggregates net withdrawal expenses by Primary + Secondary category and percentages
  * for a given `'YYYY-MM'`, whole year `'YYYY'`, or `'ALL'`.
+ * Honors split_parent deduplication, refund_of_tx_id netting, and exclude_from_stats.
  */
 export function computeExpensesBreakdown(
   transactions: readonly Transaction[],
@@ -482,21 +591,22 @@ export function computeExpensesBreakdown(
     secondaries: Map<string, SecondaryBucket>;
   }
 
+  const ledger = normalizeLedger(transactions);
   const primaryMap = new Map<string, PrimaryBucket>();
   let totalExpenses = 0;
   let totalCount = 0;
 
-  for (const tx of transactions) {
-    if (tx.deleted_at_ms !== null) continue;
-    if (tx.type !== 'withdrawal' && tx.amount >= 0) continue;
-    if (!matchesPeriod(tx.date)) continue;
+  for (let i = 0; i < ledger.leafEntries.length; i++) {
+    const entry = ledger.leafEntries[i];
+    if (entry.kind !== 'expense') continue;
+    if (!matchesPeriod(entry.tx.date)) continue;
 
-    const magnitude = Math.abs(tx.amount);
-    if (magnitude === 0) continue;
+    const magnitude = entry.netAmount;
+    if (magnitude <= 0) continue;
 
-    const rawPrimary = tx.primary_category.trim() || 'uncategorized';
+    const rawPrimary = entry.tx.primary_category.trim() || 'uncategorized';
     const primaryKey = rawPrimary.toLowerCase();
-    const rawSecondary = tx.secondary_category.trim();
+    const rawSecondary = entry.tx.secondary_category.trim();
     const secondaryKey = rawSecondary.toLowerCase();
 
     totalExpenses += magnitude;
@@ -564,12 +674,12 @@ export function computeExpensesBreakdown(
 }
 
 // ============================================================================
-// 4. Monthly Category Recap Matrix
+// 4. Monthly Category Recap Matrix (routed through ledger.ts)
 // ============================================================================
 
 /**
- * Builds a `Category × Month` 2D grid matching the `monthly recap` sheet:
- * `abs(SUMIFS(transactions.amount, year, month, primary_category))`.
+ * Builds a `Category × Month` 2D grid (`abs(SUMIFS)`), routed through `ledger.ts`
+ * so split parents, refund linking, and stats exclusions are respected.
  */
 export function buildMonthlyRecapMatrix(
   transactions: readonly Transaction[],
@@ -578,7 +688,6 @@ export function buildMonthlyRecapMatrix(
 ): MonthlyRecapMatrix {
   const yearFilter = options?.year?.trim();
 
-  // Collect canonical primary category names (preserving first-seen casing)
   const categoryKeyToName = new Map<string, string>();
   const activeCategories = categories
     .filter((c) => c.deleted_at_ms === null && c.is_archived === 0)
@@ -601,16 +710,16 @@ export function buildMonthlyRecapMatrix(
     }
   }
 
-  // Accumulate signed sums per (categoryKey, yearMonth), then take abs() at the end
+  const ledger = normalizeLedger(transactions);
   const signedSums = new Map<string, Map<string, number>>();
 
-  for (const tx of transactions) {
-    if (tx.deleted_at_ms !== null) continue;
-    const ym = tx.date.slice(0, 7);
+  for (let i = 0; i < ledger.leafEntries.length; i++) {
+    const entry = ledger.leafEntries[i];
+    const ym = entry.yearMonth;
     if (yearFilter && !ym.startsWith(`${yearFilter}-`)) continue;
 
     monthSet.add(ym);
-    const rawCat = tx.primary_category.trim() || 'uncategorized';
+    const rawCat = entry.tx.primary_category.trim() || 'uncategorized';
     const catKey = rawCat.toLowerCase();
     if (!categoryKeyToName.has(catKey)) {
       categoryKeyToName.set(catKey, rawCat);
@@ -621,7 +730,8 @@ export function buildMonthlyRecapMatrix(
       monthMap = new Map();
       signedSums.set(catKey, monthMap);
     }
-    monthMap.set(ym, (monthMap.get(ym) ?? 0) + tx.amount);
+    const signedAmt = entry.kind === 'income' ? entry.netAmount : -entry.netAmount;
+    monthMap.set(ym, (monthMap.get(ym) ?? 0) + signedAmt);
   }
 
   const months = Array.from(monthSet).sort((a, b) => a.localeCompare(b));
@@ -670,15 +780,94 @@ export function buildMonthlyRecapMatrix(
 export const computeMonthlyCategoryRecap = buildMonthlyRecapMatrix;
 
 // ============================================================================
-// 5. FIRE Calculator
+// 5. Multi-Tier FIRE & Honest Compound Projection
 // ============================================================================
 
+export function computeCompoundProjection(input: {
+  currentNw: number;
+  avgMonthlySavings: number;
+  annualRealReturn?: number;
+  horizons?: readonly number[];
+}): CompoundProjectionHorizon[] {
+  const {
+    currentNw,
+    avgMonthlySavings,
+    annualRealReturn = 0.05,
+    horizons = [5, 10, 20, 30],
+  } = input;
+
+  const monthlyRate = annualRealReturn / 12;
+
+  return horizons.map((years) => {
+    const months = Math.max(0, Math.round(years * 12));
+    let projectedNetWorth: number;
+    if (Math.abs(monthlyRate) < 1e-12) {
+      projectedNetWorth = currentNw + avgMonthlySavings * months;
+    } else {
+      const compoundFactor = Math.pow(1 + monthlyRate, months);
+      projectedNetWorth =
+        currentNw * compoundFactor +
+        avgMonthlySavings * ((compoundFactor - 1) / monthlyRate);
+    }
+    const totalContributions = avgMonthlySavings * months;
+    const totalGrowth = projectedNetWorth - currentNw - totalContributions;
+
+    return {
+      years,
+      months,
+      projectedNetWorth,
+      totalContributions,
+      totalGrowth,
+    };
+  });
+}
+
+function buildFireTierSummary(params: {
+  tier: 'lean' | 'regular' | 'fat';
+  label: string;
+  multiplier: number;
+  baseFuNumber: number;
+  currentNw: number;
+  avgMonthlyNwChange: number;
+  baseYearMonth: string;
+}): FireTierSummary {
+  const fuNumber = params.baseFuNumber * params.multiplier;
+  const progressPct = fuNumber > 0 ? (params.currentNw / fuNumber) * 100 : 0;
+  const remaining = Math.max(0, fuNumber - params.currentNw);
+
+  let monthsLeft: number | null = null;
+  if (fuNumber > 0) {
+    if (params.currentNw >= fuNumber) {
+      monthsLeft = 0;
+    } else if (params.avgMonthlyNwChange > 0) {
+      monthsLeft = Math.ceil(remaining / params.avgMonthlyNwChange);
+    }
+  }
+
+  const fireDate =
+    monthsLeft !== null
+      ? addMonthsToYearMonth(params.baseYearMonth, monthsLeft)
+      : null;
+
+  return {
+    tier: params.tier,
+    label: params.label,
+    multiplier: params.multiplier,
+    fuNumber,
+    progressPct,
+    remaining,
+    monthsLeft,
+    fireDate,
+  };
+}
+
 /**
- * Computes FIRE (Financial Independence, Retire Early) metrics matching `FIRE (IDEAL)`
- * FIRE & Safe Withdrawal Rate calculation.
+ * Computes Multi-Tier FIRE (`Lean`, `Regular`, `Coast`, `Fat`),
+ * milestone thresholds (`10%`, `25%`, `50%`, `75%`, `100%`),
+ * `On pace vs 12M ago` status, and Honest Compound Projection (`5/10/20/30` years).
  */
 export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
-  const currentNw = input.currentNw ?? input.currentNetWorth ?? 0;
+  let resolvedCurrentNw = input.currentNw ?? input.currentNetWorth;
   const monthlyTarget =
     input.monthlyTarget ??
     input.monthlyTargetAllowance ??
@@ -686,15 +875,18 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
   const desiredWr =
     input.desiredWr ?? Number(DEFAULT_FINANCIAL_SETTINGS.fire_desired_wr);
   const trailingMonths = Math.max(1, input.trailingMonths ?? 12);
+  const annualRealReturn = input.annualRealReturn ?? 0.05;
+  const yearsToRetirement = Math.max(0, input.yearsToRetirement ?? 20);
+  const leanMultiplier = input.leanMultiplier ?? 0.75;
+  const fatMultiplier = input.fatMultiplier ?? 1.5;
 
   const yearlyTarget = monthlyTarget * 12;
   const fuNumber = desiredWr > 0 ? yearlyTarget / desiredWr : 0;
-  const fiProgressPct = fuNumber > 0 ? (currentNw / fuNumber) * 100 : 0;
-  const remainingToFi = Math.max(0, fuNumber - currentNw);
 
-  // Trailing average monthly NW change (or savings / avgMonthlySavings fallback)
   let avgMonthlyNwChange = input.avgMonthlySavings ?? 0;
+  let avgMonthlySavings = input.avgMonthlySavings ?? 0;
   let anchorYearMonth = input.asOfYearMonth ?? null;
+  let nw12mAgo: number | null = null;
 
   if (input.timeline && input.timeline.length > 0) {
     const timeline = input.timeline;
@@ -703,11 +895,21 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
       : timeline.length - 1;
     const effectiveEndIdx = endIdx >= 0 ? endIdx : timeline.length - 1;
     anchorYearMonth = timeline[effectiveEndIdx].yearMonth;
+    if (resolvedCurrentNw === undefined) {
+      resolvedCurrentNw = timeline[effectiveEndIdx].totalNetWorth;
+    }
 
     const windowSlice = timeline.slice(
       Math.max(0, effectiveEndIdx - trailingMonths + 1),
       effectiveEndIdx + 1,
     );
+
+    if (input.avgMonthlySavings === undefined && windowSlice.length > 0) {
+      avgMonthlySavings =
+        windowSlice.reduce((acc, p) => acc + p.savings, 0) /
+        windowSlice.length;
+    }
+
     const changes = windowSlice
       .map((p) => p.momChange)
       .filter((v): v is number => v !== null);
@@ -716,27 +918,137 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
       avgMonthlyNwChange =
         changes.reduce((acc, v) => acc + v, 0) / changes.length;
     } else if (windowSlice.length > 0) {
-      avgMonthlyNwChange =
-        windowSlice.reduce((acc, p) => acc + p.savings, 0) /
-        windowSlice.length;
+      avgMonthlyNwChange = avgMonthlySavings;
+    }
+
+    const target12mYm = addMonthsToYearMonth(anchorYearMonth, -12);
+    const point12m = timeline.find((p) => p.yearMonth === target12mYm);
+    if (point12m) {
+      nw12mAgo = point12m.totalNetWorth;
     }
   }
 
-  let monthsLeft: number | null = null;
-  if (fuNumber > 0) {
-    if (currentNw >= fuNumber) {
-      monthsLeft = 0;
-    } else if (avgMonthlyNwChange > 0) {
-      monthsLeft = Math.ceil((fuNumber - currentNw) / avgMonthlyNwChange);
+  const currentNw = resolvedCurrentNw ?? 0;
+  const fiProgressPct = fuNumber > 0 ? (currentNw / fuNumber) * 100 : 0;
+  const remainingToFi = Math.max(0, fuNumber - currentNw);
+
+  const baseYm = anchorYearMonth ?? new Date().toISOString().slice(0, 7);
+
+  const regularTier = buildFireTierSummary({
+    tier: 'regular',
+    label: 'Regular FIRE',
+    multiplier: 1.0,
+    baseFuNumber: fuNumber,
+    currentNw,
+    avgMonthlyNwChange,
+    baseYearMonth: baseYm,
+  });
+
+  const leanTier = buildFireTierSummary({
+    tier: 'lean',
+    label: 'Lean FIRE',
+    multiplier: leanMultiplier,
+    baseFuNumber: fuNumber,
+    currentNw,
+    avgMonthlyNwChange,
+    baseYearMonth: baseYm,
+  });
+
+  const fatTier = buildFireTierSummary({
+    tier: 'fat',
+    label: 'Fat FIRE',
+    multiplier: fatMultiplier,
+    baseFuNumber: fuNumber,
+    currentNw,
+    avgMonthlyNwChange,
+    baseYearMonth: baseYm,
+  });
+
+  const coastNumber =
+    fuNumber > 0 && annualRealReturn > -1
+      ? fuNumber / Math.pow(1 + annualRealReturn, yearsToRetirement)
+      : 0;
+  const coastTier: CoastFireSummary = {
+    tier: 'coast',
+    label: 'Coast FIRE',
+    yearsToRetirement,
+    annualRealReturn,
+    coastNumber,
+    isCoastReached: coastNumber > 0 && currentNw >= coastNumber,
+    progressPct: coastNumber > 0 ? (currentNw / coastNumber) * 100 : 0,
+    remaining: Math.max(0, coastNumber - currentNw),
+  };
+
+  const thresholds: readonly FireMilestoneThreshold[] = [10, 25, 50, 75, 100];
+  const milestones: FireMilestone[] = thresholds.map((thresholdPct) => {
+    const targetAmount = fuNumber * (thresholdPct / 100);
+    const remainingAmount = Math.max(0, targetAmount - currentNw);
+    const isReached = fuNumber > 0 && currentNw >= targetAmount;
+
+    let projectedYearMonth: string | null = null;
+    if (fuNumber > 0) {
+      if (isReached) {
+        projectedYearMonth = baseYm;
+      } else if (avgMonthlyNwChange > 0) {
+        const m = Math.ceil(remainingAmount / avgMonthlyNwChange);
+        projectedYearMonth = addMonthsToYearMonth(baseYm, m);
+      }
     }
+
+    return {
+      thresholdPct,
+      targetAmount,
+      remainingAmount,
+      isReached,
+      projectedYearMonth,
+      projectedLabel: projectedYearMonth
+        ? formatYearMonthLabel(projectedYearMonth)
+        : null,
+    };
+  });
+
+  const nextMilestone =
+    fuNumber > 0 ? (milestones.find((m) => !m.isReached) ?? null) : null;
+
+  let onPaceVs12mAgo: OnPaceStatus;
+  if (nw12mAgo === null) {
+    onPaceVs12mAgo = {
+      status: 'insufficient_data',
+      currentNw,
+      nw12mAgo: null,
+      delta12m: null,
+      expectedDelta12m: null,
+    };
+  } else {
+    const delta12m = currentNw - nw12mAgo;
+    const expectedDelta12m = avgMonthlyNwChange * 12;
+    let status: OnPaceStatus['status'] = 'on_pace';
+    if (expectedDelta12m > 0) {
+      if (delta12m > expectedDelta12m * 1.02) {
+        status = 'ahead';
+      } else if (delta12m < expectedDelta12m * 0.98) {
+        status = 'behind';
+      }
+    } else if (delta12m > 0) {
+      status = 'ahead';
+    } else if (delta12m < 0) {
+      status = 'behind';
+    }
+    onPaceVs12mAgo = {
+      status,
+      currentNw,
+      nw12mAgo,
+      delta12m,
+      expectedDelta12m,
+    };
   }
 
-  let fireDate: string | null = null;
-  if (monthsLeft !== null) {
-    const baseYm =
-      anchorYearMonth ?? new Date().toISOString().slice(0, 7);
-    fireDate = addMonthsToYearMonth(baseYm, monthsLeft);
-  }
+  const compoundProjection = computeCompoundProjection({
+    currentNw,
+    avgMonthlySavings,
+    annualRealReturn,
+    horizons: [5, 10, 20, 30],
+  });
 
   const yearlyAllowance = currentNw * desiredWr;
   const monthlyAllowance = yearlyAllowance / 12;
@@ -759,13 +1071,25 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     fiProgressPct,
     remainingToFi,
     avgMonthlyNwChange,
-    monthsLeft,
-    fireDate,
+    avgMonthlySavings,
+    monthsLeft: regularTier.monthsLeft,
+    fireDate: regularTier.fireDate,
     currentSafeAllowance,
     yearlySafeAllowance: yearlyAllowance,
     monthlySafeAllowance: monthlyAllowance,
     dailySafeAllowance: dailyAllowance,
     currentWr,
     yearsOfExpenses,
+    tiers: {
+      lean: leanTier,
+      regular: regularTier,
+      coast: coastTier,
+      fat: fatTier,
+    },
+    milestones,
+    nextMilestone,
+    onPaceVs12mAgo,
+    annualRealReturn,
+    compoundProjection,
   };
 }

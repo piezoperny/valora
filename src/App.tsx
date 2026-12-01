@@ -1,20 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  BarChart3,
-  CheckCircle2,
-  CloudOff,
-  Fingerprint,
-  Home,
-  LayoutGrid,
-  ListOrdered,
-  Monitor,
-  Moon,
-  Plus,
-  RefreshCw,
-  Shield,
-  Sun,
-  WifiOff,
-} from 'lucide-react';
+import { Fingerprint } from 'lucide-react';
+import { createBackupManager } from './backup/backupManager';
+import { createLocalBackupStore } from './backup/localBackupStore';
 import {
   getDbClient,
   OpfsTabLockError,
@@ -25,9 +12,10 @@ import type {
   Account,
   AccountSnapshot,
   Category,
+  CategoryBudget,
   ConflictResolutionChoice,
-  EtfHolding,
-  EtfSnapshot,
+  Holding,
+  HoldingSnapshot,
   MonthlySnapshot,
   RowConflict,
   Transaction,
@@ -35,11 +23,14 @@ import type {
 import {
   BottomSheetOrModal,
   Card,
-  PillBadge,
   ValoraLogo,
   ValoraWordmark,
 } from './components/ui';
 import { PwaUpdateBanner } from './components/ui/PwaUpdateBanner';
+import {
+  AppSidebar,
+  type SidebarSyncPillState,
+} from './components/layout/AppSidebar';
 import {
   AddAccountModal,
   AddEtfModal,
@@ -47,6 +38,7 @@ import {
   QuickAddTransactionModal,
   type AddAccountPayload,
   type AddEtfPayload,
+  type CsvImportRowInput,
   type QuickAddTransactionPayload,
 } from './components/forms';
 import { HomeScreen } from './screens/HomeScreen';
@@ -54,6 +46,11 @@ import { LedgerScreen } from './screens/LedgerScreen';
 import { SnapshotsMatrixScreen } from './screens/SnapshotsMatrixScreen';
 import { InsightsScreen } from './screens/InsightsScreen';
 import { VaultScreen } from './screens/VaultScreen';
+import {
+  getQuoteCache,
+  hydrateQuoteCacheFromLegacyHoldings,
+  type QuoteCacheMap,
+} from './market/quoteCache';
 import {
   getQuoteConfig,
   refreshHoldingsQuotes,
@@ -73,6 +70,7 @@ export type NavTab = 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault';
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 const THEME_STORAGE_KEY = 'valora_theme';
+const PRIVACY_MASK_STORAGE_KEY = 'valora_privacy_mask_v1';
 
 function readStoredTheme(): ThemeMode {
   try {
@@ -82,6 +80,14 @@ function readStoredTheme(): ThemeMode {
     // ignore storage errors
   }
   return 'system';
+}
+
+function readStoredPrivacyMask(): boolean {
+  try {
+    return localStorage.getItem(PRIVACY_MASK_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 function applyThemeToDocument(mode: ThemeMode): void {
@@ -99,94 +105,21 @@ function applyThemeToDocument(mode: ThemeMode): void {
   }
 }
 
-type SyncPillState = 'synced' | 'offline' | 'syncing' | 'reconnect';
-
-const SyncStatusPill: React.FC<{
-  state: SyncPillState;
-  dirtyCount?: number;
-  onClick?: () => void;
-}> = ({ state, dirtyCount = 0, onClick }) => {
-  if (state === 'offline') {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        className="cursor-pointer"
-        data-testid="sync-status-pill"
-      >
-        <PillBadge variant="amber" icon={<WifiOff className="w-3 h-3" />}>
-          Offline{dirtyCount > 0 ? ' · unsaved' : ''}
-        </PillBadge>
-      </button>
-    );
+function createUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
   }
-  if (state === 'syncing') {
-    return (
-      <PillBadge
-        variant="lavender"
-        icon={<RefreshCw className="w-3 h-3 animate-spin" />}
-        data-testid="sync-status-pill"
-      >
-        Syncing…
-      </PillBadge>
-    );
-  }
-  if (state === 'reconnect') {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        className="cursor-pointer"
-        data-testid="sync-status-pill"
-      >
-        <PillBadge variant="coral" icon={<CloudOff className="w-3 h-3" />}>
-          Reconnect Drive
-        </PillBadge>
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={
-        dirtyCount > 0 ? 'Auto-syncs 1 minute after your last edit' : undefined
-      }
-      className="cursor-pointer"
-      data-testid="sync-status-pill"
-    >
-      {dirtyCount > 0 ? (
-        <PillBadge variant="amber" icon={<CheckCircle2 className="w-3 h-3" />}>
-          Synced · pending
-        </PillBadge>
-      ) : (
-        <PillBadge variant="mint" icon={<CheckCircle2 className="w-3 h-3" />}>
-          Synced
-        </PillBadge>
-      )}
-    </button>
-  );
-};
-
-const NAV_ITEMS: { id: NavTab; label: string; icon: React.ReactNode }[] = [
-  { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
-  { id: 'ledger', label: 'Ledger', icon: <ListOrdered className="w-4 h-4" /> },
-  {
-    id: 'snapshots',
-    label: 'Snapshots',
-    icon: <LayoutGrid className="w-4 h-4" />,
-  },
-  {
-    id: 'insights',
-    label: 'Insights',
-    icon: <BarChart3 className="w-4 h-4" />,
-  },
-  { id: 'vault', label: 'Vault', icon: <Shield className="w-4 h-4" /> },
-];
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [theme, setTheme] = useState<ThemeMode>(readStoredTheme);
+  const [privacyMask, setPrivacyMask] = useState<boolean>(readStoredPrivacyMask);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -198,18 +131,33 @@ export function App() {
   const [dbReady, setDbReady] = useState(false);
   const [tabLockError, setTabLockError] = useState<string | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudget[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [holdings, setHoldings] = useState<EtfHolding[]>([]);
+  const [holdings, setHoldings] = useState<Holding[]>([]);
   const [monthlySnapshots, setMonthlySnapshots] = useState<MonthlySnapshot[]>(
     [],
   );
   const [accountSnapshots, setAccountSnapshots] = useState<AccountSnapshot[]>(
     [],
   );
-  const [etfSnapshots, setEtfSnapshots] = useState<EtfSnapshot[]>([]);
+  const [holdingSnapshots, setHoldingSnapshots] = useState<HoldingSnapshot[]>(
+    [],
+  );
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [syncMeta, setSyncMeta] = useState<Record<string, string>>({});
+  const [quoteCache, setQuoteCache] = useState<QuoteCacheMap>(() =>
+    getQuoteCache(),
+  );
+
+  const backupManager = useMemo(
+    () =>
+      createBackupManager({
+        dbClient: getDbClient(),
+        store: createLocalBackupStore(),
+      }),
+    [],
+  );
 
   // Quick-Add / Edit Transaction & Onboarding / Category Modals
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -251,6 +199,18 @@ export function App() {
     return () => mq.removeEventListener('change', listener);
   }, [theme]);
 
+  const togglePrivacyMask = useCallback(() => {
+    setPrivacyMask((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(PRIVACY_MASK_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
   // Online / Offline listeners
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -268,35 +228,112 @@ export function App() {
     const client = getDbClient();
     const [
       cats,
+      budgets,
       txs,
       accs,
-      etfs,
+      holds,
       mSnaps,
       aSnaps,
-      eSnaps,
+      hSnaps,
       allSettings,
       allSyncMeta,
     ] = await Promise.all([
       client.categories.list({ includeArchived: true }),
-      client.transactions.list(),
+      client.categoryBudgets.list(),
+      client.transactions.list({ includeDeleted: true }),
       client.accounts.list({ includeArchived: true }),
       client.holdings.list({ includeArchived: true }),
       client.snapshots.listMonthly(),
       client.snapshots.listAccountSnapshots(),
-      client.snapshots.listEtfSnapshots(),
+      client.snapshots.listHoldingSnapshots(),
       client.settings.getAll(),
       client.syncMeta.getAll(),
     ]);
     setCategories(cats);
+    setCategoryBudgets(budgets);
     setTransactions(txs);
     setAccounts(accs);
-    setHoldings(etfs);
+    setHoldings(holds);
     setMonthlySnapshots(mSnaps);
     setAccountSnapshots(aSnaps);
-    setEtfSnapshots(eSnaps);
+    setHoldingSnapshots(hSnaps);
     setSettings(allSettings);
     setSyncMeta(allSyncMeta);
+    setQuoteCache(hydrateQuoteCacheFromLegacyHoldings(holds));
   }, []);
+
+  // Targeted table reload on mutations
+  const reloadChangedTables = useCallback(
+    async (changedTables: readonly string[]) => {
+      if (
+        !changedTables ||
+        changedTables.length === 0 ||
+        changedTables.includes('*')
+      ) {
+        await loadAllData();
+        return;
+      }
+
+      const unique = new Set(changedTables);
+      const client = getDbClient();
+      const tasks: Promise<void>[] = [];
+
+      if (unique.has('categories')) {
+        tasks.push(
+          client.categories
+            .list({ includeArchived: true })
+            .then(setCategories),
+        );
+      }
+      if (unique.has('category_budgets')) {
+        tasks.push(client.categoryBudgets.list().then(setCategoryBudgets));
+      }
+      if (unique.has('transactions')) {
+        tasks.push(
+          client.transactions
+            .list({ includeDeleted: true })
+            .then(setTransactions),
+        );
+      }
+      if (unique.has('accounts')) {
+        tasks.push(
+          client.accounts.list({ includeArchived: true }).then(setAccounts),
+        );
+      }
+      if (unique.has('holdings')) {
+        tasks.push(
+          client.holdings
+            .list({ includeArchived: true })
+            .then((holds) => {
+              setHoldings(holds);
+              setQuoteCache(hydrateQuoteCacheFromLegacyHoldings(holds));
+            }),
+        );
+      }
+      if (unique.has('monthly_snapshots')) {
+        tasks.push(client.snapshots.listMonthly().then(setMonthlySnapshots));
+      }
+      if (unique.has('account_snapshots')) {
+        tasks.push(
+          client.snapshots.listAccountSnapshots().then(setAccountSnapshots),
+        );
+      }
+      if (unique.has('holding_snapshots')) {
+        tasks.push(
+          client.snapshots.listHoldingSnapshots().then(setHoldingSnapshots),
+        );
+      }
+      if (unique.has('financial_settings')) {
+        tasks.push(client.settings.getAll().then(setSettings));
+      }
+      if (unique.has('_sync_meta')) {
+        tasks.push(client.syncMeta.getAll().then(setSyncMeta));
+      }
+
+      await Promise.all(tasks);
+    },
+    [loadAllData],
+  );
 
   // Initialize DB client, syncOrchestrator & subscribe to mutations
   useEffect(() => {
@@ -323,13 +360,20 @@ export function App() {
         }
       });
 
-    const unsubMutate = client.onMutate(() => {
-      void loadAllData();
+    const unsubMutate = client.onMutate((changedTables) => {
+      void reloadChangedTables(changedTables);
+      if (changedTables.some((t) => t !== '_sync_meta')) {
+        backupManager.notifyMutation();
+      }
     });
     let lastLoadedSyncAt: number | null = null;
     const unsubSync = syncOrchestrator.subscribeSyncState((next) => {
       setSyncState(next);
-      if (next.status === 'SYNCED' && next.lastSyncedAtMs && next.lastSyncedAtMs !== lastLoadedSyncAt) {
+      if (
+        next.status === 'SYNCED' &&
+        next.lastSyncedAtMs &&
+        next.lastSyncedAtMs !== lastLoadedSyncAt
+      ) {
         lastLoadedSyncAt = next.lastSyncedAtMs;
         void loadAllData();
       }
@@ -343,7 +387,13 @@ export function App() {
       unsubMutate();
       unsubSync();
     };
-  }, [loadAllData]);
+  }, [loadAllData, reloadChangedTables, backupManager]);
+
+  // Schedule post-ready GFS backup 3s after DB ready
+  useEffect(() => {
+    if (!dbReady) return;
+    return backupManager.schedulePostReadyBackup(3000);
+  }, [dbReady, backupManager]);
 
   // Desktop keyboard shortcuts: 'N' -> Quick-Add, '/' -> focus Ledger search
   useEffect(() => {
@@ -376,7 +426,7 @@ export function App() {
 
   const currency = settings.currency_symbol || '€';
 
-  const syncPillState: SyncPillState = useMemo(() => {
+  const syncPillState: SidebarSyncPillState = useMemo(() => {
     if (!isOnline || syncState.status === 'OFFLINE') return 'offline';
     if (syncState.status === 'SYNCING') return 'syncing';
     if (
@@ -395,14 +445,8 @@ export function App() {
         'No API key configured. Set a TwelveData or Finnhub key in Vault.',
       );
     }
-    const client = getDbClient();
     const res = await refreshHoldingsQuotes(holdings, cfg);
-    for (const item of res.updated) {
-      await client.holdings.update(item.holdingId, {
-        last_unit_price: item.price,
-        last_price_updated_at: item.updatedAt,
-      });
-    }
+    setQuoteCache(getQuoteCache());
     return res;
   }, [holdings]);
 
@@ -451,16 +495,115 @@ export function App() {
     payload: QuickAddTransactionPayload,
   ) => {
     const client = getDbClient();
+    const isSplit =
+      payload.type === 'split_parent' &&
+      Array.isArray(payload.splits) &&
+      payload.splits.length > 0;
+
     if (payload.id) {
-      await client.transactions.update(payload.id, {
-        date: payload.date,
-        type: payload.type,
-        amount: payload.amount,
-        category_id: payload.category_id,
-        primary_category: payload.primary_category,
-        secondary_category: payload.secondary_category,
-        notes: payload.notes,
-      });
+      const parentId = payload.id;
+      const now = Date.now();
+      const statements: { sql: string; bind: (string | number | null)[] }[] = [
+        {
+          sql: `UPDATE transactions
+                SET date = ?, type = ?, amount = ?, category_id = ?, primary_category = ?, secondary_category = ?, notes = ?, refund_of_tx_id = ?, exclude_from_stats = ?, updated_at_ms = ?
+                WHERE id = ?`,
+          bind: [
+            payload.date,
+            payload.type,
+            payload.amount,
+            payload.category_id,
+            payload.primary_category,
+            payload.secondary_category,
+            payload.notes,
+            payload.refund_of_tx_id ?? null,
+            payload.exclude_from_stats ?? 0,
+            now,
+            parentId,
+          ],
+        },
+        {
+          sql: `DELETE FROM transactions WHERE parent_tx_id = ?`,
+          bind: [parentId],
+        },
+      ];
+
+      if (isSplit && payload.splits) {
+        const childType = payload.amount < 0 ? 'withdrawal' : 'deposit';
+        for (const split of payload.splits) {
+          statements.push({
+            sql: `INSERT INTO transactions
+                  (id, date, type, amount, category_id, primary_category, secondary_category, notes, parent_tx_id, refund_of_tx_id, exclude_from_stats, created_at_ms, updated_at_ms, deleted_at_ms)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)`,
+            bind: [
+              createUuid(),
+              payload.date,
+              childType,
+              split.amount,
+              split.category_id,
+              split.primary_category,
+              split.secondary_category,
+              split.notes,
+              parentId,
+              payload.exclude_from_stats ?? 0,
+              now,
+              now,
+            ],
+          });
+        }
+      }
+
+      await client.executeBatch(statements);
+      await client.syncMeta.setLocalDirty(true);
+    } else if (isSplit && payload.splits) {
+      const parentId = createUuid();
+      const now = Date.now();
+      const childType = payload.amount < 0 ? 'withdrawal' : 'deposit';
+      const statements: { sql: string; bind: (string | number | null)[] }[] = [
+        {
+          sql: `INSERT INTO transactions
+                (id, date, type, amount, category_id, primary_category, secondary_category, notes, parent_tx_id, refund_of_tx_id, exclude_from_stats, created_at_ms, updated_at_ms, deleted_at_ms)
+                VALUES (?, ?, 'split_parent', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL)`,
+          bind: [
+            parentId,
+            payload.date,
+            payload.amount,
+            payload.category_id,
+            payload.primary_category,
+            payload.secondary_category,
+            payload.notes,
+            payload.refund_of_tx_id ?? null,
+            payload.exclude_from_stats ?? 0,
+            now,
+            now,
+          ],
+        },
+      ];
+
+      for (const split of payload.splits) {
+        statements.push({
+          sql: `INSERT INTO transactions
+                (id, date, type, amount, category_id, primary_category, secondary_category, notes, parent_tx_id, refund_of_tx_id, exclude_from_stats, created_at_ms, updated_at_ms, deleted_at_ms)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)`,
+          bind: [
+            createUuid(),
+            payload.date,
+            childType,
+            split.amount,
+            split.category_id,
+            split.primary_category,
+            split.secondary_category,
+            split.notes,
+            parentId,
+            payload.exclude_from_stats ?? 0,
+            now,
+            now,
+          ],
+        });
+      }
+
+      await client.executeBatch(statements);
+      await client.syncMeta.setLocalDirty(true);
     } else {
       await client.transactions.create({
         date: payload.date,
@@ -470,6 +613,9 @@ export function App() {
         primary_category: payload.primary_category,
         secondary_category: payload.secondary_category,
         notes: payload.notes,
+        parent_tx_id: null,
+        refund_of_tx_id: payload.refund_of_tx_id ?? null,
+        exclude_from_stats: payload.exclude_from_stats ?? 0,
       });
     }
   };
@@ -477,6 +623,96 @@ export function App() {
   const handleDeleteTransaction = async (id: string) => {
     const client = getDbClient();
     await client.transactions.softDelete(id);
+  };
+
+  const handleRestoreTransaction = async (id: string) => {
+    const client = getDbClient();
+    await client.transactions.restore(id);
+  };
+
+  const handleHardDeleteTransaction = async (id: string) => {
+    const client = getDbClient();
+    await client.transactions.hardDelete(id);
+  };
+
+  const handleImportCsv = async (rows: CsvImportRowInput[]) => {
+    if (rows.length === 0) return;
+    const client = getDbClient();
+    const now = Date.now();
+    const statements = rows.map((r, idx) => ({
+      sql: `INSERT INTO transactions
+            (id, date, type, amount, category_id, primary_category, secondary_category, notes, parent_tx_id, refund_of_tx_id, exclude_from_stats, created_at_ms, updated_at_ms, deleted_at_ms)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?, NULL)`,
+      bind: [
+        createUuid(),
+        r.date,
+        r.type,
+        r.amount,
+        r.category_id,
+        r.primary_category,
+        r.secondary_category,
+        r.notes,
+        now + idx,
+        now + idx,
+      ],
+    }));
+    await client.executeBatch(statements);
+    await client.syncMeta.setLocalDirty(true);
+  };
+
+  const handleBulkUpdateCategory = async (
+    ids: string[],
+    category: {
+      category_id: string | null;
+      primary_category: string;
+      secondary_category: string;
+    },
+  ) => {
+    if (ids.length === 0) return;
+    const client = getDbClient();
+    const now = Date.now();
+    const statements = ids.map((id) => ({
+      sql: `UPDATE transactions
+            SET category_id = ?, primary_category = ?, secondary_category = ?, updated_at_ms = ?
+            WHERE id = ?`,
+      bind: [
+        category.category_id,
+        category.primary_category,
+        category.secondary_category,
+        now,
+        id,
+      ],
+    }));
+    await client.executeBatch(statements);
+    await client.syncMeta.setLocalDirty(true);
+  };
+
+  const handleBulkToggleExclude = async (ids: string[], exclude: boolean) => {
+    if (ids.length === 0) return;
+    const client = getDbClient();
+    const now = Date.now();
+    const statements = ids.map((id) => ({
+      sql: `UPDATE transactions
+            SET exclude_from_stats = ?, updated_at_ms = ?
+            WHERE id = ?`,
+      bind: [exclude ? 1 : 0, now, id],
+    }));
+    await client.executeBatch(statements);
+    await client.syncMeta.setLocalDirty(true);
+  };
+
+  const handleBulkMoveToTrash = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const client = getDbClient();
+    const now = Date.now();
+    const statements = ids.map((id) => ({
+      sql: `UPDATE transactions
+            SET deleted_at_ms = ?, updated_at_ms = ?
+            WHERE id = ?`,
+      bind: [now, now, id],
+    }));
+    await client.executeBatch(statements);
+    await client.syncMeta.setLocalDirty(true);
   };
 
   const handleSaveAccountSnapshot = async (
@@ -493,16 +729,38 @@ export function App() {
     holdingId: string,
     shares: number,
     unitPrice: number,
-    totalValue?: number,
   ) => {
     const client = getDbClient();
-    await client.snapshots.upsertEtfSnapshot(
+    await client.snapshots.upsertHoldingSnapshot(
       yearMonth,
       holdingId,
       shares,
       unitPrice,
-      totalValue,
     );
+  };
+
+  const handleSaveBatchCheckIn = async (payload: {
+    yearMonth: string;
+    accounts: { accountId: string; balance: number }[];
+    etfs: { holdingId: string; shares: number; unitPrice: number }[];
+  }) => {
+    const client = getDbClient();
+    await client.snapshots.upsertMonthly({ year_month: payload.yearMonth });
+    for (const acc of payload.accounts) {
+      await client.snapshots.upsertAccountSnapshot(
+        payload.yearMonth,
+        acc.accountId,
+        acc.balance,
+      );
+    }
+    for (const etf of payload.etfs) {
+      await client.snapshots.upsertHoldingSnapshot(
+        payload.yearMonth,
+        etf.holdingId,
+        etf.shares,
+        etf.unitPrice,
+      );
+    }
   };
 
   const handleAddAccount = async (payload: AddAccountPayload) => {
@@ -510,8 +768,10 @@ export function App() {
     await client.accounts.create({
       name: payload.name,
       group_type: payload.group_type,
+      is_liability: payload.is_liability,
       country_code: payload.country_code,
       currency: payload.currency,
+      metadata_json: payload.metadata_json,
       sort_order: accounts.length,
     });
   };
@@ -523,10 +783,21 @@ export function App() {
       quote_ticker: payload.quote_ticker,
       exchange_label: payload.exchange_label,
       name: payload.name,
-      current_shares: payload.current_shares,
-      last_unit_price: payload.last_unit_price,
+      asset_class: payload.asset_class,
+      portfolio_group: payload.portfolio_group,
+      currency: payload.currency,
+      metadata_json: payload.metadata_json,
       sort_order: holdings.length,
     });
+  };
+
+  const handleUpsertCategoryBudget = async (input: {
+    primary_category: string;
+    is_watchlisted: number;
+    monthly_budget: number | null;
+  }) => {
+    const client = getDbClient();
+    await client.categoryBudgets.upsert(input);
   };
 
   const handleSaveSetting = async (key: string, value: string) => {
@@ -539,7 +810,6 @@ export function App() {
   ): Promise<Category> => {
     const client = getDbClient();
     const created = await client.categories.create(input);
-    await loadAllData();
     return created;
   };
 
@@ -548,7 +818,6 @@ export function App() {
     await client.categories.update(cat.id, {
       is_archived: cat.is_archived ? 0 : 1,
     });
-    await loadAllData();
   };
 
   const cycleTheme = () => {
@@ -557,8 +826,20 @@ export function App() {
     );
   };
 
-  const ThemeIcon =
-    theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
+  const existingPortfolioGroups = useMemo(
+    () =>
+      Array.from(
+        new Set(holdings.map((h) => h.portfolio_group).filter(Boolean)),
+      ),
+    [holdings],
+  );
+
+  const editingSplits = useMemo(() => {
+    if (!editingTx || editingTx.type !== 'split_parent') return [];
+    return transactions.filter(
+      (t) => t.parent_tx_id === editingTx.id && t.deleted_at_ms === null,
+    );
+  }, [editingTx, transactions]);
 
   if (tabLockError) {
     return (
@@ -633,280 +914,159 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-canvas-light text-ink-light dark:bg-canvas-dark dark:text-ink-dark flex">
-      {/* ===================================================================== */}
-      {/* DESKTOP LEFT NAVIGATION RAIL (>= 1024px)                              */}
-      {/* ===================================================================== */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 border-r border-black/[0.06] dark:border-white/[0.08] bg-surface-light/70 dark:bg-surface-dark/70 backdrop-blur-md sticky top-0 h-screen p-4 justify-between">
-        <div className="space-y-6">
-          <div className="flex items-center justify-between px-2 pt-1">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-2xl bg-sage-mint/15 flex items-center justify-center">
-                <ValoraLogo size={22} />
-              </div>
-              <div>
-                <ValoraWordmark className="text-base block leading-none" />
-                <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
-                  {storageBackend ? `SQLite (${storageBackend})` : 'Loading…'}
-                </span>
-              </div>
-            </div>
+    <div className="min-h-screen bg-canvas-light text-ink-light dark:bg-canvas-dark dark:text-ink-dark">
+      <AppSidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onAddTransaction={() => {
+          setEditingTx(null);
+          setQuickAddOpen(true);
+        }}
+        onAddAccount={() => setAddAccountOpen(true)}
+        onAddHolding={() => setAddEtfOpen(true)}
+        accounts={accounts}
+        holdings={holdings}
+        accountSnapshots={accountSnapshots}
+        holdingSnapshots={holdingSnapshots}
+        currency={currency}
+        privacyMask={privacyMask}
+        onTogglePrivacyMask={togglePrivacyMask}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        syncState={syncPillState}
+        dirtyCount={
+          syncState.pendingChanges || syncMeta.local_dirty === '1' ? 1 : 0
+        }
+        storageBackend={storageBackend}
+      >
+        {!dbReady ? (
+          <div className="py-20 text-center text-sm text-ink-muted-light dark:text-ink-muted-dark">
+            Initializing local SQLite vault…
           </div>
+        ) : (
+          <>
+            {activeTab === 'home' && (
+              <HomeScreen
+                monthlySnapshots={monthlySnapshots}
+                accountSnapshots={accountSnapshots}
+                holdingSnapshots={holdingSnapshots}
+                transactions={transactions}
+                accounts={accounts}
+                holdings={holdings}
+                categories={categories}
+                categoryBudgets={categoryBudgets}
+                settings={settings}
+                privacyMask={privacyMask}
+                onRefreshQuotes={handleRefreshQuotes}
+                onDataReload={loadAllData}
+                onNavigate={setActiveTab}
+                onAddTransaction={() => {
+                  setEditingTx(null);
+                  setQuickAddOpen(true);
+                }}
+                onAddAccount={() => setAddAccountOpen(true)}
+                onAddEtf={() => setAddEtfOpen(true)}
+                onUpsertCategoryBudget={handleUpsertCategoryBudget}
+              />
+            )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setEditingTx(null);
-              setQuickAddOpen(true);
-            }}
-            data-testid="desktop-quick-add-btn"
-            className="w-full flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer shadow-xs"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Plus className="w-4 h-4" />
-              <span>Quick Add</span>
-            </span>
-            <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white/15 dark:bg-black/15 font-mono">
-              N
-            </kbd>
-          </button>
+            {activeTab === 'ledger' && (
+              <LedgerScreen
+                transactions={transactions}
+                categories={categories}
+                currency={currency}
+                privacyMask={privacyMask}
+                searchInputRef={ledgerSearchRef}
+                onAddTransaction={() => {
+                  setEditingTx(null);
+                  setQuickAddOpen(true);
+                }}
+                onEditTransaction={(tx) => {
+                  setEditingTx(tx);
+                  setQuickAddOpen(true);
+                }}
+                onDeleteTransaction={handleDeleteTransaction}
+                onManageCategories={() => setManageCategoriesOpen(true)}
+                onImportCsv={handleImportCsv}
+                onBulkUpdateCategory={handleBulkUpdateCategory}
+                onBulkToggleExclude={handleBulkToggleExclude}
+                onBulkMoveToTrash={handleBulkMoveToTrash}
+                onRestoreTransaction={handleRestoreTransaction}
+                onHardDeleteTransaction={handleHardDeleteTransaction}
+              />
+            )}
 
-          <nav className="space-y-1" aria-label="Main navigation">
-            {NAV_ITEMS.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  data-testid={`nav-${item.id}`}
-                  className={[
-                    'w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium transition-colors cursor-pointer',
-                    active
-                      ? 'bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298]'
-                      : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-ink-light dark:hover:text-ink-dark',
-                  ].join(' ')}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+            {activeTab === 'snapshots' && (
+              <SnapshotsMatrixScreen
+                accounts={accounts}
+                holdings={holdings}
+                monthlySnapshots={monthlySnapshots}
+                accountSnapshots={accountSnapshots}
+                holdingSnapshots={holdingSnapshots}
+                transactions={transactions}
+                currency={currency}
+                onSaveAccountSnapshot={handleSaveAccountSnapshot}
+                onSaveEtfSnapshot={handleSaveEtfSnapshot}
+                onSaveBatchCheckIn={handleSaveBatchCheckIn}
+                onAddAccount={handleAddAccount}
+                onAddEtf={handleAddEtf}
+              />
+            )}
 
-        <div className="space-y-3 pt-4 border-t border-black/[0.05] dark:border-white/[0.06]">
-          <div className="flex items-center justify-between px-1">
-            <SyncStatusPill
-              state={syncPillState}
-              dirtyCount={
-                syncState.pendingChanges || syncMeta.local_dirty === '1' ? 1 : 0
-              }
-              onClick={() => setActiveTab('vault')}
-            />
-            <button
-              type="button"
-              onClick={cycleTheme}
-              aria-label={`Theme: ${theme}`}
-              title={`Theme: ${theme}`}
-              className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
-            >
-              <ThemeIcon className="w-4 h-4" />
-            </button>
-          </div>
-          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark px-1">
-            Shortcuts: <kbd className="font-mono">N</kbd> add ·{' '}
-            <kbd className="font-mono">/</kbd> search
-          </p>
-        </div>
-      </aside>
+            {activeTab === 'insights' && (
+              <InsightsScreen
+                transactions={transactions}
+                categories={categories}
+                monthlySnapshots={monthlySnapshots}
+                settings={settings}
+                onSaveSetting={handleSaveSetting}
+                accounts={accounts}
+                holdings={holdings}
+                accountSnapshots={accountSnapshots}
+                holdingSnapshots={holdingSnapshots}
+                quoteCache={quoteCache}
+                privacyMask={privacyMask}
+              />
+            )}
 
-      {/* ===================================================================== */}
-      {/* MAIN CONTENT AREA                                                     */}
-      {/* ===================================================================== */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Mobile Top Bar (< 1024px) */}
-        <header className="lg:hidden sticky top-0 z-30 bg-canvas-light/85 dark:bg-canvas-dark/85 backdrop-blur-md border-b border-black/[0.05] dark:border-white/[0.06] px-4 py-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-sage-mint/15 flex items-center justify-center">
-              <ValoraLogo size={20} />
-            </div>
-            <ValoraWordmark className="text-base" />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <SyncStatusPill
-              state={syncPillState}
-              dirtyCount={
-                syncState.pendingChanges || syncMeta.local_dirty === '1' ? 1 : 0
-              }
-              onClick={() => setActiveTab('vault')}
-            />
-            <button
-              type="button"
-              onClick={cycleTheme}
-              aria-label={`Theme: ${theme}`}
-              className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
-            >
-              <ThemeIcon className="w-4 h-4" />
-            </button>
-          </div>
-        </header>
-
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 pb-28 lg:pb-8">
-          {!dbReady ? (
-            <div className="py-20 text-center text-sm text-ink-muted-light dark:text-ink-muted-dark">
-              Initializing local SQLite vault…
-            </div>
-          ) : (
-            <>
-              {activeTab === 'home' && (
-                <HomeScreen
-                  monthlySnapshots={monthlySnapshots}
-                  accountSnapshots={accountSnapshots}
-                  transactions={transactions}
-                  accounts={accounts}
-                  holdings={holdings}
-                  settings={settings}
-                  onRefreshQuotes={handleRefreshQuotes}
-                  onDataReload={loadAllData}
-                  onNavigate={setActiveTab}
-                  onAddAccount={() => setAddAccountOpen(true)}
-                  onAddEtf={() => setAddEtfOpen(true)}
-                />
-              )}
-
-              {activeTab === 'ledger' && (
-                <LedgerScreen
-                  transactions={transactions}
-                  categories={categories}
-                  currency={currency}
-                  searchInputRef={ledgerSearchRef}
-                  onAddTransaction={() => {
-                    setEditingTx(null);
-                    setQuickAddOpen(true);
-                  }}
-                  onEditTransaction={(tx) => {
-                    setEditingTx(tx);
-                    setQuickAddOpen(true);
-                  }}
-                  onDeleteTransaction={handleDeleteTransaction}
-                  onManageCategories={() => setManageCategoriesOpen(true)}
-                />
-              )}
-
-              {activeTab === 'snapshots' && (
-                <SnapshotsMatrixScreen
-                  accounts={accounts}
-                  holdings={holdings}
-                  monthlySnapshots={monthlySnapshots}
-                  accountSnapshots={accountSnapshots}
-                  etfSnapshots={etfSnapshots}
-                  transactions={transactions}
-                  currency={currency}
-                  onSaveAccountSnapshot={handleSaveAccountSnapshot}
-                  onSaveEtfSnapshot={handleSaveEtfSnapshot}
-                  onAddAccount={handleAddAccount}
-                  onAddEtf={handleAddEtf}
-                />
-              )}
-
-              {activeTab === 'insights' && (
-                <InsightsScreen
-                  transactions={transactions}
-                  categories={categories}
-                  monthlySnapshots={monthlySnapshots}
-                  settings={settings}
-                  onSaveSetting={handleSaveSetting}
-                  accounts={accounts}
-                  holdings={holdings}
-                  accountSnapshots={accountSnapshots}
-                  etfSnapshots={etfSnapshots}
-                  privacyMask={settings.privacy_mask === '1'}
-                />
-              )}
-
-              {activeTab === 'vault' && (
-                <VaultScreen
-                  storageBackend={storageBackend}
-                  theme={theme}
-                  onThemeChange={setTheme}
-                  settings={settings}
-                  onSaveSetting={handleSaveSetting}
-                  categories={categories}
-                  accounts={accounts}
-                  holdings={holdings}
-                  transactions={transactions}
-                  monthlySnapshots={monthlySnapshots}
-                  accountSnapshots={accountSnapshots}
-                  etfSnapshots={etfSnapshots}
-                  syncState={syncState}
-                  onConnectDrive={(clientId) =>
-                    syncOrchestrator.connectDrive(clientId)
-                  }
-                  onPickDriveFile={async (apiKey) => {
-                    await syncOrchestrator.pickDriveFile({ apiKey, mode: 'file' });
-                  }}
-                  onSyncNow={async () => {
-                    await syncOrchestrator.syncNow();
-                  }}
-                  onOpenConflicts={() => setConflictModalOpen(true)}
-                  onRefreshQuotes={handleRefreshQuotes}
-                  onLockApp={() => {
-                    setPinSessionUnlocked(false);
-                    setPinUnlocked(false);
-                  }}
-                  onDataReload={loadAllData}
-                />
-              )}
-            </>
-          )}
-        </main>
-      </div>
-
-      {/* ===================================================================== */}
-      {/* MOBILE FLOATING M3 EXPRESSIVE BOTTOM PILL + QUICK-ADD FAB (< 1024px)  */}
-      {/* ===================================================================== */}
-      <div className="lg:hidden fixed bottom-4 inset-x-0 z-40 px-4 flex items-center justify-center gap-2.5 pointer-events-none">
-        <nav
-          aria-label="Mobile navigation"
-          className="pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1.5 bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.1] shadow-lg"
-        >
-          {NAV_ITEMS.map((item) => {
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                data-testid={`mobile-nav-${item.id}`}
-                  className={[
-                    'flex flex-col items-center justify-center px-3 py-1.5 rounded-full text-[10px] font-medium transition-colors cursor-pointer',
-                    active
-                      ? 'bg-sage-mint/18 text-[#1F5C42] dark:bg-sage-mint/25 dark:text-[#66C298]'
-                      : 'text-ink-muted-light dark:text-ink-muted-dark',
-                  ].join(' ')}
-                >
-                  {item.icon}
-                  <span className="mt-0.5">{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-        <button
-          type="button"
-          aria-label="Quick Add Transaction"
-          data-testid="mobile-quick-add-fab"
-          onClick={() => {
-            setEditingTx(null);
-            setQuickAddOpen(true);
-          }}
-          className="pointer-events-auto w-13 h-13 rounded-2xl bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
-        >
-          <Plus className="w-6 h-6" />
-        </button>
-      </div>
+            {activeTab === 'vault' && (
+              <VaultScreen
+                storageBackend={storageBackend}
+                theme={theme}
+                onThemeChange={setTheme}
+                settings={settings}
+                onSaveSetting={handleSaveSetting}
+                categories={categories}
+                accounts={accounts}
+                holdings={holdings}
+                transactions={transactions}
+                monthlySnapshots={monthlySnapshots}
+                accountSnapshots={accountSnapshots}
+                holdingSnapshots={holdingSnapshots}
+                quoteCache={quoteCache}
+                syncState={syncState}
+                backupManager={backupManager}
+                onConnectDrive={(clientId) =>
+                  syncOrchestrator.connectDrive(clientId)
+                }
+                onPickDriveFile={async (apiKey) => {
+                  await syncOrchestrator.pickDriveFile({ apiKey, mode: 'file' });
+                }}
+                onSyncNow={async () => {
+                  await syncOrchestrator.syncNow();
+                }}
+                onOpenConflicts={() => setConflictModalOpen(true)}
+                onRefreshQuotes={handleRefreshQuotes}
+                onLockApp={() => {
+                  setPinSessionUnlocked(false);
+                  setPinUnlocked(false);
+                }}
+                onDataReload={loadAllData}
+              />
+            )}
+          </>
+        )}
+      </AppSidebar>
 
       {/* Global Quick-Add / Edit Transaction Modal */}
       <QuickAddTransactionModal
@@ -916,8 +1076,10 @@ export function App() {
           setEditingTx(null);
         }}
         categories={categories}
+        transactions={transactions}
         currency={currency}
         initialTransaction={editingTx}
+        initialSplits={editingSplits}
         onSubmit={handleSubmitTransaction}
         onDelete={handleDeleteTransaction}
         onCreateCategory={handleCreateCategory}
@@ -943,6 +1105,8 @@ export function App() {
       <AddEtfModal
         open={addEtfOpen}
         onClose={() => setAddEtfOpen(false)}
+        defaultCurrency={settings.currency_code || 'EUR'}
+        existingPortfolioGroups={existingPortfolioGroups}
         onSubmit={handleAddEtf}
       />
 

@@ -6,6 +6,7 @@ export interface CashflowBarChartProps {
   timeline: readonly NetWorthTimelinePoint[];
   maxMonths?: number;
   currency?: string;
+  privacyMask?: boolean;
   height?: number;
   className?: string;
 }
@@ -19,6 +20,7 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
   timeline,
   maxMonths = 12,
   currency = '€',
+  privacyMask = false,
   height = 220,
   className = '',
 }) => {
@@ -115,22 +117,37 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
             <span className="font-medium text-ink-muted-light dark:text-ink-muted-dark">
               {activePoint.yearMonth}
             </span>
-            <TabularAmount
-              amount={activePoint.income}
-              currency={currency}
-              decimals={0}
-              className="text-sage-mint font-semibold"
-            />
-            <TabularAmount
-              amount={activePoint.expenses}
-              currency={currency}
-              decimals={0}
-              className="text-coral font-semibold"
-            />
+            {privacyMask ? (
+              <>
+                <span className="text-sage-mint font-semibold">
+                  {currency}••••
+                </span>
+                <span className="text-coral font-semibold">
+                  {currency}••••
+                </span>
+              </>
+            ) : (
+              <>
+                <TabularAmount
+                  amount={activePoint.income}
+                  currency={currency}
+                  decimals={0}
+                  className="text-sage-mint font-semibold"
+                />
+                <TabularAmount
+                  amount={activePoint.expenses}
+                  currency={currency}
+                  decimals={0}
+                  className="text-coral font-semibold"
+                />
+              </>
+            )}
             {activePoint.movingAvg12m !== null ? (
               <span className="text-[#4959B8] dark:text-[#B5C0FF]">
-                Avg {currency}
-                {Math.round(activePoint.movingAvg12m).toLocaleString('en-US')}
+                Avg{' '}
+                {privacyMask
+                  ? `${currency}••••`
+                  : `${currency}${Math.round(activePoint.movingAvg12m).toLocaleString('en-US')}`}
               </span>
             ) : null}
           </div>
@@ -233,7 +250,9 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
           fill="currentColor"
           fillOpacity={0.4}
         >
-          {`${currency}${Math.round(maxVal).toLocaleString('en-US')}`}
+          {privacyMask
+            ? `${currency}••••`
+            : `${currency}${Math.round(maxVal).toLocaleString('en-US')}`}
         </text>
       </svg>
     </div>

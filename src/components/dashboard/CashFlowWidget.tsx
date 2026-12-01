@@ -1,0 +1,201 @@
+import React, { useMemo } from 'react';
+import { addMonthsToYearMonth } from '../../domain/analytics';
+import { normalizeLedger } from '../../domain/ledger';
+import type { Transaction } from '../../types/models';
+import { CashflowTrendChart, type CashflowTrendPoint } from '../charts/CashflowTrendChart';
+import { Card, PillBadge, TabularAmount } from '../ui';
+import type { DashboardPeriod } from './types';
+import { formatPctDelta } from './types';
+
+export interface CashFlowWidgetProps {
+  transactions: readonly Transaction[];
+  period: DashboardPeriod;
+  currency?: string;
+  privacyMask?: boolean;
+}
+
+export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
+  transactions,
+  period,
+  currency = '€',
+  privacyMask = false,
+}) => {
+  const { income, expenses, net, savingsRatePct, pctVsPrev, trendPoints } =
+    useMemo(() => {
+      const ledger = normalizeLedger(transactions);
+
+      let curIncome = 0;
+      let curExpenses = 0;
+      let prevIncome = 0;
+      let prevExpenses = 0;
+
+      if (period.mode === 'month') {
+        const cur = ledger.monthlyTotals.get(period.yearMonth);
+        curIncome = cur?.income ?? 0;
+        curExpenses = cur?.expenses ?? 0;
+        const prevYm = addMonthsToYearMonth(period.yearMonth, -1);
+        const prev = ledger.monthlyTotals.get(prevYm);
+        prevIncome = prev?.income ?? 0;
+        prevExpenses = prev?.expenses ?? 0;
+      } else if (period.mode === 'year') {
+        const prevYear = String(Number(period.year) - 1);
+        for (const [ym, totals] of ledger.monthlyTotals.entries()) {
+          if (ym.startsWith(`${period.year}-`)) {
+            curIncome += totals.income;
+            curExpenses += totals.expenses;
+          } else if (ym.startsWith(`${prevYear}-`)) {
+            prevIncome += totals.income;
+            prevExpenses += totals.expenses;
+          }
+        }
+      } else {
+        for (const totals of ledger.monthlyTotals.values()) {
+          curIncome += totals.income;
+          curExpenses += totals.expenses;
+        }
+      }
+
+      const curNet = curIncome - curExpenses;
+      const prevNet = prevIncome - prevExpenses;
+      const rate = curIncome > 0 ? (curNet / curIncome) * 100 : 0;
+      const deltaPct =
+        period.mode !== 'all' && prevNet !== 0
+          ? ((curNet - prevNet) / Math.abs(prevNet)) * 100
+          : null;
+
+      // Build 6-month trend points ending at period anchor
+      const anchorYm =
+        period.mode === 'month'
+          ? period.yearMonth
+          : period.mode === 'year'
+            ? `${period.year}-12`
+            : Array.from(ledger.monthlyTotals.keys()).sort().pop() ??
+              period.yearMonth;
+
+      const pts: CashflowTrendPoint[] = [];
+      for (let i = 5; i >= 0; i--) {
+        const ym = addMonthsToYearMonth(anchorYm, -i);
+        const t = ledger.monthlyTotals.get(ym) ?? { income: 0, expenses: 0 };
+        const sRate = t.income > 0 ? ((t.income - t.expenses) / t.income) * 100 : 0;
+        pts.push({
+          yearMonth: ym,
+          income: t.income,
+          expenses: t.expenses,
+          savingsRatePct: sRate,
+        });
+      }
+
+      return {
+        income: curIncome,
+        expenses: curExpenses,
+        net: curNet,
+        savingsRatePct: rate,
+        pctVsPrev: deltaPct,
+        trendPoints: pts,
+      };
+    }, [transactions, period]);
+
+  const totalFlow = income + expenses;
+  const incomeWidthPct = totalFlow > 0 ? (income / totalFlow) * 100 : 50;
+
+  return (
+    <Card padding="md" data-testid="widget-cash-flow">
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <div>
+          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+            Cash flow
+          </p>
+          <div className="flex items-baseline gap-2 mt-0.5">
+            {privacyMask ? (
+              <span className="text-2xl font-bold tracking-tight tabular-nums">
+                {currency}••••
+              </span>
+            ) : (
+              <TabularAmount
+                amount={net}
+                currency={currency}
+                showSign
+                colorize
+                decimals={0}
+                className="text-2xl font-bold tracking-tight"
+              />
+            )}
+            {pctVsPrev !== null ? (
+              <PillBadge variant={pctVsPrev >= 0 ? 'mint' : 'coral'} size="sm">
+                <span className="tabular-nums">{formatPctDelta(pctVsPrev)}</span>
+              </PillBadge>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {/* Horizontal proportional Income vs Expenses bar */}
+      <div className="h-2.5 w-full rounded-full bg-coral/75 overflow-hidden flex mb-3">
+        <div
+          className="h-full bg-sage-mint transition-all duration-300"
+          style={{ width: `${incomeWidthPct.toFixed(1)}%` }}
+        />
+      </div>
+
+      {/* Income / Expenses / Saved % tiles */}
+      <div className="grid grid-cols-3 gap-2 mb-4">
+        <div className="rounded-xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/60 px-2.5 py-2">
+          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+            Income
+          </p>
+          {privacyMask ? (
+            <p className="text-xs font-semibold tabular-nums text-sage-mint mt-0.5">
+              {currency}••••
+            </p>
+          ) : (
+            <TabularAmount
+              amount={income}
+              currency={currency}
+              decimals={0}
+              className="text-xs font-semibold text-sage-mint block mt-0.5"
+            />
+          )}
+        </div>
+
+        <div className="rounded-xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/60 px-2.5 py-2">
+          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+            Expenses
+          </p>
+          {privacyMask ? (
+            <p className="text-xs font-semibold tabular-nums text-coral mt-0.5">
+              {currency}••••
+            </p>
+          ) : (
+            <TabularAmount
+              amount={expenses}
+              currency={currency}
+              decimals={0}
+              className="text-xs font-semibold text-coral block mt-0.5"
+            />
+          )}
+        </div>
+
+        <div className="rounded-xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/60 px-2.5 py-2">
+          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+            Saved %
+          </p>
+          <p className="text-xs font-semibold tabular-nums text-ink-light dark:text-ink-dark mt-0.5">
+            {privacyMask ? '••%' : `${savingsRatePct.toFixed(1)}%`}
+          </p>
+        </div>
+      </div>
+
+      <div>
+        <p className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
+          Previous periods trend
+        </p>
+        <CashflowTrendChart
+          points={trendPoints}
+          currency={currency}
+          privacyMask={privacyMask}
+          height={148}
+        />
+      </div>
+    </Card>
+  );
+};

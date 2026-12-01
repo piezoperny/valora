@@ -1,23 +1,44 @@
+/**
+ * Pure TypeScript Portfolio Breakdown (`src/domain/portfolio.ts`).
+ *
+ * Upgraded to Valora v2 `Holding` / `HoldingSnapshot` (zero derived `total_value`,
+ * `current_shares`, or `last_unit_price` columns), delegating multi-asset, liability,
+ * and `quoteCache` math to `src/domain/wealth.ts`.
+ */
+
+import type { QuoteCacheMap } from '../market/quoteCache';
 import type {
   Account,
   AccountSnapshot,
-  EtfHolding,
-  EtfSnapshot,
+  Holding,
+  HoldingSnapshot,
 } from '../types/models';
+import {
+  computeCreditUtilization,
+  computeWealthSnapshot,
+  type AssetClassTotal,
+  type CreditUtilizationSummary,
+  type PortfolioGroupTotal,
+} from './wealth';
 
 export interface ComputePortfolioInput {
   accounts: readonly Account[];
-  holdings: readonly EtfHolding[];
+  holdings: readonly Holding[];
   accountSnapshots: readonly AccountSnapshot[];
-  etfSnapshots: readonly EtfSnapshot[];
+  holdingSnapshots?: readonly HoldingSnapshot[];
+  /** Backward-compatible alias for `holdingSnapshots`. */
+  etfSnapshots?: readonly HoldingSnapshot[];
+  quoteCache?: QuoteCacheMap;
+  useQuoteCacheFallback?: boolean;
 }
 
 export interface EtfPositionSummary {
-  holding: EtfHolding;
+  holding: Holding;
   value: number;
   shares: number;
   unitPrice: number;
   yearMonth: string | null;
+  usedQuoteCache: boolean;
   pctOfEtfs: number;
   pctOfPortfolio: number;
 }
@@ -33,111 +54,89 @@ export interface CashAccountSummary {
 export interface PortfolioBreakdown {
   totalEtfs: number;
   totalCash: number;
-  totalPortfolio: number;
+  totalPortfolio: number; // totalEtfs + totalCash
   etfsPct: number;
   cashPct: number;
   etfPositions: EtfPositionSummary[];
   cashAccounts: CashAccountSummary[];
+  // v2 multi-asset & liability extensions
+  totalOtherAssets: number;
+  totalAssets: number;
+  totalLiabilities: number;
+  totalNetWorth: number;
+  byPortfolioGroup: PortfolioGroupTotal[];
+  byAssetClass: AssetClassTotal[];
+  creditUtilization: CreditUtilizationSummary;
 }
 
 export function computePortfolioBreakdown({
   accounts,
   holdings,
   accountSnapshots,
+  holdingSnapshots,
   etfSnapshots,
+  quoteCache,
+  useQuoteCacheFallback = false,
 }: ComputePortfolioInput): PortfolioBreakdown {
-  const activeHoldings = holdings.filter(
-    (h) => h.deleted_at_ms === null && h.is_archived === 0,
-  );
-  const activeAccounts = accounts.filter(
-    (a) => a.deleted_at_ms === null && a.is_archived === 0,
-  );
+  const resolvedHoldingSnapshots = holdingSnapshots ?? etfSnapshots ?? [];
 
-  // Latest non-deleted ETF snapshot per holding_id by year_month descending
-  const latestEtfSnapByHolding = new Map<string, EtfSnapshot>();
-  for (const snap of etfSnapshots) {
-    if (snap.deleted_at_ms !== null) continue;
-    const prev = latestEtfSnapByHolding.get(snap.holding_id);
-    if (!prev || snap.year_month > prev.year_month) {
-      latestEtfSnapByHolding.set(snap.holding_id, snap);
-    }
-  }
-
-  // Latest non-deleted Account snapshot per account_id by year_month descending
-  const latestAccSnapByAccount = new Map<string, AccountSnapshot>();
-  for (const snap of accountSnapshots) {
-    if (snap.deleted_at_ms !== null) continue;
-    const prev = latestAccSnapByAccount.get(snap.account_id);
-    if (!prev || snap.year_month > prev.year_month) {
-      latestAccSnapByAccount.set(snap.account_id, snap);
-    }
-  }
-
-  const rawEtfPositions = activeHoldings.map((holding) => {
-    const snap = latestEtfSnapByHolding.get(holding.id);
-    if (snap) {
-      const value = Number.isFinite(snap.total_value)
-        ? snap.total_value
-        : snap.shares * snap.unit_price;
-      return {
-        holding,
-        value,
-        shares: snap.shares,
-        unitPrice: snap.unit_price,
-        yearMonth: snap.year_month,
-      };
-    }
-    const shares = holding.current_shares;
-    const unitPrice = holding.last_unit_price;
-    return {
-      holding,
-      value: shares * unitPrice,
-      shares,
-      unitPrice,
-      yearMonth: null,
-    };
+  const wealth = computeWealthSnapshot({
+    accounts,
+    holdings,
+    accountSnapshots,
+    holdingSnapshots: resolvedHoldingSnapshots,
+    quoteCache,
+    useQuoteCacheFallback,
   });
 
-  rawEtfPositions.sort(
-    (a, b) =>
-      b.value - a.value ||
-      a.holding.sort_order - b.holding.sort_order ||
-      a.holding.symbol.localeCompare(b.holding.symbol),
-  );
+  const creditUtilization = computeCreditUtilization(accounts, accountSnapshots);
 
-  const rawCashAccounts = activeAccounts.map((account) => {
-    const snap = latestAccSnapByAccount.get(account.id);
-    return {
-      account,
-      balance: snap ? snap.balance : 0,
-      yearMonth: snap ? snap.year_month : null,
-    };
-  });
-
-  rawCashAccounts.sort(
-    (a, b) =>
-      b.balance - a.balance ||
-      a.account.sort_order - b.account.sort_order ||
-      a.account.name.localeCompare(b.account.name),
-  );
-
-  const totalEtfs = rawEtfPositions.reduce((sum, p) => sum + p.value, 0);
-  const totalCash = rawCashAccounts.reduce((sum, a) => sum + a.balance, 0);
+  const totalEtfs = wealth.totalHoldings;
+  const totalCash = wealth.totalLiquidity;
   const totalPortfolio = totalEtfs + totalCash;
 
   const etfsPct = totalPortfolio > 0 ? (totalEtfs / totalPortfolio) * 100 : 0;
   const cashPct = totalPortfolio > 0 ? (totalCash / totalPortfolio) * 100 : 0;
 
-  const etfPositions: EtfPositionSummary[] = rawEtfPositions.map((p) => ({
-    ...p,
-    pctOfEtfs: totalEtfs > 0 ? (p.value / totalEtfs) * 100 : 0,
-    pctOfPortfolio: totalPortfolio > 0 ? (p.value / totalPortfolio) * 100 : 0,
+  const sortedHoldings = wealth.holdingItems
+    .slice()
+    .sort(
+      (a, b) =>
+        b.value - a.value ||
+        a.holding.sort_order - b.holding.sort_order ||
+        a.holding.symbol.localeCompare(b.holding.symbol),
+    );
+
+  const etfPositions: EtfPositionSummary[] = sortedHoldings.map((item) => ({
+    holding: item.holding,
+    value: item.value,
+    shares: item.shares,
+    unitPrice: item.unitPrice,
+    yearMonth: item.yearMonth,
+    usedQuoteCache: item.usedQuoteCache,
+    pctOfEtfs: totalEtfs > 0 ? (item.value / totalEtfs) * 100 : 0,
+    pctOfPortfolio: totalPortfolio > 0 ? (item.value / totalPortfolio) * 100 : 0,
   }));
 
-  const cashAccounts: CashAccountSummary[] = rawCashAccounts.map((a) => ({
-    ...a,
-    pctOfCash: totalCash > 0 ? (a.balance / totalCash) * 100 : 0,
-    pctOfPortfolio: totalPortfolio > 0 ? (a.balance / totalPortfolio) * 100 : 0,
+  const liquidityAccounts = wealth.accountItems
+    .filter(
+      (item) =>
+        !item.isLiability &&
+        (item.bucket === 'Cash & Bank' || item.bucket === 'Savings'),
+    )
+    .sort(
+      (a, b) =>
+        b.balance - a.balance ||
+        a.account.sort_order - b.account.sort_order ||
+        a.account.name.localeCompare(b.account.name),
+    );
+
+  const cashAccounts: CashAccountSummary[] = liquidityAccounts.map((item) => ({
+    account: item.account,
+    balance: item.balance,
+    yearMonth: item.yearMonth,
+    pctOfCash: totalCash > 0 ? (item.balance / totalCash) * 100 : 0,
+    pctOfPortfolio: totalPortfolio > 0 ? (item.balance / totalPortfolio) * 100 : 0,
   }));
 
   return {
@@ -148,5 +147,12 @@ export function computePortfolioBreakdown({
     cashPct,
     etfPositions,
     cashAccounts,
+    totalOtherAssets: wealth.totalOtherAssets,
+    totalAssets: wealth.totalAssets,
+    totalLiabilities: wealth.totalLiabilities,
+    totalNetWorth: wealth.totalNetWorth,
+    byPortfolioGroup: wealth.byPortfolioGroup,
+    byAssetClass: wealth.byAssetClass,
+    creditUtilization,
   };
 }

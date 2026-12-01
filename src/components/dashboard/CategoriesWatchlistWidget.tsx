@@ -1,0 +1,327 @@
+import React, { useMemo, useState } from 'react';
+import { BookmarkPlus, Pencil, X } from 'lucide-react';
+import { computeCategoriesWatchlist } from '../../domain/paceAndWatchlist';
+import { getDbClient } from '../../db';
+import type { Category, CategoryBudget, Transaction } from '../../types/models';
+import { Sparkline } from '../charts/Sparkline';
+import { Card, TabularAmount } from '../ui';
+import type { DashboardPeriod } from './types';
+import { formatPctDelta } from './types';
+
+export interface CategoriesWatchlistWidgetProps {
+  transactions: readonly Transaction[];
+  categories?: readonly Category[];
+  categoryBudgets?: readonly CategoryBudget[];
+  period: DashboardPeriod;
+  currency?: string;
+  privacyMask?: boolean;
+  onUpsertCategoryBudget?: (input: {
+    primary_category: string;
+    is_watchlisted: number;
+    monthly_budget: number | null;
+  }) => Promise<void> | void;
+  onDataReload?: () => Promise<void> | void;
+}
+
+const EMPTY_CATEGORIES: readonly Category[] = [];
+const EMPTY_CATEGORY_BUDGETS: readonly CategoryBudget[] = [];
+
+export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps> = ({
+  transactions,
+  categories = EMPTY_CATEGORIES,
+  categoryBudgets = EMPTY_CATEGORY_BUDGETS,
+  period,
+  currency = '€',
+  privacyMask = false,
+  onUpsertCategoryBudget,
+  onDataReload,
+}) => {
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [selectedPrimary, setSelectedPrimary] = useState('');
+  const [budgetInput, setBudgetInput] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const now = new Date();
+  const localMonth = String(now.getMonth() + 1).padStart(2, '0');
+  const localYearMonth = `${now.getFullYear()}-${localMonth}`;
+
+  const activeYearMonth =
+    period.mode === 'month'
+      ? period.yearMonth
+      : period.mode === 'year'
+        ? `${period.year}-${localMonth}`
+        : localYearMonth;
+
+  const items = useMemo(
+    () =>
+      computeCategoriesWatchlist(transactions, categoryBudgets, {
+        activeYearMonth,
+        trailingMonths: 6,
+      }),
+    [transactions, categoryBudgets, activeYearMonth],
+  );
+
+  const availablePrimaries = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of categories) {
+      if (c.deleted_at_ms === null && c.is_archived === 0 && c.type === 'expense') {
+        set.add(c.primary_name.trim());
+      }
+    }
+    for (const t of transactions) {
+      if (t.deleted_at_ms === null && t.type === 'withdrawal' && t.primary_category.trim()) {
+        set.add(t.primary_category.trim());
+      }
+    }
+    for (const b of categoryBudgets) {
+      if (b.deleted_at_ms === null && b.primary_category.trim()) {
+        set.add(b.primary_category.trim());
+      }
+    }
+    return Array.from(set).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  }, [categories, transactions, categoryBudgets]);
+
+  const openEditorFor = (primary?: string, currentBudget?: number | null) => {
+    const fallback = primary ?? availablePrimaries[0] ?? 'Groceries';
+    setSelectedPrimary(fallback);
+    setBudgetInput(
+      currentBudget !== null && currentBudget !== undefined
+        ? String(currentBudget)
+        : '',
+    );
+    setEditorOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPrimary.trim()) return;
+    const parsedBudget =
+      budgetInput.trim() === '' ? null : Number(budgetInput.trim());
+    if (parsedBudget !== null && (!Number.isFinite(parsedBudget) || parsedBudget < 0)) {
+      return;
+    }
+
+    try {
+      setSaving(true);
+      const payload = {
+        primary_category: selectedPrimary.trim(),
+        is_watchlisted: 1,
+        monthly_budget: parsedBudget,
+      };
+      if (onUpsertCategoryBudget) {
+        await onUpsertCategoryBudget(payload);
+      } else {
+        await getDbClient().categoryBudgets.upsert(payload);
+        await onDataReload?.();
+      }
+      setEditorOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveWatch = async (primaryCategory: string, monthlyBudget: number | null) => {
+    const payload = {
+      primary_category: primaryCategory,
+      is_watchlisted: 0,
+      monthly_budget: monthlyBudget,
+    };
+    if (onUpsertCategoryBudget) {
+      await onUpsertCategoryBudget(payload);
+    } else {
+      await getDbClient().categoryBudgets.upsert(payload);
+      await onDataReload?.();
+    }
+  };
+
+  return (
+    <Card padding="md" data-testid="widget-categories-watchlist">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div>
+          <h3 className="text-sm font-semibold text-ink-light dark:text-ink-dark">
+            Categories watchlist
+          </h3>
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            6-month trend & monthly budget caps ({activeYearMonth})
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openEditorFor()}
+          data-testid="watch-category-btn"
+          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 cursor-pointer"
+        >
+          <BookmarkPlus className="w-3.5 h-3.5" />
+          <span>Watch category</span>
+        </button>
+      </div>
+
+      {editorOpen ? (
+        <form
+          onSubmit={handleSave}
+          className="mb-3 rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-surface-muted-light/60 dark:bg-surface-muted-dark/50 p-3 space-y-2.5"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold">Watchlist & budget</span>
+            <button
+              type="button"
+              onClick={() => setEditorOpen(false)}
+              className="p-1 rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {availablePrimaries.length > 0 ? (
+              <select
+                value={selectedPrimary}
+                onChange={(e) => setSelectedPrimary(e.target.value)}
+                className="rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]"
+              >
+                {availablePrimaries.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={selectedPrimary}
+                onChange={(e) => setSelectedPrimary(e.target.value)}
+                placeholder="Category name"
+                className="rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]"
+              />
+            )}
+
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={budgetInput}
+              onChange={(e) => setBudgetInput(e.target.value)}
+              placeholder={`Monthly budget (${currency}, optional)`}
+              className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-3 py-1.5 rounded-full text-xs font-semibold bg-pine text-white hover:bg-pine-deep cursor-pointer disabled:opacity-50"
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {items.length === 0 ? (
+        <div className="py-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+          Pin key categories to track 6-month sparklines and monthly budget caps.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {items.map((item) => {
+            const pct = item.budgetProgressPct ?? 0;
+            const overBudget = item.budgetRatio !== null && item.budgetRatio > 1;
+            return (
+              <div
+                key={item.budget.id}
+                className="rounded-2xl border border-black/[0.05] dark:border-white/[0.07] p-2.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold capitalize truncate">
+                        {item.primaryCategory}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openEditorFor(item.primaryCategory, item.monthlyBudget)
+                        }
+                        aria-label={`Edit ${item.primaryCategory} budget`}
+                        className="p-0.5 rounded hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleRemoveWatch(
+                            item.primaryCategory,
+                            item.monthlyBudget,
+                          )
+                        }
+                        aria-label={`Unwatch ${item.primaryCategory}`}
+                        className="p-0.5 rounded hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                      {item.pctVsPreviousPeriod !== null
+                        ? `${formatPctDelta(item.pctVsPreviousPeriod)} vs prev`
+                        : 'No prior month'}
+                    </p>
+                  </div>
+
+                  <Sparkline
+                    values={item.sparklineValues}
+                    width={76}
+                    height={24}
+                    color={overBudget ? '#E57373' : '#2D7A59'}
+                  />
+
+                  <div className="text-right shrink-0">
+                    {privacyMask ? (
+                      <span className="text-xs font-semibold tabular-nums">
+                        {currency}••••
+                      </span>
+                    ) : (
+                      <TabularAmount
+                        amount={item.currentPeriodSpend}
+                        currency={currency}
+                        decimals={0}
+                        className="text-xs font-semibold"
+                      />
+                    )}
+                    {item.monthlyBudget !== null ? (
+                      <p className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                        of{' '}
+                        {privacyMask ? (
+                          `${currency}••••`
+                        ) : (
+                          <TabularAmount
+                            amount={item.monthlyBudget}
+                            currency={currency}
+                            decimals={0}
+                            className="font-normal"
+                          />
+                        )}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+
+                {item.monthlyBudget !== null && item.monthlyBudget > 0 ? (
+                  <div className="h-1.5 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden">
+                    <div
+                      className={[
+                        'h-full rounded-full transition-all',
+                        overBudget ? 'bg-coral' : 'bg-sage-mint',
+                      ].join(' ')}
+                      style={{ width: `${Math.min(100, pct).toFixed(1)}%` }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+};

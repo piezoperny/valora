@@ -4,109 +4,24 @@ import type { SqlStatement } from '../db/rpcTypes';
 import type { RowConflict, SyncableTableName } from '../types/models';
 
 /**
- * Foreign-key-safe merge order for all 7 syncable entity tables + `financial_settings`.
+ * Foreign-key-safe merge order for all 9 syncable v2 entity tables + `financial_settings`.
  */
 export const SYNCABLE_TABLES: readonly SyncableTableName[] = [
   'categories',
+  'category_budgets',
   'accounts',
-  'etf_holdings',
+  'holdings',
   'monthly_snapshots',
   'account_snapshots',
-  'etf_snapshots',
+  'holding_snapshots',
   'transactions',
   'financial_settings',
 ] as const;
-
-const TABLE_COLUMNS: Record<SyncableTableName, readonly string[]> = {
-  categories: [
-    'id',
-    'primary_name',
-    'secondary_name',
-    'type',
-    'icon_key',
-    'color_hex',
-    'sort_order',
-    'is_archived',
-    'updated_at_ms',
-    'deleted_at_ms',
-  ],
-  accounts: [
-    'id',
-    'name',
-    'group_type',
-    'country_code',
-    'currency',
-    'sort_order',
-    'is_archived',
-    'updated_at_ms',
-    'deleted_at_ms',
-  ],
-  etf_holdings: [
-    'id',
-    'symbol',
-    'quote_ticker',
-    'exchange_label',
-    'name',
-    'current_shares',
-    'last_unit_price',
-    'last_price_updated_at',
-    'ytd_start_price',
-    'sort_order',
-    'is_archived',
-    'updated_at_ms',
-    'deleted_at_ms',
-  ],
-  monthly_snapshots: [
-    'id',
-    'year_month',
-    'total_liquidity',
-    'total_stocks',
-    'total_net_worth',
-    'override_income',
-    'override_expenses',
-    'notes',
-    'updated_at_ms',
-    'deleted_at_ms',
-  ],
-  account_snapshots: [
-    'id',
-    'year_month',
-    'account_id',
-    'balance',
-    'updated_at_ms',
-    'deleted_at_ms',
-  ],
-  etf_snapshots: [
-    'id',
-    'year_month',
-    'holding_id',
-    'shares',
-    'unit_price',
-    'total_value',
-    'updated_at_ms',
-    'deleted_at_ms',
-  ],
-  transactions: [
-    'id',
-    'date',
-    'type',
-    'amount',
-    'category_id',
-    'primary_category',
-    'secondary_category',
-    'notes',
-    'created_at_ms',
-    'updated_at_ms',
-    'deleted_at_ms',
-  ],
-  financial_settings: ['key', 'value', 'updated_at_ms'],
-};
 
 export interface MergeResult {
   insertedCount: number;
   updatedCount: number;
   conflicts: RowConflict[];
-  recomputedMonths: string[];
 }
 
 function getPrimaryKeyColumn(table: SyncableTableName): string {
@@ -128,11 +43,10 @@ function normalizeValue(val: unknown): SqlValue {
 }
 
 function payloadsEqual(
-  table: SyncableTableName,
+  cols: readonly string[],
   a: Record<string, unknown>,
   b: Record<string, unknown>,
 ): boolean {
-  const cols = TABLE_COLUMNS[table];
   for (const col of cols) {
     if (col === 'updated_at_ms') continue;
     const va = normalizeValue(a[col]);
@@ -146,9 +60,9 @@ function payloadsEqual(
 
 function buildUpsertStatement(
   table: SyncableTableName,
+  cols: readonly string[],
   row: Record<string, unknown>,
 ): SqlStatement {
-  const cols = TABLE_COLUMNS[table];
   const pk = getPrimaryKeyColumn(table);
   const placeholders = cols.map(() => '?').join(', ');
   const updateAssignments = cols
@@ -159,6 +73,21 @@ function buildUpsertStatement(
   const sql = `INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${placeholders}) ON CONFLICT("${pk}") DO UPDATE SET ${updateAssignments}`;
   const bind = cols.map((c) => normalizeValue(row[c]));
   return { sql, bind };
+}
+
+function intersectColumns(
+  localCols: readonly string[],
+  remoteRow: Record<string, unknown>,
+): string[] {
+  return localCols.filter((c) => Object.prototype.hasOwnProperty.call(remoteRow, c));
+}
+
+async function getLocalTableColumns(
+  localClient: ValoraDbClient,
+  table: SyncableTableName,
+): Promise<string[]> {
+  const info = await localClient.query<{ name: string }>(`PRAGMA table_info("${table}")`);
+  return info.map((col) => String(col.name));
 }
 
 function generateUuidV4(): string {
@@ -180,33 +109,35 @@ function generateUuidV4(): string {
 }
 
 /**
- * Merges an incoming remote `valora.db` byte image into the local database
+ * Merges an incoming remote `valora.db` byte image (v1 or v2) into the local database
  * using row-level `(id, updated_at_ms, deleted_at_ms)` semantics.
  *
  * - Validates and `ATTACH`es the remote DB via `localClient.readRemoteTables`
- *   before performing any local mutation (corrupt remote bytes abort cleanly).
+ *   (auto-migrating v1 remote DBs to v2 on the temporary attached copy)
+ *   before performing any local mutation.
+ * - Computes column intersections dynamically via `PRAGMA table_info` so unknown
+ *   future columns in a newer schema version never crash row merging.
  * - Applies non-conflicting inserts/updates in a single atomic batch.
  * - Emits `RowConflict` items when both sides modified the same row after
  *   `lastSyncedAtMs` with different payload values.
- * - Recomputes `monthly_snapshots` totals for all affected months.
  */
 export async function mergeRemoteDatabase(
   localClient: ValoraDbClient,
   remoteBytes: Uint8Array,
   lastSyncedAtMs: number,
 ): Promise<MergeResult> {
-  // 1. Integrity gate + ATTACH remote DB in SQLite-WASM
+  // 1. Integrity gate + ATTACH remote DB (with v1->v2 auto-migration) in SQLite-WASM
   const remoteTables = await localClient.readRemoteTables(remoteBytes, [...SYNCABLE_TABLES]);
 
   const statements: SqlStatement[] = [];
   const conflicts: RowConflict[] = [];
-  const affectedMonths = new Set<string>();
   let insertedCount = 0;
   let updatedCount = 0;
 
   // 2. Compare each table in FK-safe order
   for (const table of SYNCABLE_TABLES) {
     const pk = getPrimaryKeyColumn(table);
+    const localCols = await getLocalTableColumns(localClient, table);
     const localRows = await localClient.query<Record<string, SqlValue>>(
       `SELECT * FROM "${table}"`,
     );
@@ -218,6 +149,9 @@ export async function mergeRemoteDatabase(
     }
 
     for (const remoteRow of remoteRows) {
+      const sharedCols = intersectColumns(localCols, remoteRow);
+      if (sharedCols.length === 0) continue;
+
       const rowId = String(remoteRow[pk]);
       const remoteUpdatedAt = Number(remoteRow.updated_at_ms ?? 0);
       const localRow = localById.get(rowId);
@@ -225,16 +159,8 @@ export async function mergeRemoteDatabase(
       if (!localRow) {
         // Exists on remote only -> insert if modified since last sync (or initial merge)
         if (lastSyncedAtMs === 0 || remoteUpdatedAt > lastSyncedAtMs) {
-          statements.push(buildUpsertStatement(table, remoteRow));
+          statements.push(buildUpsertStatement(table, sharedCols, remoteRow));
           insertedCount++;
-          if (
-            (table === 'account_snapshots' ||
-              table === 'etf_snapshots' ||
-              table === 'monthly_snapshots') &&
-            typeof remoteRow.year_month === 'string'
-          ) {
-            affectedMonths.add(remoteRow.year_month);
-          }
         }
         continue;
       }
@@ -243,22 +169,14 @@ export async function mergeRemoteDatabase(
       const localModified = localUpdatedAt > lastSyncedAtMs;
       const remoteModified = remoteUpdatedAt > lastSyncedAtMs;
 
-      if (payloadsEqual(table, localRow, remoteRow)) {
+      if (payloadsEqual(sharedCols, localRow, remoteRow)) {
         // Identical payloads: no conflict even if both timestamps advanced
         continue;
       }
 
       if (remoteModified && !localModified) {
-        statements.push(buildUpsertStatement(table, remoteRow));
+        statements.push(buildUpsertStatement(table, sharedCols, remoteRow));
         updatedCount++;
-        if (
-          (table === 'account_snapshots' ||
-            table === 'etf_snapshots' ||
-            table === 'monthly_snapshots') &&
-          typeof remoteRow.year_month === 'string'
-        ) {
-          affectedMonths.add(remoteRow.year_month);
-        }
       } else if (localModified && !remoteModified) {
         // Local is newer; keep local row
         continue;
@@ -281,24 +199,15 @@ export async function mergeRemoteDatabase(
     await localClient.executeBatch(statements);
   }
 
-  // 4. Recompute monthly_snapshots totals from merged account_snapshots & etf_snapshots
-  const recomputedMonths: string[] = [];
-  for (const ym of affectedMonths) {
-    await localClient.snapshots.recomputeMonthlyTotals(ym);
-    recomputedMonths.push(ym);
-  }
-
   return {
     insertedCount,
     updatedCount,
     conflicts,
-    recomputedMonths,
   };
 }
 
 /**
- * Applies user-selected conflict resolutions (`local`, `remote`, or `both` for transactions)
- * and recomputes affected `monthly_snapshots` totals.
+ * Applies user-selected conflict resolutions (`local`, `remote`, or `both` for transactions).
  */
 export async function applyConflictResolutions(
   localClient: ValoraDbClient,
@@ -307,7 +216,16 @@ export async function applyConflictResolutions(
   if (resolutions.length === 0) return;
 
   const statements: SqlStatement[] = [];
-  const affectedMonths = new Set<string>();
+  const colCache = new Map<SyncableTableName, string[]>();
+
+  async function getCols(table: SyncableTableName): Promise<string[]> {
+    let cols = colCache.get(table);
+    if (!cols) {
+      cols = await getLocalTableColumns(localClient, table);
+      colCache.set(table, cols);
+    }
+    return cols;
+  }
 
   for (const conflict of resolutions) {
     const choice = conflict.resolution ?? 'local';
@@ -315,16 +233,12 @@ export async function applyConflictResolutions(
       continue;
     }
 
+    const localCols = await getCols(conflict.table);
+    const sharedCols = intersectColumns(localCols, conflict.remoteRow);
+    if (sharedCols.length === 0) continue;
+
     if (choice === 'remote') {
-      statements.push(buildUpsertStatement(conflict.table, conflict.remoteRow));
-      if (
-        (conflict.table === 'account_snapshots' ||
-          conflict.table === 'etf_snapshots' ||
-          conflict.table === 'monthly_snapshots') &&
-        typeof conflict.remoteRow.year_month === 'string'
-      ) {
-        affectedMonths.add(conflict.remoteRow.year_month);
-      }
+      statements.push(buildUpsertStatement(conflict.table, sharedCols, conflict.remoteRow));
       continue;
     }
 
@@ -335,7 +249,7 @@ export async function applyConflictResolutions(
           id: generateUuidV4(),
           updated_at_ms: Date.now(),
         };
-        statements.push(buildUpsertStatement('transactions', duplicateRemote));
+        statements.push(buildUpsertStatement('transactions', sharedCols, duplicateRemote));
       } else {
         // For non-transaction tables with unique constraints, keep local to preserve integrity
         continue;
@@ -345,10 +259,6 @@ export async function applyConflictResolutions(
 
   if (statements.length > 0) {
     await localClient.executeBatch(statements);
-  }
-
-  for (const ym of affectedMonths) {
-    await localClient.snapshots.recomputeMonthlyTotals(ym);
   }
 
   await localClient.syncMeta.setLocalDirty(true);

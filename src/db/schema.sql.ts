@@ -1,8 +1,8 @@
 import { DEFAULT_FINANCIAL_SETTINGS, type CategoryType } from '../types/models';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
-export const REQUIRED_TABLES = [
+export const V1_REQUIRED_TABLES = [
   '_sync_meta',
   'categories',
   'transactions',
@@ -14,28 +14,41 @@ export const REQUIRED_TABLES = [
   'financial_settings',
 ] as const;
 
+export const REQUIRED_TABLES = [
+  '_sync_meta',
+  'categories',
+  'category_budgets',
+  'transactions',
+  'accounts',
+  'holdings',
+  'monthly_snapshots',
+  'account_snapshots',
+  'holding_snapshots',
+  'financial_settings',
+] as const;
+
 export type RequiredTableName = (typeof REQUIRED_TABLES)[number];
 
 /**
- * Canonical SQLite DDL for Valora (`valora.db`, schema_version = 1).
- * Matches `valora_hydrogen_plan.md` §2 1:1.
+ * Canonical SQLite DDL for Valora (`valora.db`, schema_version = 2).
+ * Matches `valora_v2_hydrogen_plan.md` §2.1 1:1.
  */
 export const SCHEMA_DDL = `
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 
--- 1. Sync & Database Metadata
+-- 1. Sync & Database Metadata (local state; not row-merged)
 CREATE TABLE IF NOT EXISTS _sync_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
 
--- 2. Two-Level Categories (seeded with default categories)
+-- 2. Two-Level Categories
 CREATE TABLE IF NOT EXISTS categories (
     id TEXT PRIMARY KEY,
     primary_name TEXT NOT NULL,
     secondary_name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('expense', 'income')),
+    type TEXT NOT NULL DEFAULT 'expense',
     icon_key TEXT NOT NULL DEFAULT 'category',
     color_hex TEXT NOT NULL DEFAULT '#9AA5B1',
     sort_order INTEGER NOT NULL DEFAULT 0,
@@ -45,61 +58,75 @@ CREATE TABLE IF NOT EXISTS categories (
     UNIQUE(primary_name, secondary_name)
 );
 
--- 3. Transactions (Withdrawals & Deposits; independent of bank accounts)
+-- 3. Category Watchlist & Monthly Budgets
+CREATE TABLE IF NOT EXISTS category_budgets (
+    id TEXT PRIMARY KEY,
+    primary_category TEXT NOT NULL UNIQUE,
+    is_watchlisted INTEGER NOT NULL DEFAULT 0,
+    monthly_budget REAL DEFAULT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms INTEGER NOT NULL,
+    deleted_at_ms INTEGER DEFAULT NULL
+);
+
+-- 4. Cashflow Transactions (strictly decoupled from accounts)
 CREATE TABLE IF NOT EXISTS transactions (
     id TEXT PRIMARY KEY,
     date TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('withdrawal', 'deposit')),
+    type TEXT NOT NULL,
     amount REAL NOT NULL,
     category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
     primary_category TEXT NOT NULL,
     secondary_category TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
+    parent_tx_id TEXT DEFAULT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    refund_of_tx_id TEXT DEFAULT NULL REFERENCES transactions(id) ON DELETE SET NULL,
+    exclude_from_stats INTEGER NOT NULL DEFAULT 0,
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL,
     deleted_at_ms INTEGER DEFAULT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date) WHERE deleted_at_ms IS NULL;
-CREATE INDEX IF NOT EXISTS idx_tx_primary ON transactions(primary_category) WHERE deleted_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_cat_date ON transactions(primary_category, date) WHERE deleted_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_parent ON transactions(parent_tx_id) WHERE parent_tx_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_refund ON transactions(refund_of_tx_id) WHERE refund_of_tx_id IS NOT NULL;
 
--- 4. Cash & Liquidity Accounts
+-- 5. Balance-Tracked Wealth & Liability Items
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
-    group_type TEXT NOT NULL DEFAULT 'cash_liquidity'
-        CHECK (group_type IN ('cash_liquidity', 'savings', 'cash_on_hand')),
+    group_type TEXT NOT NULL DEFAULT 'cash_liquidity',
+    is_liability INTEGER NOT NULL DEFAULT 0,
     country_code TEXT NOT NULL DEFAULT '',
     currency TEXT NOT NULL DEFAULT 'EUR',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_archived INTEGER NOT NULL DEFAULT 0,
     updated_at_ms INTEGER NOT NULL,
     deleted_at_ms INTEGER DEFAULT NULL
 );
 
--- 5. Stocks / ETF Holdings
-CREATE TABLE IF NOT EXISTS etf_holdings (
+-- 6. Unit-Tracked Investment Holdings (ETFs, Stocks, Crypto, Commodities, Funds)
+CREATE TABLE IF NOT EXISTS holdings (
     id TEXT PRIMARY KEY,
     symbol TEXT NOT NULL UNIQUE,
-    quote_ticker TEXT NOT NULL,
+    quote_ticker TEXT NOT NULL DEFAULT '',
     exchange_label TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL DEFAULT '',
-    current_shares REAL NOT NULL DEFAULT 0.0,
-    last_unit_price REAL NOT NULL DEFAULT 0.0,
-    last_price_updated_at TEXT NOT NULL DEFAULT '',
-    ytd_start_price REAL NOT NULL DEFAULT 0.0,
+    asset_class TEXT NOT NULL DEFAULT 'etf',
+    portfolio_group TEXT NOT NULL DEFAULT 'Core Portfolio',
+    currency TEXT NOT NULL DEFAULT 'EUR',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_archived INTEGER NOT NULL DEFAULT 0,
     updated_at_ms INTEGER NOT NULL,
     deleted_at_ms INTEGER DEFAULT NULL
 );
 
--- 6. Monthly Net Worth Summary Snapshots ('YYYY-MM')
+-- 7. Monthly Snapshot Metadata & Cashflow Overrides (pure raw facts only)
 CREATE TABLE IF NOT EXISTS monthly_snapshots (
     id TEXT PRIMARY KEY,
     year_month TEXT NOT NULL UNIQUE,
-    total_liquidity REAL NOT NULL DEFAULT 0.0,
-    total_stocks REAL NOT NULL DEFAULT 0.0,
-    total_net_worth REAL NOT NULL DEFAULT 0.0,
     override_income REAL DEFAULT NULL,
     override_expenses REAL DEFAULT NULL,
     notes TEXT NOT NULL DEFAULT '',
@@ -107,7 +134,7 @@ CREATE TABLE IF NOT EXISTS monthly_snapshots (
     deleted_at_ms INTEGER DEFAULT NULL
 );
 
--- 7. Per-Account Monthly Balances
+-- 8. Per-Account Monthly Raw Balances
 CREATE TABLE IF NOT EXISTS account_snapshots (
     id TEXT PRIMARY KEY,
     year_month TEXT NOT NULL REFERENCES monthly_snapshots(year_month) ON DELETE CASCADE,
@@ -117,21 +144,22 @@ CREATE TABLE IF NOT EXISTS account_snapshots (
     deleted_at_ms INTEGER DEFAULT NULL,
     UNIQUE(year_month, account_id)
 );
+CREATE INDEX IF NOT EXISTS idx_acc_snap_ym ON account_snapshots(year_month) WHERE deleted_at_ms IS NULL;
 
--- 8. Per-ETF Monthly Positions
-CREATE TABLE IF NOT EXISTS etf_snapshots (
+-- 9. Per-Holding Monthly Raw Positions (shares & unit_price only)
+CREATE TABLE IF NOT EXISTS holding_snapshots (
     id TEXT PRIMARY KEY,
     year_month TEXT NOT NULL REFERENCES monthly_snapshots(year_month) ON DELETE CASCADE,
-    holding_id TEXT NOT NULL REFERENCES etf_holdings(id) ON DELETE CASCADE,
+    holding_id TEXT NOT NULL REFERENCES holdings(id) ON DELETE CASCADE,
     shares REAL NOT NULL DEFAULT 0.0,
     unit_price REAL NOT NULL DEFAULT 0.0,
-    total_value REAL NOT NULL DEFAULT 0.0,
     updated_at_ms INTEGER NOT NULL,
     deleted_at_ms INTEGER DEFAULT NULL,
     UNIQUE(year_month, holding_id)
 );
+CREATE INDEX IF NOT EXISTS idx_hold_snap_ym ON holding_snapshots(year_month) WHERE deleted_at_ms IS NULL;
 
--- 9. Synced User Financial Parameters
+-- 10. Synced User Financial Parameters
 CREATE TABLE IF NOT EXISTS financial_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,

@@ -1,0 +1,342 @@
+import React, { useMemo, useState } from 'react';
+import type { NetWorthTimelinePoint } from '../../domain/analytics';
+import { TabularAmount } from '../ui/TabularAmount';
+
+export interface StackedWealthPoint {
+  yearMonth: string;
+  cash: number;
+  portfolios: number;
+  realEstateAndVehicles: number;
+  ventures: number;
+  liabilities: number; // positive magnitude, plotted below zero
+  netWorth: number;
+}
+
+export interface StackedNetWorthChartProps {
+  timeline: readonly NetWorthTimelinePoint[];
+  wealthSeries?: readonly StackedWealthPoint[];
+  currency?: string;
+  privacyMask?: boolean;
+  height?: number;
+  className?: string;
+}
+
+const CHART_W = 640;
+const PAD_X = 16;
+const PAD_TOP = 18;
+const PAD_BOTTOM = 26;
+
+const SERIES_META = [
+  { key: 'cash', label: 'Cash', color: '#8C9EFF' },
+  { key: 'portfolios', label: 'Portfolios', color: '#2D7A59' },
+  { key: 'realEstateAndVehicles', label: 'Real Estate & Vehicles', color: '#3B966E' },
+  { key: 'ventures', label: 'Ventures', color: '#E6A23C' },
+  { key: 'liabilities', label: 'Liabilities', color: '#E57373' },
+] as const;
+
+export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
+  timeline,
+  wealthSeries,
+  currency = '€',
+  privacyMask = false,
+  height = 260,
+  className = '',
+}) => {
+  const [range, setRange] = useState<'12M' | '24M' | 'All'>('12M');
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const normalizedSeries: StackedWealthPoint[] = useMemo(() => {
+    const base: StackedWealthPoint[] = wealthSeries
+      ? [...wealthSeries]
+      : timeline.map((p) => ({
+          yearMonth: p.yearMonth,
+          cash: Math.max(0, p.totalLiquidity),
+          portfolios: Math.max(0, p.totalStocks),
+          realEstateAndVehicles: Math.max(0, p.totalOtherAssets),
+          ventures: 0,
+          liabilities: Math.max(0, p.totalLiabilities),
+          netWorth: p.totalNetWorth,
+        }));
+    if (range === '12M') return base.slice(-12);
+    if (range === '24M') return base.slice(-24);
+    return base;
+  }, [timeline, wealthSeries, range]);
+
+  const geometry = useMemo(() => {
+    if (normalizedSeries.length === 0) {
+      return {
+        zeroY: height - PAD_BOTTOM,
+        slotW: 40,
+        barW: 16,
+        nwPath: '',
+        cols: [] as Array<{
+          centerX: number;
+          nwY: number;
+          posRects: Array<{ label: string; color: string; y: number; h: number }>;
+          liabRect: { y: number; h: number } | null;
+        }>,
+      };
+    }
+
+    let maxPos = 0;
+    let maxNeg = 0;
+    for (const p of normalizedSeries) {
+      const totalPos = p.cash + p.portfolios + p.realEstateAndVehicles + p.ventures;
+      maxPos = Math.max(maxPos, totalPos, p.netWorth);
+      maxNeg = Math.max(maxNeg, p.liabilities, p.netWorth < 0 ? Math.abs(p.netWorth) : 0);
+    }
+    if (maxPos === 0 && maxNeg === 0) maxPos = 100;
+
+    const minVal = -maxNeg;
+    const maxVal = maxPos * 1.08;
+    const span = Math.max(1, maxVal - minVal);
+    const innerW = CHART_W - PAD_X * 2;
+    const innerH = height - PAD_TOP - PAD_BOTTOM;
+    const toY = (v: number) => PAD_TOP + ((maxVal - v) / span) * innerH;
+    const zeroY = toY(0);
+
+    const slotW = innerW / normalizedSeries.length;
+    const barW = Math.min(28, Math.max(6, slotW * 0.56));
+
+    const cols = normalizedSeries.map((p, i) => {
+      const centerX = PAD_X + i * slotW + slotW / 2;
+      let cursor = zeroY;
+      const posRects: Array<{ label: string; color: string; y: number; h: number }> = [];
+
+      const layers = [
+        { label: 'Cash', color: '#8C9EFF', val: p.cash },
+        { label: 'Portfolios', color: '#2D7A59', val: p.portfolios },
+        { label: 'Real Estate & Vehicles', color: '#3B966E', val: p.realEstateAndVehicles },
+        { label: 'Ventures', color: '#E6A23C', val: p.ventures },
+      ];
+
+      for (const layer of layers) {
+        if (layer.val <= 0) continue;
+        const h = Math.max(1, zeroY - toY(layer.val));
+        cursor -= h;
+        posRects.push({ label: layer.label, color: layer.color, y: cursor, h });
+      }
+
+      const liabH = p.liabilities > 0 ? Math.max(1, toY(-p.liabilities) - zeroY) : 0;
+      const liabRect = liabH > 0 ? { y: zeroY, h: liabH } : null;
+
+      return {
+        centerX,
+        nwY: toY(p.netWorth),
+        posRects,
+        liabRect,
+      };
+    });
+
+    const nwPath = cols
+      .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.centerX.toFixed(1)} ${c.nwY.toFixed(1)}`)
+      .join(' ');
+
+    return { zeroY, slotW, barW, nwPath, cols };
+  }, [normalizedSeries, height]);
+
+  const activePoint =
+    hoverIdx !== null && normalizedSeries[hoverIdx]
+      ? normalizedSeries[hoverIdx]
+      : normalizedSeries.length > 0
+        ? normalizedSeries[normalizedSeries.length - 1]
+        : null;
+
+  const labelStep =
+    normalizedSeries.length <= 12
+      ? 1
+      : normalizedSeries.length <= 24
+        ? 2
+        : Math.ceil(normalizedSeries.length / 10);
+
+  if (normalizedSeries.length === 0) {
+    return (
+      <div className="py-10 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+        No monthly snapshot history available yet.
+      </div>
+    );
+  }
+
+  return (
+    <div className={['w-full select-none space-y-3', className].filter(Boolean).join(' ')}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+          {SERIES_META.map((s) => (
+            <span key={s.key} className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs" style={{ backgroundColor: s.color }} />
+              {s.label}
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-0.5 bg-ink-light dark:bg-ink-dark inline-block" />
+            Net Worth
+          </span>
+        </div>
+
+        <div className="inline-flex rounded-full p-0.5 bg-surface-muted-light dark:bg-surface-muted-dark">
+          {(['12M', '24M', 'All'] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setRange(r)}
+              className={[
+                'px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer',
+                range === r
+                  ? 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark shadow-2xs'
+                  : 'text-ink-muted-light dark:text-ink-muted-dark',
+              ].join(' ')}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {activePoint && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 px-3.5 py-2 text-xs">
+          <span className="font-semibold tabular-nums">{activePoint.yearMonth}</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-ink-muted-light dark:text-ink-muted-dark">
+              Net Worth:{' '}
+              {privacyMask ? (
+                <span className="tabular-nums font-semibold text-ink-light dark:text-ink-dark">
+                  {currency}••••
+                </span>
+              ) : (
+                <TabularAmount
+                  amount={activePoint.netWorth}
+                  currency={currency}
+                  decimals={0}
+                  className="font-semibold text-ink-light dark:text-ink-dark"
+                />
+              )}
+            </span>
+            <span className="text-ink-muted-light dark:text-ink-muted-dark">
+              Assets:{' '}
+              {privacyMask ? (
+                <span className="tabular-nums font-medium">{currency}••••</span>
+              ) : (
+                <TabularAmount
+                  amount={
+                    activePoint.cash +
+                    activePoint.portfolios +
+                    activePoint.realEstateAndVehicles +
+                    activePoint.ventures
+                  }
+                  currency={currency}
+                  decimals={0}
+                  className="font-medium text-sage-mint"
+                />
+              )}
+            </span>
+            {activePoint.liabilities > 0 && (
+              <span className="text-ink-muted-light dark:text-ink-muted-dark">
+                Liabilities:{' '}
+                {privacyMask ? (
+                  <span className="tabular-nums font-medium">{currency}••••</span>
+                ) : (
+                  <TabularAmount
+                    amount={-activePoint.liabilities}
+                    currency={currency}
+                    decimals={0}
+                    className="font-medium text-coral"
+                  />
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      <svg
+        viewBox={`0 0 ${CHART_W} ${height}`}
+        className="w-full h-auto overflow-visible"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <line
+          x1={PAD_X}
+          y1={geometry.zeroY}
+          x2={CHART_W - PAD_X}
+          y2={geometry.zeroY}
+          stroke="currentColor"
+          strokeOpacity="0.18"
+        />
+
+        {geometry.cols.map((col, i) => {
+          const isActive = hoverIdx === i;
+          const barX = col.centerX - geometry.barW / 2;
+          const showLabel = i % labelStep === 0 || i === normalizedSeries.length - 1;
+          return (
+            <g
+              key={normalizedSeries[i].yearMonth}
+              opacity={hoverIdx === null || isActive ? 1 : 0.45}
+              onMouseEnter={() => setHoverIdx(i)}
+            >
+              {col.posRects.map((rect, rIdx) => (
+                <rect
+                  key={`${rect.label}-${rIdx}`}
+                  x={barX}
+                  y={rect.y}
+                  width={geometry.barW}
+                  height={rect.h}
+                  rx={1.5}
+                  fill={rect.color}
+                />
+              ))}
+              {col.liabRect && (
+                <rect
+                  x={barX}
+                  y={col.liabRect.y}
+                  width={geometry.barW}
+                  height={col.liabRect.h}
+                  rx={1.5}
+                  fill="#E57373"
+                />
+              )}
+              {showLabel && (
+                <text
+                  x={col.centerX}
+                  y={height - 6}
+                  textAnchor="middle"
+                  className="fill-ink-muted-light dark:fill-ink-muted-dark text-[10px] tabular-nums"
+                >
+                  {normalizedSeries[i].yearMonth}
+                </text>
+              )}
+              <rect
+                x={col.centerX - geometry.slotW / 2}
+                y={0}
+                width={geometry.slotW}
+                height={height}
+                fill="transparent"
+              />
+            </g>
+          );
+        })}
+
+        {geometry.nwPath && (
+          <path
+            d={geometry.nwPath}
+            fill="none"
+            className="stroke-ink-light dark:stroke-ink-dark"
+            strokeWidth="2.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
+        )}
+
+        {hoverIdx !== null && geometry.cols[hoverIdx] && (
+          <circle
+            cx={geometry.cols[hoverIdx].centerX}
+            cy={geometry.cols[hoverIdx].nwY}
+            r="4.5"
+            className="fill-ink-light dark:fill-ink-dark stroke-surface-light dark:stroke-surface-dark"
+            strokeWidth="2"
+            pointerEvents="none"
+          />
+        )}
+      </svg>
+    </div>
+  );
+};

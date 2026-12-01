@@ -1,0 +1,496 @@
+import React, { useMemo, useState } from 'react';
+import { TrendingDown, TrendingUp } from 'lucide-react';
+import type { NetWorthTimelinePoint, RunwayProjectionPoint } from '../../domain/analytics';
+import { computeWealthSnapshot } from '../../domain/wealth';
+import { getQuoteCache } from '../../market/quoteCache';
+import type {
+  Account,
+  AccountSnapshot,
+  Holding,
+  HoldingSnapshot,
+} from '../../types/models';
+import { Card, PillBadge, TabularAmount } from '../ui';
+import type { DashboardPeriod } from './types';
+import { formatPctDelta } from './types';
+
+export type BalanceTrendFilter =
+  | 'net_worth'
+  | 'bank_cash'
+  | 'portfolios'
+  | 'other_assets'
+  | 'liabilities'
+  | `portfolio:${string}`;
+
+export interface BalanceTrendWidgetProps {
+  timeline: readonly NetWorthTimelinePoint[];
+  projection12m: readonly RunwayProjectionPoint[];
+  accounts: readonly Account[];
+  holdings: readonly Holding[];
+  accountSnapshots: readonly AccountSnapshot[];
+  holdingSnapshots: readonly HoldingSnapshot[];
+  period: DashboardPeriod;
+  currency?: string;
+  privacyMask?: boolean;
+  onAddSnapshot?: () => void;
+}
+
+interface SeriesPoint {
+  yearMonth: string;
+  value: number;
+  isProjection: boolean;
+}
+
+const CHART_WIDTH = 680;
+const CHART_HEIGHT = 200;
+const PAD_X = 16;
+const PAD_TOP = 18;
+const PAD_BOTTOM = 24;
+
+export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
+  timeline,
+  projection12m,
+  accounts,
+  holdings,
+  accountSnapshots,
+  holdingSnapshots,
+  period,
+  currency = '€',
+  privacyMask = false,
+  onAddSnapshot,
+}) => {
+  const [filter, setFilter] = useState<BalanceTrendFilter>('net_worth');
+  const [showProjection, setShowProjection] = useState(false);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const portfolioGroups = useMemo(() => {
+    const groups = new Set<string>();
+    for (const h of holdings) {
+      if (h.deleted_at_ms === null && h.is_archived === 0) {
+        groups.add(h.portfolio_group?.trim() || 'Core Portfolio');
+      }
+    }
+    return Array.from(groups).sort((a, b) => a.localeCompare(b));
+  }, [holdings]);
+
+  // Filter timeline to selected period window
+  const periodTimeline = useMemo(() => {
+    if (timeline.length === 0) return [];
+    if (period.mode === 'year') {
+      const filtered = timeline.filter((p) => p.yearMonth.startsWith(`${period.year}-`));
+      return filtered.length > 0 ? filtered : timeline.slice(-12);
+    }
+    if (period.mode === 'month') {
+      const idx = timeline.findIndex((p) => p.yearMonth === period.yearMonth);
+      const end = idx >= 0 ? idx + 1 : timeline.length;
+      return timeline.slice(Math.max(0, end - 12), end);
+    }
+    return timeline;
+  }, [timeline, period]);
+
+  const series = useMemo<SeriesPoint[]>(() => {
+    const quoteCache = getQuoteCache();
+    const base: SeriesPoint[] = periodTimeline.map((pt) => {
+      if (filter === 'net_worth') {
+        return { yearMonth: pt.yearMonth, value: pt.totalNetWorth, isProjection: false };
+      }
+      if (filter === 'bank_cash') {
+        return { yearMonth: pt.yearMonth, value: pt.totalLiquidity, isProjection: false };
+      }
+      if (filter === 'portfolios') {
+        return { yearMonth: pt.yearMonth, value: pt.totalStocks, isProjection: false };
+      }
+      if (filter === 'other_assets') {
+        return { yearMonth: pt.yearMonth, value: pt.totalOtherAssets, isProjection: false };
+      }
+      if (filter === 'liabilities') {
+        return { yearMonth: pt.yearMonth, value: pt.totalLiabilities, isProjection: false };
+      }
+      const targetGroup = filter.replace(/^portfolio:/, '');
+      const w = computeWealthSnapshot({
+        accounts,
+        holdings,
+        accountSnapshots,
+        holdingSnapshots,
+        yearMonth: pt.yearMonth,
+        quoteCache,
+        useQuoteCacheFallback: true,
+      });
+      const pg = w.byPortfolioGroup.find((g) => g.portfolioGroup === targetGroup);
+      return {
+        yearMonth: pt.yearMonth,
+        value: pg ? pg.value : 0,
+        isProjection: false,
+      };
+    });
+
+    if (showProjection && filter === 'net_worth' && projection12m.length > 0 && base.length > 0) {
+      return [
+        ...base,
+        ...projection12m.map((p) => ({
+          yearMonth: p.yearMonth,
+          value: p.projectedNetWorth,
+          isProjection: true,
+        })),
+      ];
+    }
+
+    return base;
+  }, [
+    periodTimeline,
+    filter,
+    accounts,
+    holdings,
+    accountSnapshots,
+    holdingSnapshots,
+    showProjection,
+    projection12m,
+  ]);
+
+  const historySeries = useMemo(
+    () => series.filter((s) => !s.isProjection),
+    [series],
+  );
+
+  const latestPoint =
+    historySeries.length > 0 ? historySeries[historySeries.length - 1] : null;
+  const previousPoint =
+    historySeries.length > 1 ? historySeries[historySeries.length - 2] : null;
+  const activePoint =
+    hoveredIdx !== null && series[hoveredIdx] ? series[hoveredIdx] : latestPoint;
+
+  const deltaValue =
+    latestPoint && previousPoint ? latestPoint.value - previousPoint.value : null;
+  const deltaPct =
+    deltaValue !== null && previousPoint && previousPoint.value !== 0
+      ? (deltaValue / Math.abs(previousPoint.value)) * 100
+      : null;
+
+  const { linePath, areaPath, projPath, coords, minIdx, maxIdx } = useMemo(() => {
+    if (series.length === 0) {
+      return {
+        linePath: '',
+        areaPath: '',
+        projPath: '',
+        coords: [],
+        minIdx: -1,
+        maxIdx: -1,
+      };
+    }
+
+    let minV = Infinity;
+    let maxV = -Infinity;
+    let minI = 0;
+    let maxI = 0;
+    for (let i = 0; i < series.length; i++) {
+      const v = series[i].value;
+      if (v < minV) {
+        minV = v;
+        minI = i;
+      }
+      if (v > maxV) {
+        maxV = v;
+        maxI = i;
+      }
+    }
+    const padRange = maxV === minV ? Math.max(100, Math.abs(maxV) * 0.1) : (maxV - minV) * 0.12;
+    const lo = minV - padRange;
+    const hi = maxV + padRange;
+    const span = Math.max(1, hi - lo);
+
+    const innerW = CHART_WIDTH - PAD_X * 2;
+    const innerH = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
+
+    const mapped = series.map((pt, i) => {
+      const x =
+        series.length === 1
+          ? PAD_X + innerW / 2
+          : PAD_X + (i / (series.length - 1)) * innerW;
+      const y = PAD_TOP + innerH - ((pt.value - lo) / span) * innerH;
+      return { pt, x, y };
+    });
+
+    const hist = mapped.filter((m) => !m.pt.isProjection);
+    const proj = mapped.filter((m) => m.pt.isProjection);
+
+    const histPath = hist
+      .map((m, idx) => `${idx === 0 ? 'M' : 'L'} ${m.x.toFixed(1)} ${m.y.toFixed(1)}`)
+      .join(' ');
+    const area =
+      hist.length > 1
+        ? `${histPath} L ${hist[hist.length - 1].x.toFixed(1)} ${(PAD_TOP + innerH).toFixed(1)} L ${hist[0].x.toFixed(1)} ${(PAD_TOP + innerH).toFixed(1)} Z`
+        : '';
+
+    const projStart = hist.length > 0 && proj.length > 0 ? [hist[hist.length - 1], ...proj] : [];
+    const projLine = projStart
+      .map((m, idx) => `${idx === 0 ? 'M' : 'L'} ${m.x.toFixed(1)} ${m.y.toFixed(1)}`)
+      .join(' ');
+
+    return {
+      linePath: histPath,
+      areaPath: area,
+      projPath: projLine,
+      coords: mapped,
+      minIdx: minI,
+      maxIdx: maxI,
+    };
+  }, [series]);
+
+  const filterLabel =
+    filter === 'net_worth'
+      ? 'Total Net Worth'
+      : filter === 'bank_cash'
+        ? 'Bank & Cash'
+        : filter === 'portfolios'
+          ? 'Portfolios'
+          : filter === 'other_assets'
+            ? 'Other Assets'
+            : filter === 'liabilities'
+              ? 'Liabilities'
+              : filter.replace(/^portfolio:/, '');
+
+  const isPositiveDelta =
+    filter === 'liabilities'
+      ? (deltaValue ?? 0) <= 0
+      : (deltaValue ?? 0) >= 0;
+
+  return (
+    <Card padding="lg" data-testid="widget-balance-trend">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={filter}
+              onChange={(e) => setFilter(e.target.value as BalanceTrendFilter)}
+              aria-label="Balance trend series filter"
+              data-testid="balance-trend-filter"
+              className="text-xs font-medium rounded-full px-3 py-1 bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-ink-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+            >
+              <option value="net_worth">Total Net Worth</option>
+              <option value="bank_cash">Bank & Cash</option>
+              <option value="portfolios">Portfolios</option>
+              <option value="other_assets">Other Assets</option>
+              <option value="liabilities">Liabilities</option>
+              {portfolioGroups.map((pg) => (
+                <option key={pg} value={`portfolio:${pg}`}>
+                  Portfolio: {pg}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+              {activePoint
+                ? `${activePoint.yearMonth}${activePoint.isProjection ? ' · Projected' : ''}`
+                : filterLabel}
+            </span>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-baseline gap-3">
+            {privacyMask ? (
+              <span className="text-3xl font-bold tracking-tight tabular-nums">
+                {currency}••••
+              </span>
+            ) : (
+              <TabularAmount
+                amount={activePoint?.value ?? 0}
+                currency={currency}
+                mutedDecimals
+                className="text-3xl font-bold tracking-tight"
+              />
+            )}
+
+            {deltaValue !== null && !activePoint?.isProjection ? (
+              <PillBadge
+                variant={isPositiveDelta ? 'mint' : 'coral'}
+                icon={
+                  isPositiveDelta ? (
+                    <TrendingUp className="w-3 h-3" />
+                  ) : (
+                    <TrendingDown className="w-3 h-3" />
+                  )
+                }
+              >
+                <span className="tabular-nums">
+                  {privacyMask ? `${currency}••••` : (
+                    <TabularAmount
+                      amount={deltaValue}
+                      currency={currency}
+                      decimals={0}
+                      showSign
+                    />
+                  )}{' '}
+                  ({formatPctDelta(deltaPct)}) vs prev
+                </span>
+              </PillBadge>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {filter === 'net_worth' && projection12m.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setShowProjection((v) => !v)}
+              className={[
+                'text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer',
+                showProjection
+                  ? 'bg-pine/15 border-pine/30 text-pine dark:text-pine-bright'
+                  : 'border-black/[0.08] dark:border-white/[0.1] text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+              ].join(' ')}
+            >
+              12M projection
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {series.length === 0 ? (
+        <div className="h-44 flex flex-col items-center justify-center text-center gap-2 rounded-2xl bg-surface-muted-light/50 dark:bg-surface-muted-dark/40 p-4">
+          <p className="text-sm font-medium text-ink-light dark:text-ink-dark">
+            No monthly snapshots yet
+          </p>
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark max-w-sm">
+            Record your first monthly check-in in Snapshots to track net worth and asset growth over time.
+          </p>
+          {onAddSnapshot ? (
+            <button
+              type="button"
+              onClick={onAddSnapshot}
+              className="mt-1 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-pine text-white hover:bg-pine-deep cursor-pointer"
+            >
+              Open Snapshots
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <svg
+          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+          className="w-full h-auto overflow-visible select-none"
+          role="img"
+          aria-label={`${filterLabel} balance trend chart`}
+          onMouseLeave={() => setHoveredIdx(null)}
+        >
+          <defs>
+            <linearGradient id="balanceTrendGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop
+                offset="0%"
+                stopColor={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
+                stopOpacity={0.22}
+              />
+              <stop
+                offset="100%"
+                stopColor={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
+                stopOpacity={0.01}
+              />
+            </linearGradient>
+          </defs>
+
+          {areaPath ? <path d={areaPath} fill="url(#balanceTrendGrad)" /> : null}
+
+          {linePath ? (
+            <path
+              d={linePath}
+              fill="none"
+              stroke={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
+              strokeWidth={2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : null}
+
+          {projPath ? (
+            <path
+              d={projPath}
+              fill="none"
+              stroke="#8C9EFF"
+              strokeWidth={2}
+              strokeDasharray="5 4"
+              strokeLinecap="round"
+            />
+          ) : null}
+
+          {/* Peak & dip milestone dots */}
+          {coords.length > 2 && maxIdx >= 0 && coords[maxIdx] ? (
+            <circle
+              cx={coords[maxIdx].x}
+              cy={coords[maxIdx].y}
+              r={3.5}
+              fill="#2D7A59"
+              stroke="#FFFFFF"
+              strokeWidth={1.5}
+            />
+          ) : null}
+          {coords.length > 2 && minIdx >= 0 && minIdx !== maxIdx && coords[minIdx] ? (
+            <circle
+              cx={coords[minIdx].x}
+              cy={coords[minIdx].y}
+              r={3.5}
+              fill="#E6A23C"
+              stroke="#FFFFFF"
+              strokeWidth={1.5}
+            />
+          ) : null}
+
+          {hoveredIdx !== null && coords[hoveredIdx] ? (
+            <g>
+              <line
+                x1={coords[hoveredIdx].x}
+                y1={PAD_TOP}
+                x2={coords[hoveredIdx].x}
+                y2={CHART_HEIGHT - PAD_BOTTOM}
+                stroke="currentColor"
+                strokeOpacity={0.18}
+                strokeDasharray="2 3"
+              />
+              <circle
+                cx={coords[hoveredIdx].x}
+                cy={coords[hoveredIdx].y}
+                r={4.5}
+                fill={
+                  coords[hoveredIdx].pt.isProjection
+                    ? '#8C9EFF'
+                    : filter === 'liabilities'
+                      ? '#E57373'
+                      : '#2D7A59'
+                }
+              />
+            </g>
+          ) : null}
+
+          {coords.map((c, idx) => {
+            const slotW = (CHART_WIDTH - PAD_X * 2) / Math.max(1, coords.length);
+            return (
+              <g
+                key={`${c.pt.yearMonth}-${idx}`}
+                onMouseEnter={() => setHoveredIdx(idx)}
+                className="cursor-crosshair"
+              >
+                <rect
+                  x={c.x - slotW / 2}
+                  y={PAD_TOP}
+                  width={slotW}
+                  height={CHART_HEIGHT - PAD_TOP - PAD_BOTTOM}
+                  fill="transparent"
+                />
+                {(idx === 0 ||
+                  idx === coords.length - 1 ||
+                  coords.length <= 6 ||
+                  idx % Math.ceil(coords.length / 6) === 0) ? (
+                  <text
+                    x={c.x}
+                    y={CHART_HEIGHT - 6}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fill="currentColor"
+                    opacity={0.5}
+                    className="tabular-nums"
+                  >
+                    {c.pt.yearMonth.slice(2)}
+                  </text>
+                ) : null}
+              </g>
+            );
+          })}
+        </svg>
+      )}
+    </Card>
+  );
+};

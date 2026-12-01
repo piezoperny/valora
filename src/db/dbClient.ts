@@ -3,9 +3,10 @@ import type {
   Account,
   AccountSnapshot,
   Category,
-  EtfHolding,
-  EtfSnapshot,
+  CategoryBudget,
   FinancialSetting,
+  Holding,
+  HoldingSnapshot,
   MonthlySnapshot,
   SyncMetaKey,
   Transaction,
@@ -22,6 +23,7 @@ import {
   type UpdateCategoryInput,
   type UpdateHoldingInput,
   type UpdateTransactionInput,
+  type UpsertCategoryBudgetInput,
   type UpsertMonthlySnapshotInput,
 } from './repositories';
 import type {
@@ -44,7 +46,57 @@ type PendingRequest = {
   reject: (reason: unknown) => void;
 };
 
-export type DbMutationListener = () => void;
+export type DbMutationListener = (changedTables: readonly string[]) => void;
+
+const MUTATING_METHOD_PREFIXES = ['create', 'update', 'upsert', 'softDelete', 'restore', 'hardDelete'];
+
+function isMutatingRepoMethod(repo: RepoName, method: string): boolean {
+  if (repo === 'syncMeta') return false;
+  if (method === 'set') return true;
+  return MUTATING_METHOD_PREFIXES.some((prefix) => method.startsWith(prefix));
+}
+
+function getChangedTablesForRepoCall(repo: RepoName, method: string): string[] {
+  switch (repo) {
+    case 'categories':
+      return ['categories'];
+    case 'categoryBudgets':
+      return ['category_budgets'];
+    case 'transactions':
+      return ['transactions'];
+    case 'accounts':
+      return ['accounts'];
+    case 'holdings':
+      return ['holdings'];
+    case 'snapshots':
+      if (method.includes('AccountSnapshot')) {
+        return ['monthly_snapshots', 'account_snapshots'];
+      }
+      if (method.includes('HoldingSnapshot')) {
+        return ['monthly_snapshots', 'holding_snapshots'];
+      }
+      return ['monthly_snapshots'];
+    case 'settings':
+      return ['financial_settings'];
+    case 'syncMeta':
+      return ['_sync_meta'];
+  }
+}
+
+function extractTablesFromSql(sqlStatements: string[]): string[] {
+  const tables = new Set<string>();
+  const regex = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+["`]?([a-zA-Z0-9_]+)["`]?/gi;
+  for (const sql of sqlStatements) {
+    regex.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(sql)) !== null) {
+      if (match[1] && match[1] !== '_sync_meta') {
+        tables.add(match[1]);
+      }
+    }
+  }
+  return tables.size > 0 ? Array.from(tables) : [...REQUIRED_TABLES];
+}
 
 export class ValoraDbClient {
   private worker: Worker | null = null;
@@ -68,10 +120,10 @@ export class ValoraDbClient {
     };
   }
 
-  private emitMutate(): void {
+  private emitMutate(changedTables: readonly string[]): void {
     for (const listener of this.mutationListeners) {
       try {
-        listener();
+        listener(changedTables);
       } catch {
         // ignore listener errors
       }
@@ -162,14 +214,8 @@ export class ValoraDbClient {
       >;
       const result = instance[method].apply(instance, args) as T;
       await this.directEngine.flush();
-      if (
-        method.startsWith('create') ||
-        method.startsWith('update') ||
-        method.startsWith('upsert') ||
-        method.startsWith('softDelete') ||
-        method === 'set'
-      ) {
-        this.emitMutate();
+      if (isMutatingRepoMethod(repo, method)) {
+        this.emitMutate(getChangedTablesForRepoCall(repo, method));
       }
       return result;
     }
@@ -181,14 +227,8 @@ export class ValoraDbClient {
       args,
     })) as T;
 
-    if (
-      method.startsWith('create') ||
-      method.startsWith('update') ||
-      method.startsWith('upsert') ||
-      method.startsWith('softDelete') ||
-      method === 'set'
-    ) {
-      this.emitMutate();
+    if (isMutatingRepoMethod(repo, method)) {
+      this.emitMutate(getChangedTablesForRepoCall(repo, method));
     }
     return result;
   }
@@ -219,18 +259,19 @@ export class ValoraDbClient {
     await this.init();
     if (this.directEngine) {
       const res = await this.directEngine.executeAndFlush(sql, bind);
-      this.emitMutate();
+      this.emitMutate(extractTablesFromSql([sql]));
       return res;
     }
     const res = (await this.sendWorkerRequest({ type: 'execute', sql, bind })) as {
       changes: number;
     };
-    this.emitMutate();
+    this.emitMutate(extractTablesFromSql([sql]));
     return res;
   }
 
   async executeBatch(statements: SqlStatement[]): Promise<{ changes: number }> {
     await this.init();
+    const changedTables = extractTablesFromSql(statements.map((s) => s.sql));
     if (this.directEngine) {
       let totalChanges = 0;
       this.directEngine.transaction(() => {
@@ -239,23 +280,26 @@ export class ValoraDbClient {
         }
       });
       await this.directEngine.flush();
-      this.emitMutate();
+      this.emitMutate(changedTables);
       return { changes: totalChanges };
     }
     const res = (await this.sendWorkerRequest({
       type: 'executeBatch',
       statements,
     })) as { changes: number };
-    this.emitMutate();
+    this.emitMutate(changedTables);
     return res;
   }
 
-  async exportDatabaseBytes(): Promise<Uint8Array> {
+  async exportDatabaseBytes(options: { vacuum?: boolean } = {}): Promise<Uint8Array> {
     await this.init();
     if (this.directEngine) {
-      return this.directEngine.exportDatabaseBytes();
+      return this.directEngine.exportDatabaseBytes(options);
     }
-    return (await this.sendWorkerRequest({ type: 'exportDatabaseBytes' })) as Uint8Array;
+    return (await this.sendWorkerRequest({
+      type: 'exportDatabaseBytes',
+      vacuum: options.vacuum,
+    })) as Uint8Array;
   }
 
   async importDatabaseBytes(bytes: Uint8Array): Promise<void> {
@@ -263,12 +307,12 @@ export class ValoraDbClient {
     if (this.directEngine) {
       await this.directEngine.importDatabaseBytes(bytes);
       this.directRepos = createRepositories(this.directEngine);
-      this.emitMutate();
+      this.emitMutate([...REQUIRED_TABLES]);
       return;
     }
     const copy = new Uint8Array(bytes);
     await this.sendWorkerRequest({ type: 'importDatabaseBytes', bytes: copy }, [copy.buffer]);
-    this.emitMutate();
+    this.emitMutate([...REQUIRED_TABLES]);
   }
 
   async readRemoteTables(
@@ -341,6 +385,21 @@ export class ValoraDbClient {
     softDelete: (id: string) => this.callRepo<boolean>('categories', 'softDelete', [id]),
   };
 
+  readonly categoryBudgets = {
+    list: (opts?: { includeDeleted?: boolean; watchlistedOnly?: boolean }) =>
+      this.callRepo<CategoryBudget[]>('categoryBudgets', 'list', [opts]),
+    getById: (id: string) =>
+      this.callRepo<CategoryBudget | null>('categoryBudgets', 'getById', [id]),
+    getByPrimaryCategory: (primaryCategory: string) =>
+      this.callRepo<CategoryBudget | null>('categoryBudgets', 'getByPrimaryCategory', [
+        primaryCategory,
+      ]),
+    upsert: (input: UpsertCategoryBudgetInput) =>
+      this.callRepo<CategoryBudget>('categoryBudgets', 'upsert', [input]),
+    softDelete: (id: string) =>
+      this.callRepo<boolean>('categoryBudgets', 'softDelete', [id]),
+  };
+
   readonly transactions = {
     list: (filter?: TransactionFilter) =>
       this.callRepo<Transaction[]>('transactions', 'list', [filter]),
@@ -350,6 +409,8 @@ export class ValoraDbClient {
     update: (id: string, patch: UpdateTransactionInput) =>
       this.callRepo<Transaction | null>('transactions', 'update', [id, patch]),
     softDelete: (id: string) => this.callRepo<boolean>('transactions', 'softDelete', [id]),
+    restore: (id: string) => this.callRepo<boolean>('transactions', 'restore', [id]),
+    hardDelete: (id: string) => this.callRepo<boolean>('transactions', 'hardDelete', [id]),
   };
 
   readonly accounts = {
@@ -364,12 +425,12 @@ export class ValoraDbClient {
 
   readonly holdings = {
     list: (opts?: { includeArchived?: boolean; includeDeleted?: boolean }) =>
-      this.callRepo<EtfHolding[]>('holdings', 'list', [opts]),
-    getById: (id: string) => this.callRepo<EtfHolding | null>('holdings', 'getById', [id]),
+      this.callRepo<Holding[]>('holdings', 'list', [opts]),
+    getById: (id: string) => this.callRepo<Holding | null>('holdings', 'getById', [id]),
     create: (input: CreateHoldingInput) =>
-      this.callRepo<EtfHolding>('holdings', 'create', [input]),
+      this.callRepo<Holding>('holdings', 'create', [input]),
     update: (id: string, patch: UpdateHoldingInput) =>
-      this.callRepo<EtfHolding | null>('holdings', 'update', [id, patch]),
+      this.callRepo<Holding | null>('holdings', 'update', [id, patch]),
     softDelete: (id: string) => this.callRepo<boolean>('holdings', 'softDelete', [id]),
   };
 
@@ -380,10 +441,8 @@ export class ValoraDbClient {
       this.callRepo<MonthlySnapshot | null>('snapshots', 'getMonthly', [yearMonth]),
     listAccountSnapshots: (yearMonth?: string) =>
       this.callRepo<AccountSnapshot[]>('snapshots', 'listAccountSnapshots', [yearMonth]),
-    listEtfSnapshots: (yearMonth?: string) =>
-      this.callRepo<EtfSnapshot[]>('snapshots', 'listEtfSnapshots', [yearMonth]),
-    recomputeMonthlyTotals: (yearMonth: string) =>
-      this.callRepo<MonthlySnapshot | null>('snapshots', 'recomputeMonthlyTotals', [yearMonth]),
+    listHoldingSnapshots: (yearMonth?: string) =>
+      this.callRepo<HoldingSnapshot[]>('snapshots', 'listHoldingSnapshots', [yearMonth]),
     upsertMonthly: (input: UpsertMonthlySnapshotInput) =>
       this.callRepo<MonthlySnapshot>('snapshots', 'upsertMonthly', [input]),
     upsertAccountSnapshot: (yearMonth: string, accountId: string, balance: number) =>
@@ -394,22 +453,20 @@ export class ValoraDbClient {
       ]),
     softDeleteAccountSnapshot: (yearMonth: string, accountId: string) =>
       this.callRepo<boolean>('snapshots', 'softDeleteAccountSnapshot', [yearMonth, accountId]),
-    upsertEtfSnapshot: (
+    upsertHoldingSnapshot: (
       yearMonth: string,
       holdingId: string,
       shares: number,
       unitPrice: number,
-      totalValue?: number,
     ) =>
-      this.callRepo<EtfSnapshot>('snapshots', 'upsertEtfSnapshot', [
+      this.callRepo<HoldingSnapshot>('snapshots', 'upsertHoldingSnapshot', [
         yearMonth,
         holdingId,
         shares,
         unitPrice,
-        totalValue,
       ]),
-    softDeleteEtfSnapshot: (yearMonth: string, holdingId: string) =>
-      this.callRepo<boolean>('snapshots', 'softDeleteEtfSnapshot', [yearMonth, holdingId]),
+    softDeleteHoldingSnapshot: (yearMonth: string, holdingId: string) =>
+      this.callRepo<boolean>('snapshots', 'softDeleteHoldingSnapshot', [yearMonth, holdingId]),
     softDeleteMonthly: (yearMonth: string) =>
       this.callRepo<boolean>('snapshots', 'softDeleteMonthly', [yearMonth]),
   };

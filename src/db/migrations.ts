@@ -1,0 +1,274 @@
+import type { Database } from '@sqlite.org/sqlite-wasm';
+
+function getTableSet(db: Database, schemaName = 'main'): Set<string> {
+  const safeSchema = schemaName.replace(/"/g, '""');
+  const tables = new Set<string>();
+  db.exec({
+    sql: `SELECT name FROM "${safeSchema}".sqlite_master WHERE type = 'table'`,
+    rowMode: 'array',
+    callback: (row) => {
+      tables.add(String(row[0]));
+    },
+  });
+  return tables;
+}
+
+/**
+ * Detects whether a database (or attached schema) is empty (0), v1 (1), or v2+ (2+).
+ * Falls back to table inspection so v1 DBs without `user_version` set are still detected.
+ */
+export function detectSchemaVersion(db: Database, schemaName = 'main'): number {
+  const safeSchema = schemaName.replace(/"/g, '""');
+  const rawVersion = Number(db.selectValue(`PRAGMA "${safeSchema}".user_version;`) ?? 0);
+  const tables = getTableSet(db, schemaName);
+
+  if (tables.size === 0) {
+    return 0;
+  }
+
+  if (tables.has('etf_holdings') || tables.has('etf_snapshots')) {
+    return 1;
+  }
+
+  if (tables.has('holdings') && tables.has('holding_snapshots') && tables.has('category_budgets')) {
+    return rawVersion >= 2 ? rawVersion : 2;
+  }
+
+  if (tables.has('categories') && tables.has('transactions') && tables.has('accounts')) {
+    return rawVersion >= 2 ? rawVersion : 1;
+  }
+
+  return rawVersion;
+}
+
+/**
+ * Non-destructively migrates a v1 Valora SQLite database to Schema v2.
+ * Preserves 100% of rows, timestamps, tombstones, and legacy ETF quote fields
+ * (stored in `holdings.metadata_json` as `legacyCurrentShares`, `legacyLastUnitPrice`,
+ * and `legacyYtdStartPrice`).
+ */
+export function migrateV1ToV2(db: Database, schemaName = 'main'): boolean {
+  const version = detectSchemaVersion(db, schemaName);
+  if (version === 0 || version >= 2) {
+    return false;
+  }
+
+  const s = schemaName.replace(/"/g, '""');
+  const tables = getTableSet(db, schemaName);
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    // 1. Recreate categories without rigid CHECK constraint
+    if (tables.has('categories')) {
+      db.exec(`
+        CREATE TABLE "${s}".categories_v2 (
+            id TEXT PRIMARY KEY,
+            primary_name TEXT NOT NULL,
+            secondary_name TEXT NOT NULL,
+            type TEXT NOT NULL DEFAULT 'expense',
+            icon_key TEXT NOT NULL DEFAULT 'category',
+            color_hex TEXT NOT NULL DEFAULT '#9AA5B1',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            updated_at_ms INTEGER NOT NULL,
+            deleted_at_ms INTEGER DEFAULT NULL,
+            UNIQUE(primary_name, secondary_name)
+        );
+        INSERT INTO "${s}".categories_v2 (
+            id, primary_name, secondary_name, type, icon_key, color_hex,
+            sort_order, is_archived, updated_at_ms, deleted_at_ms
+        )
+        SELECT
+            id, primary_name, secondary_name, type, icon_key, color_hex,
+            sort_order, is_archived, updated_at_ms, deleted_at_ms
+        FROM "${s}".categories;
+        DROP TABLE "${s}".categories;
+        ALTER TABLE "${s}".categories_v2 RENAME TO categories;
+      `);
+    }
+
+    // 2. Create category_budgets
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS "${s}".category_budgets (
+          id TEXT PRIMARY KEY,
+          primary_category TEXT NOT NULL UNIQUE,
+          is_watchlisted INTEGER NOT NULL DEFAULT 0,
+          monthly_budget REAL DEFAULT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          updated_at_ms INTEGER NOT NULL,
+          deleted_at_ms INTEGER DEFAULT NULL
+      );
+    `);
+
+    // 3. Recreate transactions without CHECK constraint, adding split/refund/exclude columns
+    if (tables.has('transactions')) {
+      db.exec(`
+        CREATE TABLE "${s}".transactions_v2 (
+            id TEXT PRIMARY KEY,
+            date TEXT NOT NULL,
+            type TEXT NOT NULL,
+            amount REAL NOT NULL,
+            category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+            primary_category TEXT NOT NULL,
+            secondary_category TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            parent_tx_id TEXT DEFAULT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+            refund_of_tx_id TEXT DEFAULT NULL REFERENCES transactions(id) ON DELETE SET NULL,
+            exclude_from_stats INTEGER NOT NULL DEFAULT 0,
+            created_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            deleted_at_ms INTEGER DEFAULT NULL
+        );
+        INSERT INTO "${s}".transactions_v2 (
+            id, date, type, amount, category_id, primary_category, secondary_category, notes,
+            parent_tx_id, refund_of_tx_id, exclude_from_stats,
+            created_at_ms, updated_at_ms, deleted_at_ms
+        )
+        SELECT
+            id, date, type, amount, category_id, primary_category, secondary_category, notes,
+            NULL, NULL, 0,
+            created_at_ms, updated_at_ms, deleted_at_ms
+        FROM "${s}".transactions;
+        DROP TABLE "${s}".transactions;
+        ALTER TABLE "${s}".transactions_v2 RENAME TO transactions;
+      `);
+    }
+
+    // 4. Recreate accounts without CHECK constraint, adding is_liability & metadata_json
+    if (tables.has('accounts')) {
+      db.exec(`
+        CREATE TABLE "${s}".accounts_v2 (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            group_type TEXT NOT NULL DEFAULT 'cash_liquidity',
+            is_liability INTEGER NOT NULL DEFAULT 0,
+            country_code TEXT NOT NULL DEFAULT '',
+            currency TEXT NOT NULL DEFAULT 'EUR',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            updated_at_ms INTEGER NOT NULL,
+            deleted_at_ms INTEGER DEFAULT NULL
+        );
+        INSERT INTO "${s}".accounts_v2 (
+            id, name, group_type, is_liability, country_code, currency,
+            metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms
+        )
+        SELECT
+            id, name, group_type, 0, country_code, currency,
+            '{}', sort_order, is_archived, updated_at_ms, deleted_at_ms
+        FROM "${s}".accounts;
+        DROP TABLE "${s}".accounts;
+        ALTER TABLE "${s}".accounts_v2 RENAME TO accounts;
+      `);
+    }
+
+    // 5. Migrate etf_holdings -> holdings (preserving legacy quote/shares in metadata_json)
+    if (tables.has('etf_holdings')) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS "${s}".holdings (
+            id TEXT PRIMARY KEY,
+            symbol TEXT NOT NULL UNIQUE,
+            quote_ticker TEXT NOT NULL DEFAULT '',
+            exchange_label TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL DEFAULT '',
+            asset_class TEXT NOT NULL DEFAULT 'etf',
+            portfolio_group TEXT NOT NULL DEFAULT 'Core Portfolio',
+            currency TEXT NOT NULL DEFAULT 'EUR',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            updated_at_ms INTEGER NOT NULL,
+            deleted_at_ms INTEGER DEFAULT NULL
+        );
+        INSERT INTO "${s}".holdings (
+            id, symbol, quote_ticker, exchange_label, name,
+            asset_class, portfolio_group, currency, metadata_json,
+            sort_order, is_archived, updated_at_ms, deleted_at_ms
+        )
+        SELECT
+            id, symbol, quote_ticker, exchange_label, name,
+            'etf', 'Core Portfolio', 'EUR',
+            json_object(
+              'legacyCurrentShares', current_shares,
+              'legacyLastUnitPrice', last_unit_price,
+              'legacyYtdStartPrice', ytd_start_price
+            ),
+            sort_order, is_archived, updated_at_ms, deleted_at_ms
+        FROM "${s}".etf_holdings;
+        DROP TABLE "${s}".etf_holdings;
+      `);
+    }
+
+    // 6. Recreate monthly_snapshots without derived columns
+    if (tables.has('monthly_snapshots')) {
+      db.exec(`
+        CREATE TABLE "${s}".monthly_snapshots_v2 (
+            id TEXT PRIMARY KEY,
+            year_month TEXT NOT NULL UNIQUE,
+            override_income REAL DEFAULT NULL,
+            override_expenses REAL DEFAULT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            updated_at_ms INTEGER NOT NULL,
+            deleted_at_ms INTEGER DEFAULT NULL
+        );
+        INSERT INTO "${s}".monthly_snapshots_v2 (
+            id, year_month, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms
+        )
+        SELECT
+            id, year_month, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms
+        FROM "${s}".monthly_snapshots;
+        DROP TABLE "${s}".monthly_snapshots;
+        ALTER TABLE "${s}".monthly_snapshots_v2 RENAME TO monthly_snapshots;
+      `);
+    }
+
+    // 7. Migrate etf_snapshots -> holding_snapshots (without derived total_value)
+    if (tables.has('etf_snapshots')) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS "${s}".holding_snapshots (
+            id TEXT PRIMARY KEY,
+            year_month TEXT NOT NULL REFERENCES monthly_snapshots(year_month) ON DELETE CASCADE,
+            holding_id TEXT NOT NULL REFERENCES holdings(id) ON DELETE CASCADE,
+            shares REAL NOT NULL DEFAULT 0.0,
+            unit_price REAL NOT NULL DEFAULT 0.0,
+            updated_at_ms INTEGER NOT NULL,
+            deleted_at_ms INTEGER DEFAULT NULL,
+            UNIQUE(year_month, holding_id)
+        );
+        INSERT INTO "${s}".holding_snapshots (
+            id, year_month, holding_id, shares, unit_price, updated_at_ms, deleted_at_ms
+        )
+        SELECT
+            id, year_month, holding_id, shares, unit_price, updated_at_ms, deleted_at_ms
+        FROM "${s}".etf_snapshots;
+        DROP TABLE "${s}".etf_snapshots;
+      `);
+    }
+
+    // 8. Create all v2 indexes
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS "${s}".idx_tx_date ON transactions(date) WHERE deleted_at_ms IS NULL;
+      CREATE INDEX IF NOT EXISTS "${s}".idx_tx_cat_date ON transactions(primary_category, date) WHERE deleted_at_ms IS NULL;
+      CREATE INDEX IF NOT EXISTS "${s}".idx_tx_parent ON transactions(parent_tx_id) WHERE parent_tx_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS "${s}".idx_tx_refund ON transactions(refund_of_tx_id) WHERE refund_of_tx_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS "${s}".idx_acc_snap_ym ON account_snapshots(year_month) WHERE deleted_at_ms IS NULL;
+      CREATE INDEX IF NOT EXISTS "${s}".idx_hold_snap_ym ON holding_snapshots(year_month) WHERE deleted_at_ms IS NULL;
+    `);
+
+    // 9. Bump schema version
+    db.exec(`PRAGMA "${s}".user_version = 2;`);
+    db.exec('COMMIT;');
+    return true;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // ignore rollback errors
+    }
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}

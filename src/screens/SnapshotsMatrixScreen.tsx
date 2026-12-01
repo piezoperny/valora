@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -12,13 +13,15 @@ import {
   buildNetWorthTimeline,
   type NetWorthTimelinePoint,
 } from '../domain/analytics';
-import type {
-  Account,
-  AccountSnapshot,
-  EtfHolding,
-  EtfSnapshot,
-  MonthlySnapshot,
-  Transaction,
+import { getHoldingQuote } from '../market/quoteCache';
+import {
+  LIABILITY_GROUP_TYPES,
+  type Account,
+  type AccountSnapshot,
+  type Holding,
+  type HoldingSnapshot,
+  type MonthlySnapshot,
+  type Transaction,
 } from '../types/models';
 import {
   BottomSheetOrModal,
@@ -36,10 +39,11 @@ import {
 
 export interface SnapshotsMatrixScreenProps {
   accounts: readonly Account[];
-  holdings: readonly EtfHolding[];
+  holdings: readonly Holding[];
   monthlySnapshots: readonly MonthlySnapshot[];
   accountSnapshots: readonly AccountSnapshot[];
-  etfSnapshots: readonly EtfSnapshot[];
+  holdingSnapshots?: readonly HoldingSnapshot[];
+  etfSnapshots?: readonly HoldingSnapshot[];
   transactions: readonly Transaction[];
   currency?: string;
   onSaveAccountSnapshot: (
@@ -78,9 +82,16 @@ const MONTH_LABELS = [
   'Dec',
 ] as const;
 
+const CASH_SAVINGS_GROUPS = new Set(['cash_liquidity', 'savings', 'cash_on_hand']);
+const OTHER_ASSET_GROUPS = new Set(['real_estate', 'vehicle', 'venture', 'pension']);
+
 function getCurrentYearMonth(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function isLiabilityAccount(acc: Account): boolean {
+  return acc.is_liability === 1 || LIABILITY_GROUP_TYPES.has(acc.group_type);
 }
 
 export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
@@ -88,6 +99,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   holdings,
   monthlySnapshots,
   accountSnapshots,
+  holdingSnapshots,
   etfSnapshots,
   transactions,
   currency = '€',
@@ -97,6 +109,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   onAddAccount,
   onAddEtf,
 }) => {
+  const resolvedHoldingSnapshots = holdingSnapshots ?? etfSnapshots ?? [];
   const currentYm = getCurrentYearMonth();
   const currentYear = Number(currentYm.slice(0, 4));
 
@@ -114,6 +127,11 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [addEtfOpen, setAddEtfOpen] = useState(false);
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+
+  const toggleSection = (key: string) => {
+    setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   // Desktop inline edit state for Account cell
   const [editingAccCell, setEditingAccCell] = useState<{
@@ -122,10 +140,10 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     value: string;
   } | null>(null);
 
-  // Desktop modal/popover edit state for ETF cell (shares + price + total)
+  // Desktop modal/popover edit state for Holding cell (shares + price)
   const [editingEtfCell, setEditingEtfCell] = useState<{
     yearMonth: string;
-    holding: EtfHolding;
+    holding: Holding;
     shares: string;
     unitPrice: string;
   } | null>(null);
@@ -149,9 +167,52 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     [holdings],
   );
 
+  const cashSavingsAccounts = useMemo(
+    () =>
+      activeAccounts.filter(
+        (a) => !isLiabilityAccount(a) && CASH_SAVINGS_GROUPS.has(a.group_type),
+      ),
+    [activeAccounts],
+  );
+
+  const assetAccounts = useMemo(
+    () =>
+      activeAccounts.filter(
+        (a) => !isLiabilityAccount(a) && OTHER_ASSET_GROUPS.has(a.group_type),
+      ),
+    [activeAccounts],
+  );
+
+  const liabilityAccounts = useMemo(
+    () => activeAccounts.filter((a) => isLiabilityAccount(a)),
+    [activeAccounts],
+  );
+
+  const holdingsByPortfolio = useMemo(() => {
+    const groups = new Map<string, Holding[]>();
+    for (const h of activeHoldings) {
+      const groupName = h.portfolio_group?.trim() || 'Core Portfolio';
+      const list = groups.get(groupName) ?? [];
+      list.push(h);
+      groups.set(groupName, list);
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [activeHoldings]);
+
+  const existingPortfolioGroups = useMemo(
+    () => holdingsByPortfolio.map(([name]) => name),
+    [holdingsByPortfolio],
+  );
+
   const timeline = useMemo(
-    () => buildNetWorthTimeline(monthlySnapshots, transactions),
-    [monthlySnapshots, transactions],
+    () =>
+      buildNetWorthTimeline(monthlySnapshots, transactions, {
+        accounts,
+        holdings,
+        accountSnapshots,
+        holdingSnapshots: resolvedHoldingSnapshots,
+      }),
+    [monthlySnapshots, transactions, accounts, holdings, accountSnapshots, resolvedHoldingSnapshots],
   );
 
   const timelineByYm = useMemo(() => {
@@ -172,15 +233,15 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     return map;
   }, [accountSnapshots]);
 
-  const etfSnapMap = useMemo(() => {
-    const map = new Map<string, EtfSnapshot>();
-    for (const s of etfSnapshots) {
+  const holdingSnapMap = useMemo(() => {
+    const map = new Map<string, HoldingSnapshot>();
+    for (const s of resolvedHoldingSnapshots) {
       if (s.deleted_at_ms === null) {
         map.set(`${s.year_month}:${s.holding_id}`, s);
       }
     }
     return map;
-  }, [etfSnapshots]);
+  }, [resolvedHoldingSnapshots]);
 
   // Columns for selectedYear: Prior Dec + 12 months
   const yearColumns = useMemo(() => {
@@ -213,18 +274,15 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
     const nextEtf: Record<string, { shares: string; unitPrice: string }> = {};
     for (const h of activeHoldings) {
-      const curr = etfSnapMap.get(`${mobileMonth}:${h.id}`);
-      const prev = etfSnapMap.get(`${prevYm}:${h.id}`);
-      const shares = curr
-        ? curr.shares
-        : prev
-          ? prev.shares
-          : h.current_shares;
+      const curr = holdingSnapMap.get(`${mobileMonth}:${h.id}`);
+      const prev = holdingSnapMap.get(`${prevYm}:${h.id}`);
+      const cachedPrice = getHoldingQuote(h.id)?.price ?? 0;
+      const shares = curr ? curr.shares : prev ? prev.shares : 0;
       const price = curr
         ? curr.unit_price
         : prev
           ? prev.unit_price
-          : h.last_unit_price;
+          : cachedPrice;
       nextEtf[h.id] = {
         shares: String(shares),
         unitPrice: String(price),
@@ -232,7 +290,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     }
     setMobileEtfDraft(nextEtf);
     setMobileSavedBanner(false);
-  }, [mobileMonth, activeAccounts, activeHoldings, accSnapMap, etfSnapMap]);
+  }, [mobileMonth, activeAccounts, activeHoldings, accSnapMap, holdingSnapMap]);
 
   const handlePrefillFromPrevMonth = () => {
     const prevYm = addMonthsToYearMonth(mobileMonth, -1);
@@ -245,29 +303,51 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
     const nextEtf: Record<string, { shares: string; unitPrice: string }> = {};
     for (const h of activeHoldings) {
-      const prev = etfSnapMap.get(`${prevYm}:${h.id}`);
+      const prev = holdingSnapMap.get(`${prevYm}:${h.id}`);
+      const cachedPrice = getHoldingQuote(h.id)?.price ?? 0;
       nextEtf[h.id] = {
-        shares: String(prev ? prev.shares : h.current_shares),
-        unitPrice: String(prev ? prev.unit_price : h.last_unit_price),
+        shares: String(prev ? prev.shares : 0),
+        unitPrice: String(prev ? prev.unit_price : cachedPrice),
       };
     }
     setMobileEtfDraft(nextEtf);
   };
 
   const mobileTotals = useMemo(() => {
-    let liq = 0;
-    for (const acc of activeAccounts) {
-      liq += Number.parseFloat(mobileAccDraft[acc.id] || '0') || 0;
+    let cashAndSavings = 0;
+    for (const acc of cashSavingsAccounts) {
+      cashAndSavings += Number.parseFloat(mobileAccDraft[acc.id] || '0') || 0;
     }
-    let stk = 0;
+    let otherAssets = 0;
+    for (const acc of assetAccounts) {
+      otherAssets += Number.parseFloat(mobileAccDraft[acc.id] || '0') || 0;
+    }
+    let liabilities = 0;
+    for (const acc of liabilityAccounts) {
+      liabilities += Math.abs(Number.parseFloat(mobileAccDraft[acc.id] || '0') || 0);
+    }
+    let portfolios = 0;
     for (const h of activeHoldings) {
       const d = mobileEtfDraft[h.id];
       const sh = Number.parseFloat(d?.shares || '0') || 0;
       const pr = Number.parseFloat(d?.unitPrice || '0') || 0;
-      stk += sh * pr;
+      portfolios += sh * pr;
     }
-    return { liq, stk, nw: liq + stk };
-  }, [activeAccounts, activeHoldings, mobileAccDraft, mobileEtfDraft]);
+    return {
+      cashAndSavings,
+      portfolios,
+      otherAssets,
+      liabilities,
+      nw: cashAndSavings + portfolios + otherAssets - liabilities,
+    };
+  }, [
+    cashSavingsAccounts,
+    assetAccounts,
+    liabilityAccounts,
+    activeHoldings,
+    mobileAccDraft,
+    mobileEtfDraft,
+  ]);
 
   const handleSaveMobileCheckIn = async () => {
     setSavingMobile(true);
@@ -331,7 +411,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     await onSaveEtfSnapshot(yearMonth, holding.id, sh, pr, sh * pr);
   };
 
-  // Helper to compute AVG/YTD across the 12 months of selectedYear
+  // Helper to compute Avg across the 12 months of selectedYear
   const monthKeysOnly = yearColumns.slice(1).map((c) => c.key);
 
   const avgForMetric = (
@@ -349,6 +429,188 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     return vals.reduce((a, b) => a + b, 0) / vals.length;
   };
 
+  const renderDesktopAccountRows = (list: readonly Account[], isLiability = false) =>
+    list.map((acc) => (
+      <tr key={acc.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+        <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08] truncate max-w-[180px]">
+          <span className={isLiability ? 'text-coral' : undefined}>{acc.name}</span>
+        </td>
+        {yearColumns.map((col) => {
+          const snap = accSnapMap.get(`${col.key}:${acc.id}`);
+          const isEditing =
+            editingAccCell?.yearMonth === col.key &&
+            editingAccCell?.accountId === acc.id;
+          return (
+            <td
+              key={col.key}
+              onClick={() => {
+                if (!isEditing) {
+                  setEditingAccCell({
+                    yearMonth: col.key,
+                    accountId: acc.id,
+                    value: String(snap?.balance ?? 0),
+                  });
+                }
+              }}
+              className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
+            >
+              {isEditing ? (
+                <input
+                  type="number"
+                  step="any"
+                  autoFocus
+                  value={editingAccCell.value}
+                  onChange={(e) =>
+                    setEditingAccCell({
+                      ...editingAccCell,
+                      value: e.target.value,
+                    })
+                  }
+                  onBlur={commitAccCell}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitAccCell();
+                    if (e.key === 'Escape') setEditingAccCell(null);
+                  }}
+                  className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
+                />
+              ) : (
+                <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
+                  <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                  {snap ? (
+                    <TabularAmount
+                      amount={isLiability ? -Math.abs(snap.balance) : snap.balance}
+                      currency={currency}
+                      decimals={0}
+                      className={isLiability ? 'text-coral' : undefined}
+                    />
+                  ) : (
+                    <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
+                      +
+                    </span>
+                  )}
+                </div>
+              )}
+            </td>
+          );
+        })}
+        <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
+          {(() => {
+            const vals = monthKeysOnly
+              .map((ym) => accSnapMap.get(`${ym}:${acc.id}`)?.balance)
+              .filter((v): v is number => v !== undefined);
+            if (vals.length === 0) return '—';
+            const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+            return (
+              <TabularAmount
+                amount={isLiability ? -Math.abs(avg) : avg}
+                currency={currency}
+                decimals={0}
+                className={isLiability ? 'text-coral' : undefined}
+              />
+            );
+          })()}
+        </td>
+      </tr>
+    ));
+
+  const renderDesktopHoldingRows = (list: readonly Holding[]) =>
+    list.map((h) => (
+      <tr key={h.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+        <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
+          <span className="inline-flex items-center gap-1.5">
+            <span>{h.symbol}</span>
+            <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
+              {h.asset_class}
+            </span>
+          </span>
+        </td>
+        {yearColumns.map((col) => {
+          const snap = holdingSnapMap.get(`${col.key}:${h.id}`);
+          const snapValue = snap ? snap.shares * snap.unit_price : null;
+          const cachedPrice = getHoldingQuote(h.id)?.price ?? 0;
+          return (
+            <td
+              key={col.key}
+              onClick={() =>
+                setEditingEtfCell({
+                  yearMonth: col.key,
+                  holding: h,
+                  shares: String(snap?.shares ?? 0),
+                  unitPrice: String(snap?.unit_price ?? cachedPrice),
+                })
+              }
+              className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
+              title="Click to edit shares & price"
+            >
+              <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
+                <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                {snapValue !== null ? (
+                  <TabularAmount
+                    amount={snapValue}
+                    currency={currency}
+                    decimals={0}
+                  />
+                ) : (
+                  <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
+                    +
+                  </span>
+                )}
+              </div>
+            </td>
+          );
+        })}
+        <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
+          {(() => {
+            const vals = monthKeysOnly
+              .map((ym) => {
+                const s = holdingSnapMap.get(`${ym}:${h.id}`);
+                return s ? s.shares * s.unit_price : undefined;
+              })
+              .filter((v): v is number => v !== undefined);
+            if (vals.length === 0) return '—';
+            const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+            return <TabularAmount amount={avg} currency={currency} decimals={0} />;
+          })()}
+        </td>
+      </tr>
+    ));
+
+  const renderSectionHeaderRow = (
+    sectionKey: string,
+    label: string,
+    count: number,
+    tone: 'default' | 'coral' = 'default',
+  ) => {
+    const isCollapsed = Boolean(collapsedSections[sectionKey]);
+    return (
+      <tr
+        key={`sec-${sectionKey}`}
+        onClick={() => toggleSection(sectionKey)}
+        className="bg-surface-muted-light/55 dark:bg-surface-muted-dark/55 cursor-pointer hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors"
+      >
+        <td
+          colSpan={yearColumns.length + 2}
+          className={[
+            'px-3 py-2 font-semibold text-xs',
+            tone === 'coral'
+              ? 'text-coral'
+              : 'text-ink-muted-light dark:text-ink-muted-dark',
+          ].join(' ')}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            {isCollapsed ? (
+              <ChevronRight className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+            <span>{label}</span>
+            <span className="opacity-70">({count})</span>
+          </span>
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <div className="space-y-4" data-testid="snapshots-screen">
       {/* Header Bar */}
@@ -358,7 +620,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             Net Worth Snapshots
           </h1>
           <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-            Track monthly ETF holdings &amp; cash balances
+            Track monthly cash, portfolios, assets &amp; liabilities
           </p>
         </div>
 
@@ -369,7 +631,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Account</span>
+            <span>Add Account / Asset</span>
           </button>
           <button
             type="button"
@@ -377,7 +639,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add ETF</span>
+            <span>Add Holding</span>
           </button>
         </div>
       </div>
@@ -568,7 +830,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
                 <tr>
                   <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-1.5 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
-                    Stocks
+                    Portfolios
                   </td>
                   {yearColumns.map((col) => {
                     const p = timelineByYm.get(col.key);
@@ -600,7 +862,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
                 <tr>
                   <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-1.5 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
-                    Liquidity
+                    Cash &amp; Savings
                   </td>
                   {yearColumns.map((col) => {
                     const p = timelineByYm.get(col.key);
@@ -629,6 +891,80 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     })()}
                   </td>
                 </tr>
+
+                {assetAccounts.length > 0 && (
+                  <tr>
+                    <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-1.5 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
+                      Assets
+                    </td>
+                    {yearColumns.map((col) => {
+                      const p = timelineByYm.get(col.key);
+                      return (
+                        <td key={col.key} className="px-2.5 py-1.5 text-right tabular-nums">
+                          {p ? (
+                            <TabularAmount
+                              amount={p.totalOtherAssets}
+                              currency={currency}
+                              decimals={0}
+                            />
+                          ) : (
+                            <span className="opacity-30">—</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className="px-3 py-1.5 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08]">
+                      {(() => {
+                        const avg = avgForMetric((p) => p.totalOtherAssets);
+                        return avg !== null ? (
+                          <TabularAmount amount={avg} currency={currency} decimals={0} />
+                        ) : (
+                          '—'
+                        );
+                      })()}
+                    </td>
+                  </tr>
+                )}
+
+                {liabilityAccounts.length > 0 && (
+                  <tr>
+                    <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-1.5 font-medium text-coral border-r border-black/[0.06] dark:border-white/[0.08]">
+                      Liabilities
+                    </td>
+                    {yearColumns.map((col) => {
+                      const p = timelineByYm.get(col.key);
+                      return (
+                        <td key={col.key} className="px-2.5 py-1.5 text-right tabular-nums">
+                          {p ? (
+                            <TabularAmount
+                              amount={-Math.abs(p.totalLiabilities)}
+                              currency={currency}
+                              decimals={0}
+                              className="text-coral"
+                            />
+                          ) : (
+                            <span className="opacity-30">—</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className="px-3 py-1.5 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08]">
+                      {(() => {
+                        const avg = avgForMetric((p) => p.totalLiabilities);
+                        return avg !== null ? (
+                          <TabularAmount
+                            amount={-Math.abs(avg)}
+                            currency={currency}
+                            decimals={0}
+                            className="text-coral"
+                          />
+                        ) : (
+                          '—'
+                        );
+                      })()}
+                    </td>
+                  </tr>
+                )}
 
                 {/* Cashflow Summary Rows */}
                 <tr>
@@ -761,192 +1097,72 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   </td>
                 </tr>
 
-                {/* Section Header: ETFs */}
-                <tr className="bg-surface-muted-light/50 dark:bg-surface-muted-dark/50">
-                  <td
-                    colSpan={yearColumns.length + 2}
-                    className="px-3 py-2 font-semibold text-xs text-ink-muted-light dark:text-ink-muted-dark"
-                  >
-                    Stocks &amp; ETFs · click any cell to edit shares &amp; price
-                  </td>
-                </tr>
-
-                {activeHoldings.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={yearColumns.length + 2}
-                      className="px-3 py-4 text-center"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setAddEtfOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add your first ETF</span>
-                      </button>
-                    </td>
-                  </tr>
-                ) : (
-                  activeHoldings.map((h) => (
-                    <tr key={h.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
-                      <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
-                        {h.symbol}
-                      </td>
-                      {yearColumns.map((col) => {
-                        const snap = etfSnapMap.get(`${col.key}:${h.id}`);
-                        return (
-                          <td
-                            key={col.key}
-                            onClick={() =>
-                              setEditingEtfCell({
-                                yearMonth: col.key,
-                                holding: h,
-                                shares: String(snap?.shares ?? h.current_shares),
-                                unitPrice: String(
-                                  snap?.unit_price ?? h.last_unit_price,
-                                ),
-                              })
-                            }
-                            className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
-                            title="Click to edit ETF shares & price"
-                          >
-                            <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
-                              <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
-                              {snap ? (
-                                <TabularAmount
-                                  amount={snap.total_value}
-                                  currency={currency}
-                                  decimals={0}
-                                />
-                              ) : (
-                                <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
-                                  +
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                        );
-                      })}
-                      <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
-                        {(() => {
-                          const vals = monthKeysOnly
-                            .map((ym) => etfSnapMap.get(`${ym}:${h.id}`)?.total_value)
-                            .filter((v): v is number => v !== undefined);
-                          if (vals.length === 0) return '—';
-                          const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-                          return (
-                            <TabularAmount amount={avg} currency={currency} decimals={0} />
-                          );
-                        })()}
+                {/* Section 1: Cash & Savings */}
+                {renderSectionHeaderRow('cash_savings', 'Cash & Savings', cashSavingsAccounts.length)}
+                {!collapsedSections['cash_savings'] &&
+                  (cashSavingsAccounts.length === 0 ? (
+                    <tr>
+                      <td colSpan={yearColumns.length + 2} className="px-3 py-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setAddAccountOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add cash or savings account</span>
+                        </button>
                       </td>
                     </tr>
-                  ))
+                  ) : (
+                    renderDesktopAccountRows(cashSavingsAccounts)
+                  ))}
+
+                {/* Section 2: Per-Portfolio Holdings */}
+                {holdingsByPortfolio.length === 0 ? (
+                  <>
+                    {renderSectionHeaderRow('portfolio_empty', 'Portfolios', 0)}
+                    {!collapsedSections['portfolio_empty'] && (
+                      <tr>
+                        <td colSpan={yearColumns.length + 2} className="px-3 py-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setAddEtfOpen(true)}
+                            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add your first holding</span>
+                          </button>
+                        </td>
+                      </tr>
+                    )}
+                  </>
+                ) : (
+                  holdingsByPortfolio.map(([groupName, groupHoldings]) => {
+                    const secKey = `portfolio:${groupName}`;
+                    return (
+                      <React.Fragment key={secKey}>
+                        {renderSectionHeaderRow(secKey, groupName, groupHoldings.length)}
+                        {!collapsedSections[secKey] && renderDesktopHoldingRows(groupHoldings)}
+                      </React.Fragment>
+                    );
+                  })
                 )}
 
-                {/* Section Header: Cash Accounts */}
-                <tr className="bg-surface-muted-light/50 dark:bg-surface-muted-dark/50">
-                  <td
-                    colSpan={yearColumns.length + 2}
-                    className="px-3 py-2 font-semibold text-xs text-ink-muted-light dark:text-ink-muted-dark"
-                  >
-                    Cash &amp; liquidity accounts · click any cell to edit balance
-                  </td>
-                </tr>
+                {/* Section 3: Other Assets (Real Estate, Vehicles, Ventures, Pension) */}
+                {assetAccounts.length > 0 && (
+                  <>
+                    {renderSectionHeaderRow('assets', 'Assets', assetAccounts.length)}
+                    {!collapsedSections['assets'] && renderDesktopAccountRows(assetAccounts)}
+                  </>
+                )}
 
-                {activeAccounts.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={yearColumns.length + 2}
-                      className="px-3 py-4 text-center"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setAddAccountOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add your first account</span>
-                      </button>
-                    </td>
-                  </tr>
-                ) : (
-                  activeAccounts.map((acc) => (
-                    <tr key={acc.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
-                      <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08] truncate max-w-[180px]">
-                        {acc.name}
-                      </td>
-                      {yearColumns.map((col) => {
-                        const snap = accSnapMap.get(`${col.key}:${acc.id}`);
-                        const isEditing =
-                          editingAccCell?.yearMonth === col.key &&
-                          editingAccCell?.accountId === acc.id;
-                        return (
-                          <td
-                            key={col.key}
-                            onClick={() => {
-                              if (!isEditing) {
-                                setEditingAccCell({
-                                  yearMonth: col.key,
-                                  accountId: acc.id,
-                                  value: String(snap?.balance ?? 0),
-                                });
-                              }
-                            }}
-                            className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
-                          >
-                            {isEditing ? (
-                              <input
-                                type="number"
-                                step="any"
-                                autoFocus
-                                value={editingAccCell.value}
-                                onChange={(e) =>
-                                  setEditingAccCell({
-                                    ...editingAccCell,
-                                    value: e.target.value,
-                                  })
-                                }
-                                onBlur={commitAccCell}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') commitAccCell();
-                                  if (e.key === 'Escape') setEditingAccCell(null);
-                                }}
-                                className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
-                              />
-                            ) : (
-                              <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
-                                <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
-                                {snap ? (
-                                  <TabularAmount
-                                    amount={snap.balance}
-                                    currency={currency}
-                                    decimals={0}
-                                  />
-                                ) : (
-                                  <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
-                                    +
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                        );
-                      })}
-                      <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
-                        {(() => {
-                          const vals = monthKeysOnly
-                            .map((ym) => accSnapMap.get(`${ym}:${acc.id}`)?.balance)
-                            .filter((v): v is number => v !== undefined);
-                          if (vals.length === 0) return '—';
-                          const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-                          return (
-                            <TabularAmount amount={avg} currency={currency} decimals={0} />
-                          );
-                        })()}
-                      </td>
-                    </tr>
-                  ))
+                {/* Section 4: Liabilities (Loans, Credit Cards) */}
+                {liabilityAccounts.length > 0 && (
+                  <>
+                    {renderSectionHeaderRow('liabilities', 'Liabilities', liabilityAccounts.length, 'coral')}
+                    {!collapsedSections['liabilities'] &&
+                      renderDesktopAccountRows(liabilityAccounts, true)}
+                  </>
                 )}
               </tbody>
             </table>
@@ -984,13 +1200,13 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-center rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 p-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 p-3">
             <div>
               <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                Liquidity
+                Cash &amp; Savings
               </span>
               <TabularAmount
-                amount={mobileTotals.liq}
+                amount={mobileTotals.cashAndSavings}
                 currency={currency}
                 decimals={0}
                 className="block text-sm font-semibold mt-0.5"
@@ -998,15 +1214,38 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </div>
             <div>
               <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                Stocks
+                Portfolios
               </span>
               <TabularAmount
-                amount={mobileTotals.stk}
+                amount={mobileTotals.portfolios}
                 currency={currency}
                 decimals={0}
                 className="block text-sm font-semibold mt-0.5"
               />
             </div>
+            {mobileTotals.liabilities > 0 ? (
+              <div>
+                <span className="text-[11px] text-coral">Liabilities</span>
+                <TabularAmount
+                  amount={-mobileTotals.liabilities}
+                  currency={currency}
+                  decimals={0}
+                  className="block text-sm font-semibold text-coral mt-0.5"
+                />
+              </div>
+            ) : (
+              <div>
+                <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                  Assets
+                </span>
+                <TabularAmount
+                  amount={mobileTotals.otherAssets}
+                  currency={currency}
+                  decimals={0}
+                  className="block text-sm font-semibold mt-0.5"
+                />
+              </div>
+            )}
             <div>
               <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                 Net Worth
@@ -1030,138 +1269,187 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
           </button>
         </Card>
 
-        {/* Cash Accounts Check-In */}
-        <Card padding="md" className="space-y-3">
-          <h2 className="text-sm font-semibold">Cash &amp; Liquidity</h2>
-          {activeAccounts.length === 0 ? (
-            <div className="space-y-2">
-              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                No accounts yet.
-              </p>
-              <button
-                type="button"
-                onClick={() => setAddAccountOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add your first account</span>
-              </button>
-            </div>
+        {/* Mobile Section 1: Cash & Savings */}
+        <CollapsibleMobileCard
+          title="Cash & Savings"
+          count={cashSavingsAccounts.length}
+          collapsed={Boolean(collapsedSections['cash_savings'])}
+          onToggle={() => toggleSection('cash_savings')}
+        >
+          {cashSavingsAccounts.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => setAddAccountOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add cash or savings account</span>
+            </button>
           ) : (
             <div className="space-y-2.5">
-              {activeAccounts.map((acc) => (
-                <div
+              {cashSavingsAccounts.map((acc) => (
+                <MobileAccountInputRow
                   key={acc.id}
-                  className="flex items-center justify-between gap-3"
-                >
-                  <label className="text-sm font-medium truncate flex-1">
-                    {acc.name}
-                  </label>
-                  <div className="relative w-32">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                      {currency}
-                    </span>
-                    <input
-                      type="number"
-                      step="any"
-                      value={mobileAccDraft[acc.id] ?? '0'}
-                      onChange={(e) =>
-                        setMobileAccDraft((prev) => ({
-                          ...prev,
-                          [acc.id]: e.target.value,
-                        }))
-                      }
-                      className="w-full rounded-xl pl-7 pr-2.5 py-1.5 text-right text-sm tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-                    />
-                  </div>
-                </div>
+                  account={acc}
+                  currency={currency}
+                  value={mobileAccDraft[acc.id] ?? '0'}
+                  onChange={(val) =>
+                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
+                  }
+                />
               ))}
             </div>
           )}
-        </Card>
+        </CollapsibleMobileCard>
 
-        {/* ETF Holdings Check-In */}
-        <Card padding="md" className="space-y-3">
-          <h2 className="text-sm font-semibold">Stocks &amp; ETFs</h2>
-          {activeHoldings.length === 0 ? (
-            <div className="space-y-2">
-              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                No ETF holdings yet.
-              </p>
-              <button
-                type="button"
-                onClick={() => setAddEtfOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
+        {/* Mobile Section 2: Per-Portfolio Holdings */}
+        {holdingsByPortfolio.length === 0 ? (
+          <CollapsibleMobileCard
+            title="Portfolios"
+            count={0}
+            collapsed={Boolean(collapsedSections['portfolio_empty'])}
+            onToggle={() => toggleSection('portfolio_empty')}
+          >
+            <button
+              type="button"
+              onClick={() => setAddEtfOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add your first holding</span>
+            </button>
+          </CollapsibleMobileCard>
+        ) : (
+          holdingsByPortfolio.map(([groupName, groupHoldings]) => {
+            const secKey = `portfolio:${groupName}`;
+            return (
+              <CollapsibleMobileCard
+                key={secKey}
+                title={groupName}
+                count={groupHoldings.length}
+                collapsed={Boolean(collapsedSections[secKey])}
+                onToggle={() => toggleSection(secKey)}
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add your first ETF</span>
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {activeHoldings.map((h) => {
-                const draft = mobileEtfDraft[h.id] ?? {
-                  shares: '0',
-                  unitPrice: '0',
-                };
-                const total =
-                  (Number.parseFloat(draft.shares) || 0) *
-                  (Number.parseFloat(draft.unitPrice) || 0);
-                return (
-                  <div
-                    key={h.id}
-                    className="rounded-2xl bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold">{h.symbol}</span>
-                      <TabularAmount
-                        amount={total}
-                        currency={currency}
-                        className="text-sm font-semibold"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mb-0.5">
-                          Shares
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          value={draft.shares}
-                          onChange={(e) =>
-                            setMobileEtfDraft((prev) => ({
-                              ...prev,
-                              [h.id]: { ...draft, shares: e.target.value },
-                            }))
-                          }
-                          className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
-                        />
+                <div className="space-y-3">
+                  {groupHoldings.map((h) => {
+                    const draft = mobileEtfDraft[h.id] ?? {
+                      shares: '0',
+                      unitPrice: '0',
+                    };
+                    const total =
+                      (Number.parseFloat(draft.shares) || 0) *
+                      (Number.parseFloat(draft.unitPrice) || 0);
+                    return (
+                      <div
+                        key={h.id}
+                        className="rounded-2xl bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-semibold">
+                            {h.symbol}{' '}
+                            <span className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark">
+                              {h.asset_class}
+                            </span>
+                          </span>
+                          <TabularAmount
+                            amount={total}
+                            currency={currency}
+                            className="text-sm font-semibold"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mb-0.5">
+                              Shares
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              value={draft.shares}
+                              onChange={(e) =>
+                                setMobileEtfDraft((prev) => ({
+                                  ...prev,
+                                  [h.id]: { ...draft, shares: e.target.value },
+                                }))
+                              }
+                              className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mb-0.5">
+                              Unit Price ({currency})
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              value={draft.unitPrice}
+                              onChange={(e) =>
+                                setMobileEtfDraft((prev) => ({
+                                  ...prev,
+                                  [h.id]: { ...draft, unitPrice: e.target.value },
+                                }))
+                              }
+                              className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
+                            />
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mb-0.5">
-                          Unit Price ({currency})
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          value={draft.unitPrice}
-                          onChange={(e) =>
-                            setMobileEtfDraft((prev) => ({
-                              ...prev,
-                              [h.id]: { ...draft, unitPrice: e.target.value },
-                            }))
-                          }
-                          className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              </CollapsibleMobileCard>
+            );
+          })
+        )}
+
+        {/* Mobile Section 3: Other Assets */}
+        {assetAccounts.length > 0 && (
+          <CollapsibleMobileCard
+            title="Assets"
+            count={assetAccounts.length}
+            collapsed={Boolean(collapsedSections['assets'])}
+            onToggle={() => toggleSection('assets')}
+          >
+            <div className="space-y-2.5">
+              {assetAccounts.map((acc) => (
+                <MobileAccountInputRow
+                  key={acc.id}
+                  account={acc}
+                  currency={currency}
+                  value={mobileAccDraft[acc.id] ?? '0'}
+                  onChange={(val) =>
+                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
+                  }
+                />
+              ))}
             </div>
-          )}
-        </Card>
+          </CollapsibleMobileCard>
+        )}
+
+        {/* Mobile Section 4: Liabilities */}
+        {liabilityAccounts.length > 0 && (
+          <CollapsibleMobileCard
+            title="Liabilities"
+            count={liabilityAccounts.length}
+            tone="coral"
+            collapsed={Boolean(collapsedSections['liabilities'])}
+            onToggle={() => toggleSection('liabilities')}
+          >
+            <div className="space-y-2.5">
+              {liabilityAccounts.map((acc) => (
+                <MobileAccountInputRow
+                  key={acc.id}
+                  account={acc}
+                  currency={currency}
+                  value={mobileAccDraft[acc.id] ?? '0'}
+                  onChange={(val) =>
+                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
+                  }
+                />
+              ))}
+            </div>
+          </CollapsibleMobileCard>
+        )}
 
         {mobileSavedBanner && (
           <div className="flex justify-center">
@@ -1181,7 +1469,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         </button>
       </div>
 
-      {/* Desktop ETF Cell Editor Modal */}
+      {/* Desktop Holding Cell Editor Modal */}
       <BottomSheetOrModal
         open={Boolean(editingEtfCell)}
         onClose={() => setEditingEtfCell(null)}
@@ -1293,15 +1581,15 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             />
           </div>
 
-          {activeHoldings.length > 0 && (
-            <div className="space-y-2">
+          {holdingsByPortfolio.map(([groupName, groupHoldings]) => (
+            <div key={groupName} className="space-y-2">
               <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
-                Stocks / ETFs
+                {groupName}
               </span>
-              {activeHoldings.map((h) => {
+              {groupHoldings.map((h) => {
                 const draft = mobileEtfDraft[h.id] ?? {
-                  shares: String(h.current_shares),
-                  unitPrice: String(h.last_unit_price),
+                  shares: '0',
+                  unitPrice: String(getHoldingQuote(h.id)?.price ?? 0),
                 };
                 return (
                   <div key={h.id} className="grid grid-cols-3 gap-2 items-center">
@@ -1336,16 +1624,66 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 );
               })}
             </div>
-          )}
+          ))}
 
-          {activeAccounts.length > 0 && (
+          {cashSavingsAccounts.length > 0 && (
             <div className="space-y-2">
               <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
-                Cash &amp; Liquidity
+                Cash &amp; Savings
               </span>
-              {activeAccounts.map((acc) => (
+              {cashSavingsAccounts.map((acc) => (
                 <div key={acc.id} className="flex items-center justify-between gap-3">
                   <span className="text-xs font-medium truncate">{acc.name}</span>
+                  <input
+                    type="number"
+                    step="any"
+                    value={mobileAccDraft[acc.id] ?? ''}
+                    onChange={(e) =>
+                      setMobileAccDraft((prev) => ({
+                        ...prev,
+                        [acc.id]: e.target.value,
+                      }))
+                    }
+                    className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {assetAccounts.length > 0 && (
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
+                Assets
+              </span>
+              {assetAccounts.map((acc) => (
+                <div key={acc.id} className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-medium truncate">{acc.name}</span>
+                  <input
+                    type="number"
+                    step="any"
+                    value={mobileAccDraft[acc.id] ?? ''}
+                    onChange={(e) =>
+                      setMobileAccDraft((prev) => ({
+                        ...prev,
+                        [acc.id]: e.target.value,
+                      }))
+                    }
+                    className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {liabilityAccounts.length > 0 && (
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-coral">
+                Liabilities (owed balance)
+              </span>
+              {liabilityAccounts.map((acc) => (
+                <div key={acc.id} className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-medium text-coral truncate">{acc.name}</span>
                   <input
                     type="number"
                     step="any"
@@ -1377,7 +1715,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         </div>
       </BottomSheetOrModal>
 
-      {/* Add Account & Add ETF Modals */}
+      {/* Add Account / Asset / Liability & Add Holding Modals */}
       <AddAccountModal
         open={addAccountOpen}
         onClose={() => setAddAccountOpen(false)}
@@ -1386,8 +1724,83 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       <AddEtfModal
         open={addEtfOpen}
         onClose={() => setAddEtfOpen(false)}
+        existingPortfolioGroups={existingPortfolioGroups}
         onSubmit={onAddEtf}
       />
     </div>
   );
 };
+
+interface CollapsibleMobileCardProps {
+  title: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+  tone?: 'default' | 'coral';
+  children: React.ReactNode;
+}
+
+const CollapsibleMobileCard: React.FC<CollapsibleMobileCardProps> = ({
+  title,
+  count,
+  collapsed,
+  onToggle,
+  tone = 'default',
+  children,
+}) => (
+  <Card padding="md" className="space-y-3">
+    <button
+      type="button"
+      onClick={onToggle}
+      className="w-full flex items-center justify-between text-left cursor-pointer"
+    >
+      <span
+        className={[
+          'text-sm font-semibold inline-flex items-center gap-1.5',
+          tone === 'coral' ? 'text-coral' : '',
+        ].join(' ')}
+      >
+        {collapsed ? (
+          <ChevronRight className="w-4 h-4" />
+        ) : (
+          <ChevronDown className="w-4 h-4" />
+        )}
+        <span>{title}</span>
+      </span>
+      <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+        {count}
+      </span>
+    </button>
+    {!collapsed && children}
+  </Card>
+);
+
+interface MobileAccountInputRowProps {
+  account: Account;
+  currency: string;
+  value: string;
+  onChange: (val: string) => void;
+}
+
+const MobileAccountInputRow: React.FC<MobileAccountInputRowProps> = ({
+  account,
+  currency,
+  value,
+  onChange,
+}) => (
+  <div className="flex items-center justify-between gap-3">
+    <label className="text-sm font-medium truncate flex-1">{account.name}</label>
+    <div className="relative w-32">
+      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted-light dark:text-ink-muted-dark">
+        {currency}
+      </span>
+      <input
+        type="number"
+        step="any"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded-xl pl-7 pr-2.5 py-1.5 text-right text-sm tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+      />
+    </div>
+  </div>
+);

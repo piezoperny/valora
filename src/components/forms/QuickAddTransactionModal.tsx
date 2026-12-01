@@ -1,14 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Delete, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Delete, Link2, Plus, Split, Trash2 } from 'lucide-react';
 import type { CreateCategoryInput } from '../../db/repositories';
 import type { Category, Transaction, TransactionType } from '../../types/models';
-import { BottomSheetOrModal, FilterChip, SegmentedControl } from '../ui';
+import { BottomSheetOrModal, FilterChip, PillBadge, SegmentedControl, TabularAmount } from '../ui';
 import {
   getCategoryColor,
   getCategoryIcon,
   pickNextCategoryColor,
   suggestIconKeyForName,
 } from '../ui/CategoryIcon';
+
+export interface QuickAddSplitLine {
+  category_id: string | null;
+  primary_category: string;
+  secondary_category: string;
+  amount: number; // signed: negative for withdrawal, positive for deposit
+  notes: string;
+}
 
 export interface QuickAddTransactionPayload {
   id?: string;
@@ -19,14 +27,19 @@ export interface QuickAddTransactionPayload {
   primary_category: string;
   secondary_category: string;
   notes: string;
+  refund_of_tx_id?: string | null;
+  exclude_from_stats?: number;
+  splits?: QuickAddSplitLine[];
 }
 
 export interface QuickAddTransactionModalProps {
   open: boolean;
   onClose: () => void;
   categories: readonly Category[];
+  transactions?: readonly Transaction[];
   currency?: string;
   initialTransaction?: Transaction | null;
+  initialSplits?: readonly Transaction[];
   onSubmit: (payload: QuickAddTransactionPayload) => Promise<void> | void;
   onDelete?: (id: string) => Promise<void> | void;
   onCreateCategory?: (input: CreateCategoryInput) => Promise<Category | void>;
@@ -64,19 +77,24 @@ const NUMPAD_KEYS = [
   'BACK',
 ] as const;
 
+const EMPTY_TRANSACTIONS: readonly Transaction[] = [];
+const EMPTY_SPLITS: readonly Transaction[] = [];
+
 export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> = ({
   open,
   onClose,
   categories,
+  transactions = EMPTY_TRANSACTIONS,
   currency = '€',
   initialTransaction = null,
+  initialSplits = EMPTY_SPLITS,
   onSubmit,
   onDelete,
   onCreateCategory,
 }) => {
   const isEditing = Boolean(initialTransaction);
 
-  const [txType, setTxType] = useState<TransactionType>('withdrawal');
+  const [txType, setTxType] = useState<'withdrawal' | 'deposit'>('withdrawal');
   const [amountStr, setAmountStr] = useState<string>('');
   const [date, setDate] = useState<string>(getTodayIso());
   const [primaryCategory, setPrimaryCategory] = useState<string>('');
@@ -85,6 +103,22 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   const [showNumpad, setShowNumpad] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // v2 advanced options (collapsible, leaving 2-tap top flow untouched)
+  const [splitOpen, setSplitOpen] = useState<boolean>(false);
+  const [splitLines, setSplitLines] = useState<
+    Array<{
+      categoryId: string | null;
+      primary: string;
+      secondary: string;
+      amountStr: string;
+      notes: string;
+    }>
+  >([]);
+  const [refundOpen, setRefundOpen] = useState<boolean>(false);
+  const [refundSearch, setRefundSearch] = useState<string>('');
+  const [refundOfTxId, setRefundOfTxId] = useState<string | null>(null);
+  const [excludeFromStats, setExcludeFromStats] = useState<boolean>(false);
 
   // Inline category creation state (must NOT use <form> inside outer <form>)
   const [creatingPrimary, setCreatingPrimary] = useState<boolean>(false);
@@ -123,6 +157,29 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     return activeCategories.filter((c) => c.primary_name === primaryCategory);
   }, [activeCategories, primaryCategory]);
 
+  const withdrawalCandidates = useMemo(() => {
+    const q = refundSearch.trim().toLowerCase();
+    return transactions
+      .filter(
+        (t) =>
+          t.deleted_at_ms === null &&
+          t.type === 'withdrawal' &&
+          (!initialTransaction || t.id !== initialTransaction.id),
+      )
+      .filter((t) => {
+        if (!q) return true;
+        return (
+          t.primary_category.toLowerCase().includes(q) ||
+          t.secondary_category.toLowerCase().includes(q) ||
+          t.notes.toLowerCase().includes(q) ||
+          t.date.includes(q)
+        );
+      })
+      .slice()
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 30);
+  }, [transactions, refundSearch, initialTransaction]);
+
   // Reset form when modal opens or initialTransaction changes
   useEffect(() => {
     if (!open) return;
@@ -133,14 +190,39 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     setCreatingSub(false);
     setNewSubName('');
     setInlineCatError(null);
+    setRefundSearch('');
+
     if (initialTransaction) {
-      setTxType(initialTransaction.type);
+      const inferredBaseType: 'withdrawal' | 'deposit' =
+        initialTransaction.type === 'deposit' || initialTransaction.amount > 0
+          ? 'deposit'
+          : 'withdrawal';
+      setTxType(inferredBaseType);
       setAmountStr(String(Math.abs(initialTransaction.amount)));
       setDate(initialTransaction.date);
       setPrimaryCategory(initialTransaction.primary_category);
       setSecondaryCategory(initialTransaction.secondary_category);
       setNotes(initialTransaction.notes);
       setShowNumpad(false);
+      setRefundOfTxId(initialTransaction.refund_of_tx_id ?? null);
+      setRefundOpen(Boolean(initialTransaction.refund_of_tx_id));
+      setExcludeFromStats(initialTransaction.exclude_from_stats === 1);
+
+      if (initialTransaction.type === 'split_parent' && initialSplits.length > 0) {
+        setSplitOpen(true);
+        setSplitLines(
+          initialSplits.map((s) => ({
+            categoryId: s.category_id,
+            primary: s.primary_category,
+            secondary: s.secondary_category,
+            amountStr: String(Math.abs(s.amount)),
+            notes: s.notes,
+          })),
+        );
+      } else {
+        setSplitOpen(false);
+        setSplitLines([]);
+      }
     } else {
       setTxType('withdrawal');
       setAmountStr('');
@@ -148,8 +230,13 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       setPrimaryCategory('');
       setSecondaryCategory('');
       setNotes('');
+      setSplitOpen(false);
+      setSplitLines([]);
+      setRefundOpen(false);
+      setRefundOfTxId(null);
+      setExcludeFromStats(false);
     }
-  }, [open, initialTransaction]);
+  }, [open, initialTransaction, initialSplits]);
 
   // Ensure valid default primary/secondary when type switches or categories load
   useEffect(() => {
@@ -302,6 +389,39 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     });
   };
 
+  const totalAmountAbs = Number.parseFloat(amountStr.replace(',', '.')) || 0;
+  const splitSumAbs = splitLines.reduce(
+    (sum, line) => sum + (Number.parseFloat(line.amountStr.replace(',', '.')) || 0),
+    0,
+  );
+  const splitRemaining = totalAmountAbs - splitSumAbs;
+
+  const initDefaultSplits = (cats: readonly Category[] = activeCategories) => {
+    const firstCat = cats[0];
+    const secondCat = cats[1] ?? firstCat;
+    const half = totalAmountAbs > 0 ? (totalAmountAbs / 2).toFixed(2) : '';
+    const rest =
+      totalAmountAbs > 0
+        ? Math.max(0, totalAmountAbs - Number(half)).toFixed(2)
+        : '';
+    setSplitLines([
+      {
+        categoryId: firstCat?.id ?? null,
+        primary: firstCat?.primary_name ?? 'Other',
+        secondary: firstCat?.secondary_name ?? 'General',
+        amountStr: half,
+        notes: '',
+      },
+      {
+        categoryId: secondCat?.id ?? null,
+        primary: secondCat?.primary_name ?? 'Other',
+        secondary: secondCat?.secondary_name ?? 'General',
+        amountStr: rest,
+        notes: '',
+      },
+    ]);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -314,6 +434,63 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       setErrorMsg('Please select a date.');
       return;
     }
+
+    const sign = txType === 'withdrawal' ? -1 : 1;
+    const signedAmount = sign * Math.abs(parsed);
+
+    if (splitOpen) {
+      if (splitLines.length < 2) {
+        setErrorMsg('Add at least 2 split lines or disable Split across categories.');
+        return;
+      }
+      const parsedSplits: QuickAddSplitLine[] = [];
+      let sum = 0;
+      for (const line of splitLines) {
+        const lineAmt = Number.parseFloat(line.amountStr.replace(',', '.'));
+        if (!Number.isFinite(lineAmt) || lineAmt <= 0) {
+          setErrorMsg('Every split line must have an amount greater than 0.');
+          return;
+        }
+        sum += lineAmt;
+        parsedSplits.push({
+          category_id: line.categoryId,
+          primary_category: line.primary || 'Other',
+          secondary_category: line.secondary || '',
+          amount: sign * Math.abs(lineAmt),
+          notes: line.notes.trim(),
+        });
+      }
+      if (Math.abs(sum - parsed) > 0.01) {
+        setErrorMsg(
+          `Split lines sum (${currency}${sum.toFixed(2)}) must equal total (${currency}${parsed.toFixed(2)}).`,
+        );
+        return;
+      }
+
+      try {
+        setSubmitting(true);
+        await onSubmit({
+          id: initialTransaction?.id,
+          date,
+          type: 'split_parent',
+          amount: signedAmount,
+          category_id: null,
+          primary_category: 'Split',
+          secondary_category: `${parsedSplits.length} items`,
+          notes: notes.trim(),
+          refund_of_tx_id: null,
+          exclude_from_stats: excludeFromStats ? 1 : 0,
+          splits: parsedSplits,
+        });
+        onClose();
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to save split transaction');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const chosenPrimary = primaryCategory || 'Other';
     const matchedCat =
       activeCategories.find(
@@ -321,9 +498,6 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           c.primary_name === chosenPrimary &&
           c.secondary_name === secondaryCategory,
       ) ?? activeCategories.find((c) => c.primary_name === chosenPrimary);
-
-    const signedAmount =
-      txType === 'withdrawal' ? -Math.abs(parsed) : Math.abs(parsed);
 
     try {
       setSubmitting(true);
@@ -336,6 +510,8 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         primary_category: chosenPrimary,
         secondary_category: secondaryCategory,
         notes: notes.trim(),
+        refund_of_tx_id: txType === 'deposit' ? refundOfTxId : null,
+        exclude_from_stats: excludeFromStats ? 1 : 0,
       });
       onClose();
     } catch (err) {
@@ -371,11 +547,28 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       maxWidthClass="sm:max-w-md"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <SegmentedControl<TransactionType>
+        <SegmentedControl<'withdrawal' | 'deposit'>
           fullWidth
           ariaLabel="Transaction type"
           value={txType}
-          onChange={setTxType}
+          onChange={(next) => {
+            if (next === txType) return;
+            setTxType(next);
+            if (next === 'withdrawal') {
+              setRefundOpen(false);
+              setRefundOfTxId(null);
+            }
+            if (splitOpen) {
+              const targetType = next === 'deposit' ? 'income' : 'expense';
+              const nextCats = categories.filter(
+                (c) =>
+                  c.deleted_at_ms === null &&
+                  c.is_archived === 0 &&
+                  c.type === targetType,
+              );
+              initDefaultSplits(nextCats);
+            }
+          }}
           options={[
             { value: 'withdrawal', label: 'Expense' },
             { value: 'deposit', label: 'Income' },
@@ -714,6 +907,250 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
             onChange={(e) => setNotes(e.target.value)}
             className="w-full rounded-2xl px-3.5 py-2.5 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
           />
+        </div>
+
+        {/* Collapsible v2 Options: Split, Refund Link, Exclude */}
+        <div className="space-y-2 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-surface-muted-light/40 dark:bg-surface-muted-dark/40 p-3">
+          {/* 1. Split across categories */}
+          <div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !splitOpen;
+                setSplitOpen(next);
+                if (next && splitLines.length === 0) {
+                  initDefaultSplits();
+                }
+                if (next) {
+                  setRefundOpen(false);
+                  setRefundOfTxId(null);
+                }
+              }}
+              className="w-full flex items-center justify-between text-xs font-medium text-ink-light dark:text-ink-dark cursor-pointer py-0.5"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Split className="w-3.5 h-3.5 text-sage-mint" />
+                <span>Split across categories</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                {splitOpen && (
+                  <PillBadge variant={Math.abs(splitRemaining) < 0.01 ? 'mint' : 'amber'}>
+                    {Math.abs(splitRemaining) < 0.01
+                      ? 'Balanced'
+                      : `Remaining ${currency}${splitRemaining.toFixed(2)}`}
+                  </PillBadge>
+                )}
+                {splitOpen ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-ink-muted-light" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light" />
+                )}
+              </span>
+            </button>
+
+            {splitOpen && (
+              <div className="mt-2.5 space-y-2">
+                {splitLines.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] p-2.5 space-y-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={line.categoryId ?? ''}
+                        onChange={(e) => {
+                          const cat = activeCategories.find(
+                            (c) => c.id === e.target.value,
+                          );
+                          setSplitLines((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? {
+                                    ...item,
+                                    categoryId: cat?.id ?? null,
+                                    primary: cat?.primary_name ?? item.primary,
+                                    secondary: cat?.secondary_name ?? item.secondary,
+                                  }
+                                : item,
+                            ),
+                          );
+                        }}
+                        className="flex-1 min-w-0 rounded-lg px-2 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                      >
+                        {activeCategories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.primary_name} · {cat.secondary_name || 'General'}
+                          </option>
+                        ))}
+                      </select>
+
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
+                        value={line.amountStr}
+                        onChange={(e) =>
+                          setSplitLines((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, amountStr: e.target.value } : item,
+                            ),
+                          )
+                        }
+                        className="w-24 rounded-lg px-2 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                      />
+
+                      {splitLines.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSplitLines((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Remove split line"
+                          className="p-1 text-coral hover:opacity-80 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder="Line note (optional)…"
+                      value={line.notes}
+                      onChange={(e) =>
+                        setSplitLines((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, notes: e.target.value } : item,
+                          ),
+                        )
+                      }
+                      className="w-full rounded-lg px-2 py-1 text-[11px] bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border border-black/[0.05] dark:border-white/[0.06]"
+                    />
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstCat = activeCategories[0];
+                    setSplitLines((prev) => [
+                      ...prev,
+                      {
+                        categoryId: firstCat?.id ?? null,
+                        primary: firstCat?.primary_name ?? primaryCategory ?? 'Other',
+                        secondary: firstCat?.secondary_name ?? secondaryCategory ?? 'General',
+                        amountStr: splitRemaining > 0 ? splitRemaining.toFixed(2) : '',
+                        notes: '',
+                      },
+                    ]);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-sage-mint hover:underline cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add split line</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Link as refund (only for deposits when not split) */}
+          {txType === 'deposit' && !splitOpen && (
+            <div className="pt-1.5 border-t border-black/[0.05] dark:border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => setRefundOpen((v) => !v)}
+                className="w-full flex items-center justify-between text-xs font-medium text-ink-light dark:text-ink-dark cursor-pointer py-0.5"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-sage-mint" />
+                  <span>Link as refund</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  {refundOfTxId && <PillBadge variant="mint">Linked</PillBadge>}
+                  {refundOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-ink-muted-light" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light" />
+                  )}
+                </span>
+              </button>
+
+              {refundOpen && (
+                <div className="mt-2 space-y-2">
+                  <input
+                    type="text"
+                    placeholder="Search prior expenses by category, note, or date…"
+                    value={refundSearch}
+                    onChange={(e) => setRefundSearch(e.target.value)}
+                    className="w-full rounded-xl px-3 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
+                  />
+
+                  <div className="max-h-36 overflow-y-auto space-y-1">
+                    {refundOfTxId && (
+                      <button
+                        type="button"
+                        onClick={() => setRefundOfTxId(null)}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] text-coral hover:bg-coral/10 cursor-pointer"
+                      >
+                        Clear refund link
+                      </button>
+                    )}
+                    {withdrawalCandidates.length === 0 ? (
+                      <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark px-1">
+                        No matching withdrawal transactions found.
+                      </p>
+                    ) : (
+                      withdrawalCandidates.map((tx) => {
+                        const selected = refundOfTxId === tx.id;
+                        return (
+                          <button
+                            key={tx.id}
+                            type="button"
+                            onClick={() => setRefundOfTxId(tx.id)}
+                            className={[
+                              'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[11px] border cursor-pointer transition-colors',
+                              selected
+                                ? 'border-sage-mint bg-sage-mint/12'
+                                : 'border-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.05]',
+                            ].join(' ')}
+                          >
+                            <div className="min-w-0">
+                              <span className="font-medium block truncate">
+                                {tx.primary_category}
+                                {tx.notes ? ` · ${tx.notes}` : ''}
+                              </span>
+                              <span className="text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                                {tx.date}
+                              </span>
+                            </div>
+                            <TabularAmount
+                              amount={tx.amount}
+                              currency={currency}
+                              className="shrink-0 font-semibold"
+                            />
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 3. Exclude from stats */}
+          <div className="pt-1.5 border-t border-black/[0.05] dark:border-white/[0.06]">
+            <label className="inline-flex items-center gap-2 text-xs text-ink-light dark:text-ink-dark cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={excludeFromStats}
+                onChange={(e) => setExcludeFromStats(e.target.checked)}
+                className="rounded border-black/20 text-sage-mint focus:ring-sage-mint"
+              />
+              <span>Exclude from stats (transfers, internal moves)</span>
+            </label>
+          </div>
         </div>
 
         {errorMsg && (

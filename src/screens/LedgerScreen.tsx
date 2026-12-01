@@ -1,43 +1,148 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, Search, Tags, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Bookmark,
+  Check,
+  ChevronDown,
+  EyeOff,
+  GitBranch,
+  LayoutList,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Table2,
+  Tags,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { normalizeLedger } from '../domain/ledger';
 import type { Category, Transaction } from '../types/models';
 import {
+  BottomSheetOrModal,
   Card,
-  FilterChip,
   PillBadge,
   SegmentedControl,
   TabularAmount,
 } from '../components/ui';
 import { getCategoryColor, getCategoryIcon } from '../components/ui/CategoryIcon';
+import {
+  CsvImportModal,
+  type CsvImportRowInput,
+} from '../components/forms/CsvImportModal';
 
 export interface LedgerScreenProps {
   transactions: readonly Transaction[];
   categories: readonly Category[];
   currency?: string;
+  privacyMask?: boolean;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onAddTransaction: () => void;
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => Promise<void> | void;
   onManageCategories?: () => void;
+  onImportCsv?: (rows: CsvImportRowInput[]) => Promise<void> | void;
+  onBulkUpdateCategory?: (
+    ids: string[],
+    category: {
+      category_id: string | null;
+      primary_category: string;
+      secondary_category: string;
+    },
+  ) => Promise<void> | void;
+  onBulkToggleExclude?: (ids: string[], exclude: boolean) => Promise<void> | void;
+  onBulkMoveToTrash?: (ids: string[]) => Promise<void> | void;
+  onRestoreTransaction?: (id: string) => Promise<void> | void;
+  onHardDeleteTransaction?: (id: string) => Promise<void> | void;
 }
 
-type TypeFilter = 'all' | 'withdrawal' | 'deposit';
+type ViewMode = 'list' | 'table';
+type TypeBadgeFilter =
+  | 'all'
+  | 'withdrawal'
+  | 'deposit'
+  | 'refund'
+  | 'split'
+  | 'excluded';
+
+interface SavedLedgerView {
+  id: string;
+  name: string;
+  search: string;
+  typeFilter: TypeBadgeFilter;
+  selectedYear: string;
+  selectedMonth: string;
+  dateFrom: string;
+  dateTo: string;
+  selectedCategories: string[];
+  viewMode: ViewMode;
+}
+
+const SAVED_VIEWS_KEY = 'valora_ledger_saved_views_v1';
+
+function loadSavedViews(): SavedLedgerView[] {
+  try {
+    const raw = localStorage.getItem(SAVED_VIEWS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as SavedLedgerView[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveViewsToStorage(views: SavedLedgerView[]): void {
+  try {
+    localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(views));
+  } catch {
+    // ignore quota errors
+  }
+}
 
 export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   transactions,
   categories,
   currency = '€',
+  privacyMask = false,
   searchInputRef,
   onAddTransaction,
   onEditTransaction,
   onDeleteTransaction,
   onManageCategories,
+  onImportCsv,
+  onBulkUpdateCategory,
+  onBulkToggleExclude,
+  onBulkMoveToTrash,
+  onRestoreTransaction,
+  onHardDeleteTransaction,
 }) => {
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<TypeBadgeFilter>('all');
   const [selectedYear, setSelectedYear] = useState<string>('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+
+  // Dropdowns & Drawers
+  const [catDropdownOpen, setCatDropdownOpen] = useState(false);
+  const [viewsDropdownOpen, setViewsDropdownOpen] = useState(false);
+  const [savedViews, setSavedViews] = useState<SavedLedgerView[]>(() =>
+    loadSavedViews(),
+  );
+  const [newViewName, setNewViewName] = useState('');
+  const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+
+  // Multi-select & Bulk Actions
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkCatPickerOpen, setBulkCatPickerOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmHardDeleteId, setConfirmHardDeleteId] = useState<string | null>(
+    null,
+  );
 
   const activeTxs = useMemo(
     () =>
@@ -50,6 +155,28 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
         ),
     [transactions],
   );
+
+  const trashedTxs = useMemo(
+    () =>
+      transactions
+        .filter((t) => t.deleted_at_ms !== null)
+        .sort((a, b) => (b.deleted_at_ms ?? 0) - (a.deleted_at_ms ?? 0)),
+    [transactions],
+  );
+
+  // Keep selectedIds pruned to activeTxs
+  useEffect(() => {
+    const activeSet = new Set(activeTxs.map((t) => t.id));
+    setSelectedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (activeSet.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [activeTxs]);
 
   const availableYears = useMemo(() => {
     const years = new Set<string>();
@@ -76,8 +203,27 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     for (const t of activeTxs) {
       if (t.primary_category) seen.add(t.primary_category);
     }
+    for (const c of categories) {
+      if (c.deleted_at_ms === null && c.is_archived === 0 && c.primary_name) {
+        seen.add(c.primary_name);
+      }
+    }
     return Array.from(seen).sort((a, b) => a.localeCompare(b));
-  }, [activeTxs]);
+  }, [activeTxs, categories]);
+
+  const activeCategoryRows = useMemo(
+    () =>
+      categories
+        .filter((c) => c.deleted_at_ms === null && c.is_archived === 0)
+        .slice()
+        .sort(
+          (a, b) =>
+            a.sort_order - b.sort_order ||
+            a.primary_name.localeCompare(b.primary_name) ||
+            a.secondary_name.localeCompare(b.secondary_name),
+        ),
+    [categories],
+  );
 
   const categoryMetaMap = useMemo(() => {
     const primaryMap = new Map<string, { color: string; iconKey: string }>();
@@ -93,58 +239,303 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     return { primaryMap, exactMap };
   }, [categories]);
 
+  const selectedCategorySet = useMemo(
+    () => new Set(selectedCategories),
+    [selectedCategories],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return activeTxs.filter((t) => {
-      if (typeFilter !== 'all' && t.type !== typeFilter) return false;
-      if (selectedMonth !== 'ALL') {
-        if (!t.date.startsWith(selectedMonth)) return false;
-      } else if (selectedYear !== 'ALL') {
-        if (!t.date.startsWith(selectedYear)) return false;
-      }
-      if (selectedCategory !== 'ALL' && t.primary_category !== selectedCategory) {
+      if (typeFilter === 'withdrawal' && t.type !== 'withdrawal') return false;
+      if (typeFilter === 'deposit' && t.type !== 'deposit') return false;
+      if (typeFilter === 'refund' && t.refund_of_tx_id === null) return false;
+      if (
+        typeFilter === 'split' &&
+        t.type !== 'split_parent' &&
+        t.parent_tx_id === null
+      ) {
         return false;
       }
+      if (typeFilter === 'excluded' && t.exclude_from_stats !== 1) return false;
+
+      if (dateFrom && t.date < dateFrom) return false;
+      if (dateTo && t.date > dateTo) return false;
+
+      if (!dateFrom && !dateTo) {
+        if (selectedMonth !== 'ALL') {
+          if (!t.date.startsWith(selectedMonth)) return false;
+        } else if (selectedYear !== 'ALL') {
+          if (!t.date.startsWith(selectedYear)) return false;
+        }
+      }
+
+      if (
+        selectedCategorySet.size > 0 &&
+        !selectedCategorySet.has(t.primary_category)
+      ) {
+        return false;
+      }
+
       if (q) {
-        const hay = `${t.primary_category} ${t.secondary_category} ${t.notes} ${t.date}`.toLowerCase();
+        const hay =
+          `${t.primary_category} ${t.secondary_category} ${t.notes} ${t.date}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [activeTxs, typeFilter, selectedMonth, selectedYear, selectedCategory, search]);
+  }, [
+    activeTxs,
+    typeFilter,
+    dateFrom,
+    dateTo,
+    selectedMonth,
+    selectedYear,
+    selectedCategorySet,
+    search,
+  ]);
+
+  // Route summary math through normalizeLedger so split_parent is never double-counted,
+  // refund_of_tx_id nets against expenses, and exclude_from_stats === 1 is excluded.
+  const fullLedger = useMemo(() => normalizeLedger(activeTxs), [activeTxs]);
 
   const summary = useMemo(() => {
+    const filteredIds = new Set(filtered.map((t) => t.id));
     let income = 0;
     let expenses = 0;
-    for (const t of filtered) {
-      if (t.type === 'deposit' || t.amount > 0) {
-        income += Math.abs(t.amount);
+    for (const entry of fullLedger.leafEntries) {
+      if (!filteredIds.has(entry.tx.id)) continue;
+      if (entry.kind === 'income') {
+        income += entry.netAmount;
       } else {
-        expenses += Math.abs(t.amount);
+        expenses += entry.netAmount;
       }
     }
     const saved = income - expenses;
     const savedPct = income > 0 ? (saved / income) * 100 : 0;
     return { income, expenses, saved, savedPct };
-  }, [filtered]);
+  }, [filtered, fullLedger]);
+
+  const hasActiveFilters =
+    search !== '' ||
+    typeFilter !== 'all' ||
+    selectedYear !== 'ALL' ||
+    selectedMonth !== 'ALL' ||
+    dateFrom !== '' ||
+    dateTo !== '' ||
+    selectedCategories.length > 0;
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setTypeFilter('all');
+    setSelectedYear('ALL');
+    setSelectedMonth('ALL');
+    setDateFrom('');
+    setDateTo('');
+    setSelectedCategories([]);
+  };
+
+  const handleSaveCurrentView = () => {
+    const trimmed = newViewName.trim();
+    if (!trimmed) return;
+    const nextView: SavedLedgerView = {
+      id: `${Date.now()}`,
+      name: trimmed,
+      search,
+      typeFilter,
+      selectedYear,
+      selectedMonth,
+      dateFrom,
+      dateTo,
+      selectedCategories,
+      viewMode,
+    };
+    const updated = [nextView, ...savedViews];
+    setSavedViews(updated);
+    saveViewsToStorage(updated);
+    setNewViewName('');
+    setViewsDropdownOpen(false);
+  };
+
+  const handleApplyView = (view: SavedLedgerView) => {
+    setSearch(view.search);
+    setTypeFilter(view.typeFilter);
+    setSelectedYear(view.selectedYear);
+    setSelectedMonth(view.selectedMonth);
+    setDateFrom(view.dateFrom);
+    setDateTo(view.dateTo);
+    setSelectedCategories(view.selectedCategories);
+    setViewMode(view.viewMode);
+    setViewsDropdownOpen(false);
+  };
+
+  const handleDeleteSavedView = (id: string) => {
+    const updated = savedViews.filter((v) => v.id !== id);
+    setSavedViews(updated);
+    saveViewsToStorage(updated);
+  };
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allVisibleSelected =
+    filtered.length > 0 && filtered.every((t) => selectedIds.has(t.id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filtered.map((t) => t.id)));
+    }
+  };
+
+  const handleBulkCategoryApply = async (cat: Category) => {
+    if (!onBulkUpdateCategory || selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      await onBulkUpdateCategory(Array.from(selectedIds), {
+        category_id: cat.id,
+        primary_category: cat.primary_name,
+        secondary_category: cat.secondary_name,
+      });
+      setBulkCatPickerOpen(false);
+      setSelectedIds(new Set());
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkExcludeToggle = async () => {
+    if (!onBulkToggleExclude || selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const selectedTxs = activeTxs.filter((t) => selectedIds.has(t.id));
+      const allExcluded = selectedTxs.every((t) => t.exclude_from_stats === 1);
+      await onBulkToggleExclude(Array.from(selectedIds), !allExcluded);
+      setSelectedIds(new Set());
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkTrash = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const ids = Array.from(selectedIds);
+      if (onBulkMoveToTrash) {
+        await onBulkMoveToTrash(ids);
+      } else {
+        for (const id of ids) {
+          await onDeleteTransaction(id);
+        }
+      }
+      setSelectedIds(new Set());
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const renderTxBadges = (tx: Transaction) => {
+    const isSplit = tx.type === 'split_parent' || tx.parent_tx_id !== null;
+    const isRefund = tx.refund_of_tx_id !== null;
+    const isExcluded = tx.exclude_from_stats === 1;
+    if (!isSplit && !isRefund && !isExcluded) return null;
+
+    return (
+      <span className="inline-flex items-center gap-1 flex-wrap">
+        {isSplit && (
+          <PillBadge size="sm" variant="lavender">
+            <GitBranch className="w-2.5 h-2.5" />
+            <span>{tx.type === 'split_parent' ? 'Split' : 'Split item'}</span>
+          </PillBadge>
+        )}
+        {isRefund && (
+          <PillBadge size="sm" variant="mint">
+            <Undo2 className="w-2.5 h-2.5" />
+            <span>Refund</span>
+          </PillBadge>
+        )}
+        {isExcluded && (
+          <PillBadge size="sm" variant="amber">
+            <EyeOff className="w-2.5 h-2.5" />
+            <span>Excluded</span>
+          </PillBadge>
+        )}
+      </span>
+    );
+  };
 
   return (
-    <div className="space-y-4" data-testid="ledger-screen">
+    <div className="space-y-4 pb-20" data-testid="ledger-screen">
       {/* Header Summary Card */}
       <Card padding="md">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight">Ledger</h1>
-            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            <h1 className="text-lg font-semibold tracking-tight">Transactions</h1>
+            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
               {filtered.length} transaction{filtered.length === 1 ? '' : 's'}
-              {selectedMonth !== 'ALL'
-                ? ` in ${selectedMonth}`
-                : selectedYear !== 'ALL'
-                  ? ` in ${selectedYear}`
-                  : ''}
+              {dateFrom || dateTo
+                ? ` (${dateFrom || '…'} to ${dateTo || '…'})`
+                : selectedMonth !== 'ALL'
+                  ? ` in ${selectedMonth}`
+                  : selectedYear !== 'ALL'
+                    ? ` in ${selectedYear}`
+                    : ''}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* List / Table Toggle */}
+            <div className="inline-flex rounded-full p-0.5 bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.05] dark:border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                aria-label="List view"
+                data-testid="ledger-view-list"
+                className={[
+                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                  viewMode === 'list'
+                    ? 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark shadow-2xs'
+                    : 'text-ink-muted-light dark:text-ink-muted-dark',
+                ].join(' ')}
+              >
+                <LayoutList className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                aria-label="Table view"
+                data-testid="ledger-view-table"
+                className={[
+                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                  viewMode === 'table'
+                    ? 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark shadow-2xs'
+                    : 'text-ink-muted-light dark:text-ink-muted-dark',
+                ].join(' ')}
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Table</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setTrashOpen(true)}
+              data-testid="ledger-trash-btn"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer tabular-nums"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Trash ({trashedTxs.length})</span>
+            </button>
+
             {onManageCategories && (
               <button
                 type="button"
@@ -155,37 +546,61 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 <span>Categories</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setCsvImportOpen(true)}
+              data-testid="ledger-import-csv-btn"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Import CSV</span>
+            </button>
+
             <button
               type="button"
               onClick={onAddTransaction}
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 transition-opacity cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-sage-mint text-white hover:bg-pine-deep transition-colors cursor-pointer shadow-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add Transaction</span>
+              <span>Add transaction</span>
             </button>
           </div>
         </div>
 
+        {/* Summary KPIs (routed through normalizeLedger) */}
         <div className="grid grid-cols-3 gap-2.5">
           <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
             <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
               Income
             </span>
-            <TabularAmount
-              amount={summary.income}
-              currency={currency}
-              className="block text-base sm:text-lg font-semibold text-sage-mint mt-0.5"
-            />
+            {privacyMask ? (
+              <span className="block text-base sm:text-lg font-semibold text-sage-mint mt-0.5 tabular-nums">
+                {currency}••••
+              </span>
+            ) : (
+              <TabularAmount
+                amount={summary.income}
+                currency={currency}
+                className="block text-base sm:text-lg font-semibold text-sage-mint mt-0.5"
+              />
+            )}
           </div>
           <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
             <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-              Expenses
+              Expenses (net)
             </span>
-            <TabularAmount
-              amount={summary.expenses}
-              currency={currency}
-              className="block text-base sm:text-lg font-semibold text-coral mt-0.5"
-            />
+            {privacyMask ? (
+              <span className="block text-base sm:text-lg font-semibold text-coral mt-0.5 tabular-nums">
+                {currency}••••
+              </span>
+            ) : (
+              <TabularAmount
+                amount={summary.expenses}
+                currency={currency}
+                className="block text-base sm:text-lg font-semibold text-coral mt-0.5"
+              />
+            )}
           </div>
           <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
             <div className="flex items-center justify-between gap-1">
@@ -196,22 +611,30 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 size="sm"
                 variant={summary.savedPct >= 0 ? 'mint' : 'coral'}
               >
-                {summary.savedPct.toFixed(0)}%
+                <span className="tabular-nums">
+                  {privacyMask ? '••%' : `${summary.savedPct.toFixed(0)}%`}
+                </span>
               </PillBadge>
             </div>
-            <TabularAmount
-              amount={summary.saved}
-              currency={currency}
-              showSign
-              className="block text-base sm:text-lg font-semibold mt-0.5"
-            />
+            {privacyMask ? (
+              <span className="block text-base sm:text-lg font-semibold mt-0.5 tabular-nums">
+                {currency}••••
+              </span>
+            ) : (
+              <TabularAmount
+                amount={summary.saved}
+                currency={currency}
+                showSign
+                className="block text-base sm:text-lg font-semibold mt-0.5"
+              />
+            )}
           </div>
         </div>
       </Card>
 
-      {/* Search & Filters */}
-      <Card padding="sm" className="space-y-3">
-        <div className="flex flex-col sm:flex-row gap-2.5">
+      {/* Search, Filters & Saved Views */}
+      <Card padding="sm" className="space-y-3 overflow-visible">
+        <div className="flex flex-col lg:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted-light dark:text-ink-muted-dark" />
             <input
@@ -235,19 +658,24 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             )}
           </div>
 
-          <SegmentedControl<TypeFilter>
-            size="sm"
-            value={typeFilter}
-            onChange={setTypeFilter}
-            options={[
-              { value: 'all', label: 'All' },
-              { value: 'withdrawal', label: 'Withdrawals' },
-              { value: 'deposit', label: 'Deposits' },
-            ]}
-          />
+          <div className="overflow-x-auto no-scrollbar">
+            <SegmentedControl<TypeBadgeFilter>
+              size="sm"
+              value={typeFilter}
+              onChange={setTypeFilter}
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'withdrawal', label: 'Withdrawals' },
+                { value: 'deposit', label: 'Deposits' },
+                { value: 'refund', label: 'Refunds' },
+                { value: 'split', label: 'Splits' },
+                { value: 'excluded', label: 'Excluded' },
+              ]}
+            />
+          </div>
         </div>
 
-        {/* Year / Month / Category Filter Chips */}
+        {/* Date Range, Year/Month, Category Multi-Select, Reset & Saved Views */}
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Filter by year"
@@ -255,6 +683,8 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             onChange={(e) => {
               setSelectedYear(e.target.value);
               setSelectedMonth('ALL');
+              setDateFrom('');
+              setDateTo('');
             }}
             className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
           >
@@ -269,7 +699,11 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           <select
             aria-label="Filter by month"
             value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
+            onChange={(e) => {
+              setSelectedMonth(e.target.value);
+              setDateFrom('');
+              setDateTo('');
+            }}
             className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
           >
             <option value="ALL">All Months</option>
@@ -280,40 +714,169 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             ))}
           </select>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            <FilterChip
-              label="All Categories"
-              selected={selectedCategory === 'ALL'}
-              onClick={() => setSelectedCategory('ALL')}
+          {/* Custom From - To Date Range */}
+          <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]">
+            <span className="text-ink-muted-light dark:text-ink-muted-dark">From</span>
+            <input
+              type="date"
+              aria-label="From date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="bg-transparent text-xs tabular-nums focus:outline-none"
             />
-            {primaryCategories.map((cat) => {
-              const meta = categoryMetaMap.primaryMap.get(cat);
-              const color = meta?.color ?? getCategoryColor(cat);
-              const Icon = getCategoryIcon(cat, meta?.iconKey);
-              const isSelected = selectedCategory === cat;
-              return (
-                <FilterChip
-                  key={cat}
-                  label={cat}
-                  selected={isSelected}
-                  accentColor={color}
-                  icon={
-                    <Icon
-                      className="w-3 h-3"
-                      style={{ color: isSelected ? 'currentColor' : color }}
-                    />
-                  }
-                  onClick={() =>
-                    setSelectedCategory((prev) => (prev === cat ? 'ALL' : cat))
-                  }
-                />
-              );
-            })}
+            <span className="text-ink-muted-light dark:text-ink-muted-dark">To</span>
+            <input
+              type="date"
+              aria-label="To date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="bg-transparent text-xs tabular-nums focus:outline-none"
+            />
           </div>
+
+          {/* Category Multi-Select */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setCatDropdownOpen((v) => !v);
+                setViewsDropdownOpen(false);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+            >
+              <span>
+                {selectedCategories.length === 0
+                  ? 'Categories: All'
+                  : `Categories (${selectedCategories.length})`}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {catDropdownOpen && (
+              <div className="absolute left-0 mt-1.5 w-60 max-h-64 overflow-y-auto rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] shadow-lg p-2 z-30 space-y-1">
+                <div className="flex items-center justify-between px-2 py-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                  <span>Filter categories</span>
+                  {selectedCategories.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategories([])}
+                      className="text-sage-mint hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                {primaryCategories.map((cat) => {
+                  const checked = selectedCategorySet.has(cat);
+                  return (
+                    <label
+                      key={cat}
+                      className="flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark text-xs cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedCategories((prev) =>
+                            checked
+                              ? prev.filter((c) => c !== cat)
+                              : [...prev, cat],
+                          )
+                        }
+                        className="accent-sage-mint rounded"
+                      />
+                      <span className="truncate">{cat}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Saved Views Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setViewsDropdownOpen((v) => !v);
+                setCatDropdownOpen(false);
+              }}
+              data-testid="ledger-views-btn"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+            >
+              <Bookmark className="w-3 h-3 text-sage-mint" />
+              <span>Views ({savedViews.length})</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {viewsDropdownOpen && (
+              <div className="absolute left-0 mt-1.5 w-64 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] shadow-lg p-2.5 z-30 space-y-2.5">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newViewName}
+                    onChange={(e) => setNewViewName(e.target.value)}
+                    placeholder="Save current filter…"
+                    className="flex-1 rounded-lg px-2.5 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentView}
+                    disabled={!newViewName.trim()}
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium bg-sage-mint text-white disabled:opacity-40 cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+
+                {savedViews.length === 0 ? (
+                  <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark px-1">
+                    No saved views yet.
+                  </p>
+                ) : (
+                  <div className="space-y-1 max-h-44 overflow-y-auto">
+                    {savedViews.map((v) => (
+                      <div
+                        key={v.id}
+                        className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleApplyView(v)}
+                          className="flex-1 text-left truncate font-medium cursor-pointer"
+                        >
+                          {v.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSavedView(v.id)}
+                          aria-label={`Delete view ${v.name}`}
+                          className="p-1 text-ink-muted-light hover:text-coral cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium text-coral hover:bg-coral/10 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          )}
         </div>
       </Card>
 
-      {/* Transactions List */}
+      {/* Transactions List or Dense Multi-Column Table */}
       <Card padding="none">
         {activeTxs.length === 0 ? (
           <div className="py-12 px-4 text-center space-y-3">
@@ -322,17 +885,27 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 No transactions yet
               </p>
               <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark max-w-xs mx-auto">
-                Start tracking your spending and income by logging your first transaction.
+                Start tracking your spending and income by logging your first transaction or importing a CSV.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onAddTransaction}
-              className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-sage-mint text-white shadow-xs hover:opacity-95 active:scale-95 transition-all cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add first transaction</span>
-            </button>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onAddTransaction}
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-sage-mint text-white shadow-xs hover:opacity-95 transition-all cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add first transaction</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCsvImportOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import CSV</span>
+              </button>
+            </div>
           </div>
         ) : filtered.length === 0 ? (
           <div className="py-12 px-4 text-center space-y-2">
@@ -343,6 +916,125 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
               Try clearing your filters or add a new transaction.
             </p>
           </div>
+        ) : viewMode === 'table' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-black/[0.06] dark:border-white/[0.08] bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-ink-muted-light dark:text-ink-muted-dark">
+                  <th className="py-2.5 pl-4 pr-2 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible transactions"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                      className="accent-sage-mint rounded cursor-pointer"
+                    />
+                  </th>
+                  <th className="py-2.5 px-2.5 font-medium whitespace-nowrap">Date</th>
+                  <th className="py-2.5 px-2.5 font-medium whitespace-nowrap">Category</th>
+                  <th className="py-2.5 px-2.5 font-medium whitespace-nowrap">Subcategory</th>
+                  <th className="py-2.5 px-2.5 font-medium whitespace-nowrap">Badges</th>
+                  <th className="py-2.5 px-2.5 font-medium text-right whitespace-nowrap">Amount</th>
+                  <th className="py-2.5 px-2.5 font-medium">Notes</th>
+                  <th className="py-2.5 pl-2.5 pr-4 font-medium text-right whitespace-nowrap">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                {filtered.map((tx) => {
+                  const meta =
+                    categoryMetaMap.exactMap.get(
+                      `${tx.primary_category}::${tx.secondary_category}`,
+                    ) ?? categoryMetaMap.primaryMap.get(tx.primary_category);
+                  const color = meta?.color ?? getCategoryColor(tx.primary_category);
+                  const Icon = getCategoryIcon(tx.primary_category, meta?.iconKey);
+                  const isSelected = selectedIds.has(tx.id);
+
+                  return (
+                    <tr
+                      key={tx.id}
+                      className={[
+                        'hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors',
+                        isSelected ? 'bg-sage-mint/[0.06]' : '',
+                        tx.exclude_from_stats === 1 ? 'opacity-70' : '',
+                      ].join(' ')}
+                    >
+                      <td className="py-2.5 pl-4 pr-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select transaction ${tx.notes || tx.primary_category}`}
+                          checked={isSelected}
+                          onChange={() => toggleSelectRow(tx.id)}
+                          className="accent-sage-mint rounded cursor-pointer"
+                        />
+                      </td>
+                      <td className="py-2.5 px-2.5 tabular-nums whitespace-nowrap text-ink-muted-light dark:text-ink-muted-dark">
+                        {tx.date}
+                      </td>
+                      <td className="py-2.5 px-2.5 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-ink-light dark:text-ink-dark">
+                          <span
+                            className="w-5 h-5 rounded-md flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: `${color}1C`, color }}
+                          >
+                            <Icon className="w-3 h-3" />
+                          </span>
+                          <span>{tx.primary_category}</span>
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2.5 whitespace-nowrap text-ink-muted-light dark:text-ink-muted-dark">
+                        {tx.secondary_category || '—'}
+                      </td>
+                      <td className="py-2.5 px-2.5 whitespace-nowrap">
+                        {renderTxBadges(tx) ?? (
+                          <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50">
+                            —
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                        {privacyMask ? (
+                          <span className="tabular-nums font-semibold">
+                            {currency}••••
+                          </span>
+                        ) : (
+                          <TabularAmount
+                            amount={tx.amount}
+                            currency={currency}
+                            showSign
+                            colorize
+                            className="font-semibold"
+                          />
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2.5 max-w-[220px] truncate text-ink-muted-light dark:text-ink-muted-dark">
+                        {tx.notes || '—'}
+                      </td>
+                      <td className="py-2.5 pl-2.5 pr-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={`Edit transaction ${tx.notes || tx.primary_category}`}
+                            onClick={() => onEditTransaction(tx)}
+                            className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
+                            onClick={() => onDeleteTransaction(tx.id)}
+                            className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-coral hover:bg-coral/10 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
             {filtered.map((tx) => {
@@ -352,13 +1044,27 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 ) ?? categoryMetaMap.primaryMap.get(tx.primary_category);
               const color = meta?.color ?? getCategoryColor(tx.primary_category);
               const Icon = getCategoryIcon(tx.primary_category, meta?.iconKey);
+              const isSelected = selectedIds.has(tx.id);
+
               return (
                 <div
                   key={tx.id}
                   onClick={() => onEditTransaction(tx)}
-                  className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer"
+                  className={[
+                    'px-4 py-3 flex items-center justify-between gap-3 hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer',
+                    isSelected ? 'bg-sage-mint/[0.06]' : '',
+                    tx.exclude_from_stats === 1 ? 'opacity-75' : '',
+                  ].join(' ')}
                 >
                   <div className="flex items-center gap-3 min-w-0">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select transaction ${tx.notes || tx.primary_category}`}
+                      checked={isSelected}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => toggleSelectRow(tx.id)}
+                      className="accent-sage-mint rounded shrink-0 cursor-pointer"
+                    />
                     <span
                       className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
                       style={{
@@ -384,6 +1090,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                             {tx.secondary_category}
                           </span>
                         )}
+                        {renderTxBadges(tx)}
                       </div>
                       <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate mt-0.5">
                         <span className="tabular-nums">{tx.date}</span>
@@ -393,13 +1100,19 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2.5 shrink-0">
-                    <TabularAmount
-                      amount={tx.amount}
-                      currency={currency}
-                      showSign
-                      colorize
-                      className="text-sm font-semibold"
-                    />
+                    {privacyMask ? (
+                      <span className="text-sm font-semibold tabular-nums">
+                        {currency}••••
+                      </span>
+                    ) : (
+                      <TabularAmount
+                        amount={tx.amount}
+                        currency={currency}
+                        showSign
+                        colorize
+                        className="text-sm font-semibold"
+                      />
+                    )}
                     <button
                       type="button"
                       aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
@@ -418,6 +1131,187 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           </div>
         )}
       </Card>
+
+      {/* Floating Bulk Action Bar */}
+      {selectedIds.size > 0 && (
+        <div
+          data-testid="ledger-bulk-bar"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-[95vw] rounded-2xl bg-ink-light dark:bg-surface-dark text-surface-light dark:text-ink-dark border border-white/10 shadow-xl px-4 py-2.5 flex flex-wrap items-center gap-2.5"
+        >
+          <span className="text-xs font-semibold tabular-nums pr-1">
+            {selectedIds.size} selected
+          </span>
+
+          {onBulkUpdateCategory && (
+            <div className="relative">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setBulkCatPickerOpen((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 transition-colors cursor-pointer"
+              >
+                <Tags className="w-3.5 h-3.5" />
+                <span>Change Category</span>
+              </button>
+
+              {bulkCatPickerOpen && (
+                <div className="absolute bottom-full mb-2 left-0 w-60 max-h-60 overflow-y-auto rounded-2xl bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark border border-black/[0.08] dark:border-white/[0.1] shadow-xl p-1.5 space-y-0.5">
+                  {activeCategoryRows.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => handleBulkCategoryApply(cat)}
+                      className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark text-xs flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="truncate font-medium">
+                        {cat.primary_name}
+                        {cat.secondary_name ? ` · ${cat.secondary_name}` : ''}
+                      </span>
+                      <Check className="w-3 h-3 opacity-0 group-hover:opacity-100" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {onBulkToggleExclude && (
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={handleBulkExcludeToggle}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 transition-colors cursor-pointer"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span>Toggle Exclude</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={handleBulkTrash}
+            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-coral text-white hover:opacity-90 transition-opacity cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Move to Trash</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedIds(new Set());
+              setBulkCatPickerOpen(false);
+            }}
+            aria-label="Clear selection"
+            className="p-1.5 rounded-full hover:bg-white/15 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* CSV Import Modal */}
+      <CsvImportModal
+        open={csvImportOpen}
+        onClose={() => setCsvImportOpen(false)}
+        categories={categories}
+        existingTransactions={transactions}
+        currency={currency}
+        onImport={async (rows) => {
+          if (onImportCsv) {
+            await onImportCsv(rows);
+          }
+          setCsvImportOpen(false);
+        }}
+      />
+
+      {/* Trash Drawer */}
+      <BottomSheetOrModal
+        open={trashOpen}
+        onClose={() => {
+          setTrashOpen(false);
+          setConfirmHardDeleteId(null);
+        }}
+        title={`Trash (${trashedTxs.length})`}
+        subtitle="Restore deleted transactions or purge them permanently."
+        maxWidthClass="max-w-xl"
+      >
+        {trashedTxs.length === 0 ? (
+          <div className="py-10 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            Trash is empty.
+          </div>
+        ) : (
+          <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08] max-h-[60vh] overflow-y-auto">
+            {trashedTxs.map((tx) => (
+              <div
+                key={tx.id}
+                className="py-3 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium truncate">
+                    {tx.primary_category}
+                    {tx.secondary_category ? ` · ${tx.secondary_category}` : ''}
+                  </p>
+                  <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate tabular-nums">
+                    {tx.date}
+                    {tx.notes ? ` · ${tx.notes}` : ''}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {privacyMask ? (
+                    <span className="text-xs font-semibold tabular-nums">
+                      {currency}••••
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={tx.amount}
+                      currency={currency}
+                      showSign
+                      colorize
+                      className="text-xs font-semibold"
+                    />
+                  )}
+
+                  {onRestoreTransaction && (
+                    <button
+                      type="button"
+                      onClick={() => onRestoreTransaction(tx.id)}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer"
+                    >
+                      <Undo2 className="w-3 h-3" />
+                      <span>Restore</span>
+                    </button>
+                  )}
+
+                  {onHardDeleteTransaction &&
+                    (confirmHardDeleteId === tx.id ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onHardDeleteTransaction(tx.id);
+                          setConfirmHardDeleteId(null);
+                        }}
+                        className="rounded-full px-2.5 py-1 text-xs font-semibold bg-coral text-white cursor-pointer"
+                      >
+                        Confirm Purge
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmHardDeleteId(tx.id)}
+                        className="rounded-full px-2.5 py-1 text-xs font-medium text-coral hover:bg-coral/10 transition-colors cursor-pointer"
+                      >
+                        Delete Permanently
+                      </button>
+                    ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </BottomSheetOrModal>
     </div>
   );
 };

@@ -9,6 +9,7 @@ export interface TabularAmountProps
   colorize?: boolean;
   mutedDecimals?: boolean;
   compact?: boolean;
+  privacyMask?: boolean;
 }
 
 export function formatAmountParts(
@@ -51,9 +52,23 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
   colorize = false,
   mutedDecimals = false,
   compact = false,
+  privacyMask = false,
   className = '',
   ...rest
 }) => {
+  if (privacyMask) {
+    return (
+      <span
+        className={['tabular-nums font-medium tracking-tight', className]
+          .filter(Boolean)
+          .join(' ')}
+        {...rest}
+      >
+        {currency}••••
+      </span>
+    );
+  }
+
   const { sign, integerPart, decimalPart } = formatAmountParts(amount, {
     decimals,
     compact,

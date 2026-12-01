@@ -18,3 +18,33 @@ export {
   type PortfolioRange,
   type PortfolioColumnMode,
 } from './PortfolioColumnsChart';
+export {
+  CashflowTrendChart,
+  type CashflowTrendChartProps,
+  type CashflowTrendPoint,
+} from './CashflowTrendChart';
+export {
+  SpendingPaceChart,
+  type SpendingPaceChartProps,
+} from './SpendingPaceChart';
+export {
+  FireRingGauge,
+  type FireRingGaugeProps,
+} from './FireRingGauge';
+export {
+  Sparkline,
+  type SparklineProps,
+} from './Sparkline';
+export {
+  NetWorthDriversChart,
+  type NetWorthDriversChartProps,
+} from './NetWorthDriversChart';
+export {
+  StackedNetWorthChart,
+  type StackedNetWorthChartProps,
+  type StackedWealthPoint,
+} from './StackedNetWorthChart';
+export {
+  InvestmentProjectionChart,
+  type InvestmentProjectionChartProps,
+} from './InvestmentProjectionChart';

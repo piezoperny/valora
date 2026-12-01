@@ -49,7 +49,7 @@ async function handleRequest(req: WorkerRequest): Promise<{ result: unknown; tra
       return { result: { changes: totalChanges } };
     }
     case 'exportDatabaseBytes': {
-      const bytes = await engine.exportDatabaseBytes();
+      const bytes = await engine.exportDatabaseBytes({ vacuum: req.vacuum });
       return { result: bytes, transfer: [bytes.buffer] };
     }
     case 'importDatabaseBytes': {

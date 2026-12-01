@@ -17,7 +17,15 @@ import {
   Upload,
 } from 'lucide-react';
 import { getDbClient } from '../db';
+import type { BackupManager } from '../backup/backupManager';
+import type { BackupMetadata, BackupTier } from '../backup/localBackupStore';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
+import {
+  getHoldingQuote,
+  getQuoteCache,
+  setHoldingQuote,
+  type QuoteCacheMap,
+} from '../market/quoteCache';
 import { decodeSetupBundle, encodeSetupBundle } from '../sync/setupBundle';
 import {
   CSV_MIRROR_STORAGE_KEY,
@@ -52,9 +60,10 @@ import type {
   Account,
   AccountSnapshot,
   Category,
-  EtfHolding,
-  EtfSnapshot,
+  CategoryBudget,
   FinancialSetting,
+  Holding,
+  HoldingSnapshot,
   MonthlySnapshot,
   Transaction,
 } from '../types/models';
@@ -80,12 +89,14 @@ export interface VaultScreenProps {
   onSaveSetting: (key: string, value: string) => Promise<void>;
   categories: readonly Category[];
   accounts: readonly Account[];
-  holdings: readonly EtfHolding[];
+  holdings: readonly Holding[];
   transactions: readonly Transaction[];
   monthlySnapshots: readonly MonthlySnapshot[];
   accountSnapshots: readonly AccountSnapshot[];
-  etfSnapshots: readonly EtfSnapshot[];
+  holdingSnapshots: readonly HoldingSnapshot[];
+  quoteCache?: QuoteCacheMap;
   syncState: SyncState;
+  backupManager?: BackupManager;
   onConnectDrive: (clientId: string) => Promise<void>;
   onPickDriveFile: (apiKey?: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
@@ -96,16 +107,24 @@ export interface VaultScreenProps {
 }
 
 interface BackupBundle {
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
   categories: readonly Category[];
+  categoryBudgets?: readonly CategoryBudget[];
   accounts: readonly Account[];
-  etfHoldings: readonly EtfHolding[];
+  holdings?: readonly Holding[];
+  etfHoldings?: readonly (Holding & {
+    current_shares?: number;
+    last_unit_price?: number;
+    ytd_start_price?: number;
+  })[];
   monthlySnapshots: readonly MonthlySnapshot[];
   accountSnapshots: readonly AccountSnapshot[];
-  etfSnapshots: readonly EtfSnapshot[];
+  holdingSnapshots?: readonly HoldingSnapshot[];
+  etfSnapshots?: readonly HoldingSnapshot[];
   transactions: readonly Transaction[];
   settings: Record<string, string>;
+  quoteCache?: QuoteCacheMap;
 }
 
 function triggerDownload(blob: Blob, filename: string): void {
@@ -131,8 +150,10 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   transactions,
   monthlySnapshots,
   accountSnapshots,
-  etfSnapshots,
+  holdingSnapshots,
+  quoteCache,
   syncState,
+  backupManager,
   onConnectDrive,
   onPickDriveFile,
   onSyncNow,
@@ -244,6 +265,112 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   useEffect(() => {
     void isPlatformAuthenticatorAvailable().then(setBiometricAvailable);
   }, []);
+
+  // Recursive GFS Backups state
+  const [backupTierTab, setBackupTierTab] = useState<BackupTier>('daily');
+  const [backupsByTier, setBackupsByTier] = useState<
+    Record<BackupTier, BackupMetadata[]>
+  >({
+    daily: [],
+    monthly: [],
+    yearly: [],
+  });
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+
+  const refreshBackupsList = async () => {
+    if (!backupManager) return;
+    try {
+      const all = await backupManager.listAllBackups();
+      setBackupsByTier(all);
+    } catch {
+      // ignore listing errors
+    }
+  };
+
+  useEffect(() => {
+    void refreshBackupsList();
+  }, [backupManager]);
+
+  const latestBackupTimestamp = useMemo(() => {
+    const all = [
+      ...backupsByTier.daily,
+      ...backupsByTier.monthly,
+      ...backupsByTier.yearly,
+    ];
+    if (all.length === 0) return null;
+    return all.reduce((max, item) => Math.max(max, item.createdAtMs), 0);
+  }, [backupsByTier]);
+
+  const handleBackupNow = async () => {
+    if (!backupManager) return;
+    setBackupBusy(true);
+    setBackupFeedback(null);
+    setBackupError(null);
+    try {
+      const res = await backupManager.runBackupCycle({ force: true });
+      await refreshBackupsList();
+      setBackupFeedback(
+        `Saved ${res.written.length} snapshot${res.written.length === 1 ? '' : 's'}${
+          res.pruned.length > 0 ? `, pruned ${res.pruned.length} expired` : ''
+        }.`,
+      );
+    } catch (err) {
+      setBackupError(
+        err instanceof Error ? err.message : 'Failed to create backup.',
+      );
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleDownloadRecursiveBackup = async (
+    tier: BackupTier,
+    fileName: string,
+  ) => {
+    if (!backupManager) return;
+    setBackupError(null);
+    try {
+      const bytes = await backupManager.readBackupBytes(tier, fileName);
+      if (!bytes) {
+        setBackupError(`Backup ${fileName} not found.`);
+        return;
+      }
+      const copy = new Uint8Array(bytes);
+      triggerDownload(
+        new Blob([copy], { type: 'application/x-sqlite3' }),
+        fileName,
+      );
+      setBackupFeedback(`Downloaded ${fileName}.`);
+    } catch (err) {
+      setBackupError(
+        err instanceof Error ? err.message : 'Failed to download backup.',
+      );
+    }
+  };
+
+  const handleRestoreRecursiveBackup = async (
+    tier: BackupTier,
+    fileName: string,
+  ) => {
+    if (!backupManager) return;
+    setBackupBusy(true);
+    setBackupFeedback(null);
+    setBackupError(null);
+    try {
+      await backupManager.restoreFromBackup(tier, fileName);
+      await onDataReload();
+      await refreshBackupsList();
+      setBackupFeedback(`Restored database from ${fileName}.`);
+    } catch (err) {
+      setBackupError(
+        err instanceof Error ? err.message : 'Failed to restore backup.',
+      );
+    } finally {
+      setBackupBusy(false);
+    }
+  };
 
   // -------------------------------------------------------------------------
   // Google Drive handlers
@@ -402,11 +529,16 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   // -------------------------------------------------------------------------
   const importPayloadToDb = async (payload: {
     categories: readonly Category[];
+    categoryBudgets?: readonly CategoryBudget[];
     accounts: readonly Account[];
-    etfHoldings: readonly EtfHolding[];
+    holdings: readonly (Holding & {
+      current_shares?: number;
+      last_unit_price?: number;
+      ytd_start_price?: number;
+    })[];
     monthlySnapshots: readonly MonthlySnapshot[];
     accountSnapshots: readonly AccountSnapshot[];
-    etfSnapshots: readonly EtfSnapshot[];
+    holdingSnapshots: readonly HoldingSnapshot[];
     transactions: readonly Transaction[];
     financialSettings: readonly FinancialSetting[];
   }) => {
@@ -442,15 +574,40 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       });
     }
 
+    for (const cb of payload.categoryBudgets ?? []) {
+      statements.push({
+        sql: `INSERT INTO category_budgets (id, primary_category, is_watchlisted, monthly_budget, sort_order, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                primary_category=excluded.primary_category,
+                is_watchlisted=excluded.is_watchlisted,
+                monthly_budget=excluded.monthly_budget,
+                sort_order=excluded.sort_order,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          cb.id,
+          cb.primary_category,
+          cb.is_watchlisted,
+          cb.monthly_budget,
+          cb.sort_order,
+          cb.updated_at_ms,
+          cb.deleted_at_ms,
+        ],
+      });
+    }
+
     for (const a of payload.accounts) {
       statements.push({
-        sql: `INSERT INTO accounts (id, name, group_type, country_code, currency, sort_order, is_archived, updated_at_ms, deleted_at_ms)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO accounts (id, name, group_type, is_liability, country_code, currency, metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name,
                 group_type=excluded.group_type,
+                is_liability=excluded.is_liability,
                 country_code=excluded.country_code,
                 currency=excluded.currency,
+                metadata_json=excluded.metadata_json,
                 sort_order=excluded.sort_order,
                 is_archived=excluded.is_archived,
                 updated_at_ms=excluded.updated_at_ms,
@@ -459,8 +616,10 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           a.id,
           a.name,
           a.group_type,
+          a.is_liability ?? 0,
           a.country_code,
           a.currency,
+          a.metadata_json ?? '{}',
           a.sort_order,
           a.is_archived,
           a.updated_at_ms,
@@ -469,19 +628,26 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       });
     }
 
-    for (const e of payload.etfHoldings) {
+    for (const e of payload.holdings) {
+      const metaJson =
+        e.metadata_json ??
+        JSON.stringify({
+          ...(e.current_shares !== undefined ? { legacyCurrentShares: e.current_shares } : {}),
+          ...(e.last_unit_price !== undefined ? { legacyLastUnitPrice: e.last_unit_price } : {}),
+          ...(e.ytd_start_price !== undefined ? { legacyYtdStartPrice: e.ytd_start_price } : {}),
+        });
       statements.push({
-        sql: `INSERT INTO etf_holdings (id, symbol, quote_ticker, exchange_label, name, current_shares, last_unit_price, last_price_updated_at, ytd_start_price, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+        sql: `INSERT INTO holdings (id, symbol, quote_ticker, exchange_label, name, asset_class, portfolio_group, currency, metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 symbol=excluded.symbol,
                 quote_ticker=excluded.quote_ticker,
                 exchange_label=excluded.exchange_label,
                 name=excluded.name,
-                current_shares=excluded.current_shares,
-                last_unit_price=excluded.last_unit_price,
-                last_price_updated_at=excluded.last_price_updated_at,
-                ytd_start_price=excluded.ytd_start_price,
+                asset_class=excluded.asset_class,
+                portfolio_group=excluded.portfolio_group,
+                currency=excluded.currency,
+                metadata_json=excluded.metadata_json,
                 sort_order=excluded.sort_order,
                 is_archived=excluded.is_archived,
                 updated_at_ms=excluded.updated_at_ms,
@@ -492,10 +658,10 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           e.quote_ticker,
           e.exchange_label,
           e.name,
-          e.current_shares,
-          e.last_unit_price,
-          e.last_price_updated_at,
-          e.ytd_start_price,
+          e.asset_class ?? 'etf',
+          e.portfolio_group ?? 'Core Portfolio',
+          e.currency ?? 'EUR',
+          metaJson,
           e.sort_order,
           e.is_archived,
           e.updated_at_ms,
@@ -506,13 +672,10 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
     for (const m of payload.monthlySnapshots) {
       statements.push({
-        sql: `INSERT INTO monthly_snapshots (id, year_month, total_liquidity, total_stocks, total_net_worth, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO monthly_snapshots (id, year_month, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 year_month=excluded.year_month,
-                total_liquidity=excluded.total_liquidity,
-                total_stocks=excluded.total_stocks,
-                total_net_worth=excluded.total_net_worth,
                 override_income=excluded.override_income,
                 override_expenses=excluded.override_expenses,
                 notes=excluded.notes,
@@ -521,9 +684,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         bind: [
           m.id,
           m.year_month,
-          m.total_liquidity,
-          m.total_stocks,
-          m.total_net_worth,
           m.override_income,
           m.override_expenses,
           m.notes,
@@ -554,16 +714,15 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       });
     }
 
-    for (const es of payload.etfSnapshots) {
+    for (const es of payload.holdingSnapshots) {
       statements.push({
-        sql: `INSERT INTO etf_snapshots (id, year_month, holding_id, shares, unit_price, total_value, updated_at_ms, deleted_at_ms)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO holding_snapshots (id, year_month, holding_id, shares, unit_price, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 year_month=excluded.year_month,
                 holding_id=excluded.holding_id,
                 shares=excluded.shares,
                 unit_price=excluded.unit_price,
-                total_value=excluded.total_value,
                 updated_at_ms=excluded.updated_at_ms,
                 deleted_at_ms=excluded.deleted_at_ms`,
         bind: [
@@ -572,7 +731,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           es.holding_id,
           es.shares,
           es.unit_price,
-          es.total_value,
           es.updated_at_ms,
           es.deleted_at_ms,
         ],
@@ -581,8 +739,8 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
     for (const t of payload.transactions) {
       statements.push({
-        sql: `INSERT INTO transactions (id, date, type, amount, category_id, primary_category, secondary_category, notes, created_at_ms, updated_at_ms, deleted_at_ms)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO transactions (id, date, type, amount, category_id, primary_category, secondary_category, notes, parent_tx_id, refund_of_tx_id, exclude_from_stats, created_at_ms, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 date=excluded.date,
                 type=excluded.type,
@@ -591,6 +749,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 primary_category=excluded.primary_category,
                 secondary_category=excluded.secondary_category,
                 notes=excluded.notes,
+                parent_tx_id=excluded.parent_tx_id,
+                refund_of_tx_id=excluded.refund_of_tx_id,
+                exclude_from_stats=excluded.exclude_from_stats,
                 created_at_ms=excluded.created_at_ms,
                 updated_at_ms=excluded.updated_at_ms,
                 deleted_at_ms=excluded.deleted_at_ms`,
@@ -603,6 +764,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           t.primary_category,
           t.secondary_category,
           t.notes,
+          t.parent_tx_id ?? null,
+          t.refund_of_tx_id ?? null,
+          t.exclude_from_stats ?? 0,
           t.created_at_ms,
           t.updated_at_ms,
           t.deleted_at_ms,
@@ -687,17 +851,22 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     setIoBusy(true);
     try {
       if (backupModalMode === 'export') {
+        const categoryBudgets = await getDbClient().categoryBudgets.list({
+          includeDeleted: true,
+        });
         const bundle: BackupBundle = {
-          version: 1,
+          version: 2,
           exportedAt: new Date().toISOString(),
           categories,
+          categoryBudgets,
           accounts,
-          etfHoldings: holdings,
+          holdings,
           monthlySnapshots,
           accountSnapshots,
-          etfSnapshots,
+          holdingSnapshots,
           transactions,
           settings,
+          quoteCache: quoteCache ?? getQuoteCache(),
         };
         const envelope = await encryptBackupJson(bundle, backupPassphrase);
         triggerDownload(
@@ -722,11 +891,12 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         }));
         await importPayloadToDb({
           categories: bundle.categories ?? [],
+          categoryBudgets: bundle.categoryBudgets ?? [],
           accounts: bundle.accounts ?? [],
-          etfHoldings: bundle.etfHoldings ?? [],
+          holdings: bundle.holdings ?? bundle.etfHoldings ?? [],
           monthlySnapshots: bundle.monthlySnapshots ?? [],
           accountSnapshots: bundle.accountSnapshots ?? [],
-          etfSnapshots: bundle.etfSnapshots ?? [],
+          holdingSnapshots: bundle.holdingSnapshots ?? bundle.etfSnapshots ?? [],
           transactions: bundle.transactions ?? [],
           financialSettings,
         });
@@ -837,13 +1007,14 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   // -------------------------------------------------------------------------
   // Manage Entities handlers
   // -------------------------------------------------------------------------
-  const handleSaveEtfPrice = async (holding: EtfHolding) => {
+  const handleSaveEtfPrice = async (holding: Holding) => {
     const raw = priceEdits[holding.id];
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || parsed <= 0) return;
-    await getDbClient().holdings.update(holding.id, {
-      last_unit_price: parsed,
-      last_price_updated_at: new Date().toISOString().slice(0, 10),
+    setHoldingQuote(holding.id, {
+      price: parsed,
+      updatedAt: new Date().toISOString().slice(0, 10),
+      symbol: holding.symbol,
     });
     setPriceEdits((prev) => {
       const next = { ...prev };
@@ -1784,19 +1955,140 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       </Card>
 
       {/* =================================================================== */}
-      {/* 5. MANAGE ETFs, ACCOUNTS & CATEGORIES                               */}
+      {/* 5. RECURSIVE GFS BACKUPS (LOCAL + GOOGLE DRIVE)                     */}
+      {/* =================================================================== */}
+      <Card padding="lg" className="space-y-4" data-testid="vault-recursive-backups-card">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold flex items-center gap-2">
+              <Archive className="w-4 h-4 text-sage-mint" />
+              Recursive Backups
+            </h2>
+            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
+              Automatic daily (30), monthly (24), and yearly SQLite snapshots in{' '}
+              {backupManager ? backupManager.getStore().backend.toUpperCase() : 'local storage'}
+              {Boolean(syncState.driveFileId) ? ' + Google Drive' : ''}.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!backupManager || backupBusy}
+            onClick={() => void handleBackupNow()}
+            data-testid="backup-now-btn"
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-pine text-white hover:bg-pine-deep disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${backupBusy ? 'animate-spin' : ''}`} />
+            {backupBusy ? 'Backing up…' : 'Backup Now'}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <PillBadge variant="mint" data-testid="backup-badge-daily">
+              Daily: {backupsByTier.daily.length}/30
+            </PillBadge>
+            <PillBadge variant="lavender" data-testid="backup-badge-monthly">
+              Monthly: {backupsByTier.monthly.length}/24
+            </PillBadge>
+            <PillBadge variant="neutral" data-testid="backup-badge-yearly">
+              Yearly: {backupsByTier.yearly.length}
+            </PillBadge>
+          </div>
+          <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+            Last backup:{' '}
+            {latestBackupTimestamp
+              ? new Date(latestBackupTimestamp).toLocaleString()
+              : 'None yet'}
+          </span>
+        </div>
+
+        <SegmentedControl<'daily' | 'monthly' | 'yearly'>
+          size="sm"
+          value={backupTierTab}
+          onChange={setBackupTierTab}
+          options={[
+            { value: 'daily', label: `Daily (${backupsByTier.daily.length})` },
+            { value: 'monthly', label: `Monthly (${backupsByTier.monthly.length})` },
+            { value: 'yearly', label: `Yearly (${backupsByTier.yearly.length})` },
+          ]}
+        />
+
+        {backupFeedback && (
+          <p className="text-xs text-sage-mint font-medium" data-testid="backup-feedback">
+            {backupFeedback}
+          </p>
+        )}
+        {backupError && (
+          <p className="text-xs text-coral-pastel font-medium">{backupError}</p>
+        )}
+
+        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+          {backupsByTier[backupTierTab].length === 0 ? (
+            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark py-3 text-center">
+              No {backupTierTab} backups yet. Click Backup Now to create one.
+            </p>
+          ) : (
+            backupsByTier[backupTierTab].map((b) => (
+              <div
+                key={`${b.tier}-${b.fileName}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-xs"
+                data-testid={`backup-row-${b.tier}-${b.fileName}`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold font-mono text-[11px]">
+                      {b.fileName}
+                    </span>
+                    <PillBadge variant={Boolean(syncState.driveFileId) ? 'mint' : 'neutral'}>
+                      {Boolean(syncState.driveFileId) ? 'Local + Drive' : 'Local'}
+                    </PillBadge>
+                  </div>
+                  <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark mt-0.5 tabular-nums">
+                    {new Date(b.createdAtMs).toLocaleString()} ·{' '}
+                    {b.sizeBytes >= 1024 * 1024
+                      ? `${(b.sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                      : `${Math.max(1, Math.round(b.sizeBytes / 1024))} KB`}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleDownloadRecursiveBackup(b.tier, b.fileName)}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08] cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    Download .db
+                  </button>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleRestoreRecursiveBackup(b.tier, b.fileName)}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
+                  >
+                    Restore
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </Card>
+
+      {/* =================================================================== */}
+      {/* 6. MANAGE HOLDINGS, ACCOUNTS & CATEGORIES                           */}
       {/* =================================================================== */}
       <Card padding="lg" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold">
-            Manage ETFs, Accounts &amp; Categories
+            Manage Holdings, Accounts &amp; Categories
           </h2>
           <SegmentedControl<'etfs' | 'accounts' | 'categories'>
             size="sm"
             value={manageTab}
             onChange={setManageTab}
             options={[
-              { value: 'etfs', label: `ETFs (${holdings.length})` },
+              { value: 'etfs', label: `Holdings (${holdings.length})` },
               { value: 'accounts', label: `Accounts (${accounts.length})` },
               { value: 'categories', label: `Categories (${categories.length})` },
             ]}
@@ -1807,58 +2099,63 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           <div className="space-y-2">
             {holdings.length === 0 ? (
               <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                No ETF holdings yet. Add one from Snapshots.
+                No investment holdings yet. Add one from Snapshots.
               </p>
             ) : (
-              holdings.map((h) => (
-                <div
-                  key={h.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-xs"
-                >
-                  <div>
-                    <span className="font-semibold">{h.symbol}</span>{' '}
-                    <span className="text-ink-muted-light dark:text-ink-muted-dark">
-                      ({h.quote_ticker}) · {h.current_shares.toFixed(2)} sh
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={priceEdits[h.id] ?? String(h.last_unit_price)}
-                      onChange={(e) =>
-                        setPriceEdits((prev) => ({
-                          ...prev,
-                          [h.id]: e.target.value,
-                        }))
-                      }
-                      aria-label={`Manual unit price for ${h.symbol}`}
-                      className="w-24 rounded-lg px-2 py-1 text-xs bg-surface-light dark:bg-surface-dark border border-black/10 dark:border-white/10 tabular-nums"
-                    />
-                    {priceEdits[h.id] !== undefined && (
+              holdings.map((h) => {
+                const cachedQuote = quoteCache?.[h.id] ?? getHoldingQuote(h.id);
+                const currentPrice = cachedQuote?.price ?? 0;
+                return (
+                  <div
+                    key={h.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-xs"
+                  >
+                    <div>
+                      <span className="font-semibold">{h.symbol}</span>{' '}
+                      <span className="text-ink-muted-light dark:text-ink-muted-dark">
+                        ({h.quote_ticker || h.asset_class}) · {h.portfolio_group}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={priceEdits[h.id] ?? (currentPrice > 0 ? String(currentPrice) : '')}
+                        placeholder="Price"
+                        onChange={(e) =>
+                          setPriceEdits((prev) => ({
+                            ...prev,
+                            [h.id]: e.target.value,
+                          }))
+                        }
+                        aria-label={`Manual unit price for ${h.symbol}`}
+                        className="w-24 rounded-lg px-2 py-1 text-xs bg-surface-light dark:bg-surface-dark border border-black/10 dark:border-white/10 tabular-nums"
+                      />
+                      {priceEdits[h.id] !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveEtfPrice(h)}
+                          className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-sage-mint text-white cursor-pointer"
+                        >
+                          Save
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void handleSaveEtfPrice(h)}
-                        className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-sage-mint text-white cursor-pointer"
+                        onClick={() =>
+                          void getDbClient().holdings.update(h.id, {
+                            is_archived: h.is_archived ? 0 : 1,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
                       >
-                        Save
+                        <Archive className="w-3 h-3" />
+                        {h.is_archived ? 'Unarchive' : 'Archive'}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void getDbClient().holdings.update(h.id, {
-                          is_archived: h.is_archived ? 0 : 1,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
-                    >
-                      <Archive className="w-3 h-3" />
-                      {h.is_archived ? 'Unarchive' : 'Archive'}
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}

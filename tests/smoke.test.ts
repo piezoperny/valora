@@ -33,6 +33,9 @@ describe('Wave 0 smoke tests', () => {
       primary_category: category.primary_name,
       secondary_category: category.secondary_name,
       notes: 'Coffee beans',
+      parent_tx_id: null,
+      refund_of_tx_id: null,
+      exclude_from_stats: 0,
       created_at_ms: 1700000000000,
       updated_at_ms: 1700000000000,
       deleted_at_ms: null,
@@ -40,9 +43,6 @@ describe('Wave 0 smoke tests', () => {
     const snapshot: MonthlySnapshot = {
       id: '2026-12',
       year_month: '2026-12',
-      total_liquidity: 10000,
-      total_stocks: 23980.25,
-      total_net_worth: 33980.25,
       override_income: null,
       override_expenses: null,
       notes: '',
@@ -60,7 +60,7 @@ describe('Wave 0 smoke tests', () => {
 
     expect(syncKey).toBe('local_dirty');
     expect(tx.amount).toBeLessThan(0);
-    expect(snapshot.total_net_worth).toBe(33980.25);
+    expect(snapshot.year_month).toBe('2026-12');
     expect(conflict.table).toBe('transactions');
     expect(DEFAULT_FINANCIAL_SETTINGS.currency_symbol).toBe('€');
     expect(DEFAULT_FINANCIAL_SETTINGS.fire_desired_wr).toBe('0.03');

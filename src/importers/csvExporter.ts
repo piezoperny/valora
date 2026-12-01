@@ -34,7 +34,18 @@ function formatCsvNumber(value: number): string {
  * remain valid numeric values in spreadsheets.
  */
 export function exportTransactionsToCsv(transactions: Transaction[]): string {
-  const header = ['date', 'type', 'amount', 'primary_category', 'secondary_category', 'notes', 'id'].join(',');
+  const header = [
+    'date',
+    'type',
+    'amount',
+    'primary_category',
+    'secondary_category',
+    'notes',
+    'id',
+    'parent_tx_id',
+    'refund_of_tx_id',
+    'exclude_from_stats',
+  ].join(',');
   const lines = [header];
 
   for (const tx of transactions) {
@@ -47,8 +58,33 @@ export function exportTransactionsToCsv(transactions: Transaction[]): string {
       neutralizeCsvCell(tx.secondary_category),
       neutralizeCsvCell(tx.notes),
       neutralizeCsvCell(tx.id),
+      neutralizeCsvCell(tx.parent_tx_id ?? ''),
+      neutralizeCsvCell(tx.refund_of_tx_id ?? ''),
+      tx.exclude_from_stats ? '1' : '0',
     ];
     lines.push(row.join(','));
+  }
+
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+/**
+ * Generic formula-safe RFC 4180 CSV export helper for pivot tables and analytics grids.
+ */
+export function exportTableToCsv(
+  headers: readonly string[],
+  rows: ReadonlyArray<ReadonlyArray<string | number | null | undefined>>,
+): string {
+  const headerLine = headers.map((h) => neutralizeCsvCell(h)).join(',');
+  const lines = [headerLine];
+
+  for (const row of rows) {
+    const cells = row.map((cell) => {
+      if (cell === null || cell === undefined) return '';
+      if (typeof cell === 'number') return formatCsvNumber(cell);
+      return neutralizeCsvCell(String(cell));
+    });
+    lines.push(cells.join(','));
   }
 
   return `${lines.join('\r\n')}\r\n`;

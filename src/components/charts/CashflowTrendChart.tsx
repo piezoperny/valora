@@ -1,0 +1,255 @@
+import React, { useMemo, useState } from 'react';
+import { TabularAmount } from '../ui/TabularAmount';
+
+export interface CashflowTrendPoint {
+  yearMonth: string;
+  income: number;
+  expenses: number;
+  savingsRatePct: number;
+}
+
+export interface CashflowTrendChartProps {
+  points: readonly CashflowTrendPoint[];
+  currency?: string;
+  privacyMask?: boolean;
+  height?: number;
+  className?: string;
+}
+
+const CHART_WIDTH = 560;
+const PAD_X = 16;
+const PAD_TOP = 16;
+const PAD_BOTTOM = 24;
+
+export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
+  points,
+  currency = '€',
+  privacyMask = false,
+  height = 164,
+  className = '',
+}) => {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const { bars, ratePath, rateDots } = useMemo(() => {
+    if (points.length === 0) {
+      return { bars: [], ratePath: '', rateDots: [] };
+    }
+
+    let maxAmount = 0;
+    for (const p of points) {
+      if (p.income > maxAmount) maxAmount = p.income;
+      if (p.expenses > maxAmount) maxAmount = p.expenses;
+    }
+    if (maxAmount <= 0) maxAmount = 100;
+
+    const innerW = CHART_WIDTH - PAD_X * 2;
+    const innerH = height - PAD_TOP - PAD_BOTTOM;
+    const slotW = innerW / points.length;
+    const barW = Math.min(14, Math.max(4, slotW * 0.28));
+    const gap = Math.max(2, barW * 0.25);
+
+    const mapped = points.map((p, i) => {
+      const centerX = PAD_X + i * slotW + slotW / 2;
+      const incomeH = (Math.max(0, p.income) / maxAmount) * innerH;
+      const expenseH = (Math.max(0, p.expenses) / maxAmount) * innerH;
+      const clampedRate = Math.max(-25, Math.min(100, p.savingsRatePct));
+      const rateNorm = (clampedRate + 25) / 125;
+      const rateY = PAD_TOP + innerH - rateNorm * innerH;
+
+      return {
+        point: p,
+        centerX,
+        incomeX: centerX - barW - gap / 2,
+        expenseX: centerX + gap / 2,
+        barW,
+        incomeY: PAD_TOP + innerH - incomeH,
+        incomeH,
+        expenseY: PAD_TOP + innerH - expenseH,
+        expenseH,
+        rateY,
+      };
+    });
+
+    const path = mapped
+      .map(
+        (b, idx) =>
+          `${idx === 0 ? 'M' : 'L'} ${b.centerX.toFixed(1)} ${b.rateY.toFixed(1)}`,
+      )
+      .join(' ');
+
+    return {
+      bars: mapped,
+      ratePath: path,
+      rateDots: mapped.map((b) => ({
+        x: b.centerX,
+        y: b.rateY,
+        rate: b.point.savingsRatePct,
+      })),
+    };
+  }, [points, height]);
+
+  const activePoint =
+    hoveredIdx !== null && bars[hoveredIdx]
+      ? bars[hoveredIdx].point
+      : points.length > 0
+        ? points[points.length - 1]
+        : null;
+
+  if (points.length === 0) {
+    return (
+      <div className="h-32 flex items-center justify-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+        No cashflow history yet for this period.
+      </div>
+    );
+  }
+
+  return (
+    <div className={['w-full select-none', className].filter(Boolean).join(' ')}>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
+        <div className="flex items-center gap-3 text-ink-muted-light dark:text-ink-muted-dark">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-xs bg-sage-mint" />
+            <span>Income</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-xs bg-coral" />
+            <span>Expenses</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 border-t-2 border-dashed border-amber-pastel" />
+            <span>Savings rate %</span>
+          </span>
+        </div>
+
+        {activePoint ? (
+          <div className="flex items-center gap-2 tabular-nums text-[11px]">
+            <span className="font-medium text-ink-muted-light dark:text-ink-muted-dark">
+              {activePoint.yearMonth}
+            </span>
+            {privacyMask ? (
+              <span className="font-medium text-sage-mint">{currency}••••</span>
+            ) : (
+              <TabularAmount
+                amount={activePoint.income}
+                currency={currency}
+                decimals={0}
+                className="text-sage-mint"
+              />
+            )}
+            <span className="text-ink-muted-light dark:text-ink-muted-dark">/</span>
+            {privacyMask ? (
+              <span className="font-medium text-coral">{currency}••••</span>
+            ) : (
+              <TabularAmount
+                amount={activePoint.expenses}
+                currency={currency}
+                decimals={0}
+                className="text-coral"
+              />
+            )}
+            <span className="text-amber-pastel font-medium">
+              {privacyMask ? '••%' : `${activePoint.savingsRatePct.toFixed(0)}%`}
+            </span>
+          </div>
+        ) : null}
+      </div>
+
+      <svg
+        viewBox={`0 0 ${CHART_WIDTH} ${height}`}
+        className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label="Previous periods cashflow trend and savings rate"
+        onMouseLeave={() => setHoveredIdx(null)}
+      >
+        <line
+          x1={PAD_X}
+          y1={height - PAD_BOTTOM}
+          x2={CHART_WIDTH - PAD_X}
+          y2={height - PAD_BOTTOM}
+          stroke="currentColor"
+          strokeOpacity={0.1}
+          strokeWidth={1}
+        />
+
+        {bars.map((b, idx) => {
+          const isHovered = hoveredIdx === idx;
+          return (
+            <g
+              key={b.point.yearMonth}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              className="cursor-pointer"
+            >
+              <rect
+                x={b.centerX - (CHART_WIDTH - PAD_X * 2) / (bars.length * 2)}
+                y={PAD_TOP}
+                width={(CHART_WIDTH - PAD_X * 2) / bars.length}
+                height={height - PAD_TOP - PAD_BOTTOM}
+                fill="currentColor"
+                fillOpacity={isHovered ? 0.04 : 0}
+                rx={4}
+              />
+              <rect
+                x={b.incomeX}
+                y={b.incomeY}
+                width={b.barW}
+                height={Math.max(1.5, b.incomeH)}
+                rx={2}
+                fill="#2D7A59"
+                fillOpacity={isHovered ? 1 : 0.85}
+              />
+              <rect
+                x={b.expenseX}
+                y={b.expenseY}
+                width={b.barW}
+                height={Math.max(1.5, b.expenseH)}
+                rx={2}
+                fill="#E57373"
+                fillOpacity={isHovered ? 1 : 0.85}
+              />
+              {(idx === 0 ||
+                idx === bars.length - 1 ||
+                bars.length <= 6 ||
+                idx % Math.ceil(bars.length / 6) === 0) ? (
+                <text
+                  x={b.centerX}
+                  y={height - 6}
+                  textAnchor="middle"
+                  fontSize="10"
+                  fill="currentColor"
+                  opacity={0.55}
+                  className="tabular-nums"
+                >
+                  {b.point.yearMonth.slice(2)}
+                </text>
+              ) : null}
+            </g>
+          );
+        })}
+
+        {ratePath ? (
+          <path
+            d={ratePath}
+            fill="none"
+            stroke="#E6A23C"
+            strokeWidth={1.75}
+            strokeDasharray="4 3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="pointer-events-none"
+          />
+        ) : null}
+
+        {rateDots.map((d, i) => (
+          <circle
+            key={i}
+            cx={d.x}
+            cy={d.y}
+            r={hoveredIdx === i ? 3.5 : 2.25}
+            fill="#E6A23C"
+            className="pointer-events-none"
+          />
+        ))}
+      </svg>
+    </div>
+  );
+};

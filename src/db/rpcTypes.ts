@@ -9,6 +9,7 @@ export interface SqlStatement {
 export type RepoName =
   | 'syncMeta'
   | 'categories'
+  | 'categoryBudgets'
   | 'transactions'
   | 'accounts'
   | 'holdings'
@@ -21,7 +22,7 @@ export type WorkerRequestPayload =
   | { type: 'query'; sql: string; bind?: SqlValue[] | Record<string, SqlValue> }
   | { type: 'execute'; sql: string; bind?: SqlValue[] | Record<string, SqlValue> }
   | { type: 'executeBatch'; statements: SqlStatement[] }
-  | { type: 'exportDatabaseBytes' }
+  | { type: 'exportDatabaseBytes'; vacuum?: boolean }
   | { type: 'importDatabaseBytes'; bytes: Uint8Array }
   | { type: 'readRemoteTables'; remoteBytes: Uint8Array; tables: string[] }
   | { type: 'repoCall'; repo: RepoName; method: string; args: unknown[] }

@@ -14,7 +14,7 @@ export type SyncStatus =
   | 'NEEDS_RECONNECT'
   | 'UNLINKED';
 
-export type SyncLogAction = 'PULL' | 'PUSH' | 'MERGE' | 'AUTH' | 'ERROR';
+export type SyncLogAction = 'PULL' | 'PUSH' | 'MERGE' | 'AUTH' | 'BACKUP' | 'ERROR';
 
 export interface SyncLogEntry {
   timestampMs: number;
@@ -596,6 +596,7 @@ export class SyncOrchestrator {
             message: `Pulled ${remoteMeta.name} (${remoteBytes.byteLength} B)`,
           }),
         });
+        void this.mirrorDriveBackups(token, remoteBytes, remoteMeta.parents?.[0]);
         return this.getSyncState();
       }
 
@@ -760,9 +761,43 @@ export class SyncOrchestrator {
           message: `Force pulled ${remoteMeta.name} (${remoteBytes.byteLength} B)`,
         }),
       });
+      void this.mirrorDriveBackups(token, remoteBytes, remoteMeta.parents?.[0]);
       return this.getSyncState();
     } catch (err) {
       return this.handleSyncFailure(err);
+    }
+  }
+
+  private async mirrorDriveBackups(
+    token: string,
+    dbBytes: Uint8Array,
+    valoraFolderId?: string,
+  ): Promise<void> {
+    if (!this.initialized) return;
+    try {
+      const { uploaded, pruned } = await driveClient.uploadAndPruneDriveBackups(token, {
+        dbBytes,
+        valoraFolderId,
+      });
+      if (!this.initialized) return;
+      if (uploaded.length > 0 || pruned.length > 0) {
+        this.setState({
+          syncLog: this.appendSyncLog({
+            action: 'BACKUP',
+            statusCode: 200,
+            message: `Drive backups mirrored (uploaded: ${uploaded.length}, pruned: ${pruned.length})`,
+          }),
+        });
+      }
+    } catch (err) {
+      if (!this.initialized) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setState({
+        syncLog: this.appendSyncLog({
+          action: 'BACKUP',
+          message: `Drive backup warning (non-fatal): ${msg}`,
+        }),
+      });
     }
   }
 
@@ -808,6 +843,7 @@ export class SyncOrchestrator {
           : `Pushed ${dbFile.name} (${dbBytes.byteLength} B)`,
       }),
     });
+    void this.mirrorDriveBackups(token, dbBytes, dbFile.parents?.[0]);
   }
 
   async resolveConflicts(resolutions: RowConflict[]): Promise<SyncState> {

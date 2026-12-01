@@ -4,11 +4,13 @@ import sqlite3InitModule, {
   type Sqlite3Static,
   type SqlValue,
 } from '@sqlite.org/sqlite-wasm';
+import { detectSchemaVersion, migrateV1ToV2 } from './migrations';
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS_ENTRIES,
   REQUIRED_TABLES,
   SCHEMA_DDL,
+  V1_REQUIRED_TABLES,
 } from './schema.sql';
 
 export type StorageBackend = 'opfs-sahpool' | 'idb' | 'memory';
@@ -61,6 +63,7 @@ export function hasSqliteMagicHeader(bytes: Uint8Array): boolean {
 const IDB_STORE_NAME = 'db_images';
 const IDB_LIVE_KEY = 'valora.db';
 const IDB_BAK_KEY = 'valora.db.bak';
+const IDB_V1_BAK_KEY = 'valora.db.v1.bak';
 
 function openIdb(dbName: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -127,6 +130,7 @@ export class SqliteEngine {
   private initialized = false;
   private inTransaction = false;
   private idbWriteQueue: Promise<void> = Promise.resolve();
+  private idbPersistTimer: ReturnType<typeof setTimeout> | null = null;
   private lastBackupBytes: Uint8Array | null = null;
 
   private readonly options: SqliteEngineOptions;
@@ -205,7 +209,7 @@ export class SqliteEngine {
       }
     }
 
-    this.ensureSchemaAndSeed();
+    await this.ensureSchemaAndSeed();
     if (this.backend === 'idb') {
       await this.persistToIdb();
     }
@@ -286,8 +290,21 @@ export class SqliteEngine {
     }
   }
 
-  private ensureSchemaAndSeed(): void {
+  private async ensureSchemaAndSeed(): Promise<void> {
     const db = this.getRawDb();
+    const version = detectSchemaVersion(db);
+
+    if (version === 1) {
+      const v1Backup = this.exportRawBytesNoVacuum();
+      this.lastBackupBytes = v1Backup;
+      if (this.backend === 'opfs-sahpool' && this.poolUtil) {
+        await this.poolUtil.importDb('/valora.db.v1.bak', v1Backup);
+      } else if (this.backend === 'idb') {
+        await idbPutBytes(this.idbName, IDB_V1_BAK_KEY, v1Backup);
+      }
+      migrateV1ToV2(db);
+    }
+
     db.exec(SCHEMA_DDL);
 
     // Seed _sync_meta defaults
@@ -374,7 +391,7 @@ export class SqliteEngine {
     db.exec({ sql, bind });
     const changes = db.changes();
     if (!this.inTransaction && this.backend === 'idb') {
-      void this.persistToIdb();
+      this.scheduleIdbPersist();
     }
     return { changes };
   }
@@ -385,7 +402,7 @@ export class SqliteEngine {
   ): Promise<{ changes: number }> {
     const res = this.execute(sql, bind);
     if (!this.inTransaction && this.backend === 'idb') {
-      await this.persistToIdb();
+      await this.flush();
     }
     return res;
   }
@@ -402,12 +419,27 @@ export class SqliteEngine {
     } finally {
       this.inTransaction = false;
       if (this.backend === 'idb') {
-        void this.persistToIdb();
+        this.scheduleIdbPersist();
       }
     }
   }
 
+  private scheduleIdbPersist(): void {
+    if (this.backend !== 'idb') return;
+    if (this.idbPersistTimer !== null) {
+      clearTimeout(this.idbPersistTimer);
+    }
+    this.idbPersistTimer = setTimeout(() => {
+      this.idbPersistTimer = null;
+      void this.persistToIdb();
+    }, 50);
+  }
+
   async flush(): Promise<void> {
+    if (this.idbPersistTimer !== null) {
+      clearTimeout(this.idbPersistTimer);
+      this.idbPersistTimer = null;
+    }
     if (this.backend === 'idb') {
       await this.persistToIdb();
     }
@@ -429,16 +461,30 @@ export class SqliteEngine {
     return new Uint8Array(exported);
   }
 
+  private shouldVacuumByFreelist(db: Database): boolean {
+    try {
+      const pageCount = Number(db.selectValue('PRAGMA page_count;') ?? 0);
+      const freelistCount = Number(db.selectValue('PRAGMA freelist_count;') ?? 0);
+      if (pageCount <= 0) return false;
+      return freelistCount / pageCount > 0.2;
+    } catch {
+      return false;
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Export & Integrity-Gated Import with .bak Rollback
   // -------------------------------------------------------------------------
 
-  async exportDatabaseBytes(): Promise<Uint8Array> {
+  async exportDatabaseBytes(options: { vacuum?: boolean } = {}): Promise<Uint8Array> {
+    if (this.idbPersistTimer !== null) {
+      await this.flush();
+    }
     const db = this.getRawDb();
     if (this.backend === 'opfs-sahpool') {
       db.exec('PRAGMA journal_mode = DELETE;');
     }
-    if (!this.inTransaction) {
+    if (!this.inTransaction && (options.vacuum === true || this.shouldVacuumByFreelist(db))) {
       db.exec('VACUUM;');
     }
     return this.exportRawBytesNoVacuum();
@@ -479,7 +525,9 @@ export class SqliteEngine {
         },
       });
 
-      const missing = REQUIRED_TABLES.filter((t) => !existingTables.has(t));
+      const version = detectSchemaVersion(tempDb);
+      const required = version === 1 ? V1_REQUIRED_TABLES : REQUIRED_TABLES;
+      const missing = required.filter((t) => !existingTables.has(t));
       if (missing.length > 0) {
         throw new DatabaseIntegrityError(
           `Database schema incomplete: missing tables [${missing.join(', ')}]`,
@@ -501,10 +549,10 @@ export class SqliteEngine {
       await idbPutBytes(this.idbName, IDB_BAK_KEY, backupBytes);
     }
 
-    // 2. Validate incoming bytes in isolated memory DB
+    // 2. Validate incoming bytes in isolated memory DB (accepts v1 or v2)
     this.validateDatabaseBytes(bytes);
 
-    // 3. Swap live database, rolling back to .bak on any failure
+    // 3. Swap live database, auto-migrating v1 imports, rolling back to .bak on any failure
     try {
       if (this.backend === 'opfs-sahpool' && this.poolUtil) {
         this.db?.close();
@@ -523,6 +571,12 @@ export class SqliteEngine {
       const qc = liveDb.selectValue('PRAGMA quick_check;');
       if (qc !== 'ok') {
         throw new DatabaseIntegrityError(`Post-import quick_check failed: ${String(qc)}`);
+      }
+
+      if (detectSchemaVersion(liveDb) === 1) {
+        await this.ensureSchemaAndSeed();
+      } else {
+        liveDb.exec(SCHEMA_DDL);
       }
 
       if (this.backend === 'idb') {
@@ -580,6 +634,9 @@ export class SqliteEngine {
       await this.poolUtil.importDb(tmpName, remoteBytes);
       db.exec(`ATTACH '${tmpName}' AS "${safeAlias}"`);
       try {
+        if (detectSchemaVersion(db, safeAlias) === 1) {
+          migrateV1ToV2(db, safeAlias);
+        }
         return await fn(db, sqlite3);
       } finally {
         try {
@@ -597,9 +654,12 @@ export class SqliteEngine {
       db.exec(`ATTACH ':memory:' AS "${safeAlias}"`);
       try {
         this.deserializeIntoDb(db, safeAlias, remoteBytes);
+        if (detectSchemaVersion(db, safeAlias) === 1) {
+          migrateV1ToV2(db, safeAlias);
+        }
         const result = await fn(db, sqlite3);
         if (this.backend === 'idb') {
-          await this.persistToIdb();
+          await this.flush();
         }
         return result;
       } finally {
@@ -613,6 +673,10 @@ export class SqliteEngine {
   }
 
   async close(): Promise<void> {
+    if (this.idbPersistTimer !== null) {
+      clearTimeout(this.idbPersistTimer);
+      this.idbPersistTimer = null;
+    }
     if (this.backend === 'idb' && this.db) {
       await this.persistToIdb();
     }

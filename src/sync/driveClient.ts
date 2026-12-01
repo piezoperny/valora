@@ -337,3 +337,153 @@ export async function uploadValoraDbAndCsvMirror(
 
   return { dbFile, csvFile, ...(csvWarning ? { csvWarning } : {}) };
 }
+
+// ---------------------------------------------------------------------------
+// Recursive GFS Backups (`Valora/backups/{daily,monthly,yearly}/`)
+// ---------------------------------------------------------------------------
+
+export async function findOrCreateSubfolder(
+  accessToken: string,
+  parentId: string,
+  folderName: string,
+): Promise<DriveFileMetadata> {
+  const escaped = folderName.replace(/'/g, "\\'");
+  const existing = await listFiles(accessToken, {
+    folderId: parentId,
+    query: `name = '${escaped}' and mimeType = '${FOLDER_MIME_TYPE}'`,
+    pageSize: 1,
+  });
+  if (existing.length > 0) {
+    return existing[0];
+  }
+
+  const resp = await assertOk(
+    await fetch(`${DRIVE_API_BASE}/files?fields=${encodeURIComponent(FILE_FIELDS)}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: FOLDER_MIME_TYPE,
+        parents: [parentId],
+      }),
+    }),
+  );
+  return (await resp.json()) as DriveFileMetadata;
+}
+
+export async function deleteFile(accessToken: string, fileId: string): Promise<void> {
+  await assertOk(
+    await fetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    }),
+  );
+}
+
+export interface DriveBackupFolders {
+  valoraFolderId: string;
+  backupsFolderId: string;
+  daily: string;
+  monthly: string;
+  yearly: string;
+}
+
+export async function ensureDriveBackupFolders(
+  accessToken: string,
+  valoraFolderId?: string,
+): Promise<DriveBackupFolders> {
+  const rootId =
+    valoraFolderId ?? (await findOrCreateValoraFolder(accessToken, 'Valora')).id;
+  const backupsFolder = await findOrCreateSubfolder(accessToken, rootId, 'backups');
+  const [daily, monthly, yearly] = await Promise.all([
+    findOrCreateSubfolder(accessToken, backupsFolder.id, 'daily'),
+    findOrCreateSubfolder(accessToken, backupsFolder.id, 'monthly'),
+    findOrCreateSubfolder(accessToken, backupsFolder.id, 'yearly'),
+  ]);
+  return {
+    valoraFolderId: rootId,
+    backupsFolderId: backupsFolder.id,
+    daily: daily.id,
+    monthly: monthly.id,
+    yearly: yearly.id,
+  };
+}
+
+function formatDriveBackupNames(now: Date): Record<'daily' | 'monthly' | 'yearly', string> {
+  const year = String(now.getFullYear());
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return {
+    daily: `valora-${year}-${month}-${day}.db`,
+    monthly: `valora-${year}-${month}.db`,
+    yearly: `valora-${year}.db`,
+  };
+}
+
+export async function uploadAndPruneDriveBackups(
+  accessToken: string,
+  params: {
+    dbBytes: Uint8Array;
+    valoraFolderId?: string;
+    now?: Date;
+    dailyRetention?: number;
+    monthlyRetention?: number;
+  },
+): Promise<{ uploaded: string[]; pruned: string[] }> {
+  const now = params.now ?? new Date();
+  const dailyRetention = params.dailyRetention ?? 30;
+  const monthlyRetention = params.monthlyRetention ?? 24;
+  const folders = await ensureDriveBackupFolders(accessToken, params.valoraFolderId);
+  const targetNames = formatDriveBackupNames(now);
+
+  const uploaded: string[] = [];
+  const pruned: string[] = [];
+
+  const tiers: Array<{ tier: 'daily' | 'monthly' | 'yearly'; folderId: string; limit: number }> = [
+    { tier: 'daily', folderId: folders.daily, limit: dailyRetention },
+    { tier: 'monthly', folderId: folders.monthly, limit: monthlyRetention },
+    { tier: 'yearly', folderId: folders.yearly, limit: Number.POSITIVE_INFINITY },
+  ];
+
+  for (const { tier, folderId, limit } of tiers) {
+    const fileName = targetNames[tier];
+    const existing = await listFiles(accessToken, {
+      folderId,
+      query: `mimeType != '${FOLDER_MIME_TYPE}'`,
+      pageSize: 100,
+    });
+
+    const alreadyExists = existing.some((f) => f.name === fileName);
+    if (!alreadyExists) {
+      const created = await createMultipartFile(accessToken, {
+        name: fileName,
+        mimeType: SQLITE_MIME_TYPE,
+        content: params.dbBytes,
+        parentId: folderId,
+      });
+      existing.push(created);
+      uploaded.push(`${tier}/${fileName}`);
+    }
+
+    if (Number.isFinite(limit)) {
+      const sorted = [...existing]
+        .filter((f) => f.name.startsWith('valora-') && f.name.endsWith('.db'))
+        .sort((a, b) => b.name.localeCompare(a.name));
+      if (sorted.length > limit) {
+        const expired = sorted.slice(limit);
+        for (const file of expired) {
+          await deleteFile(accessToken, file.id);
+          pruned.push(`${tier}/${file.name}`);
+        }
+      }
+    }
+  }
+
+  return { uploaded, pruned };
+}
+

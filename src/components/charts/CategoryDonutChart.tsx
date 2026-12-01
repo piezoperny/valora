@@ -8,6 +8,7 @@ export interface CategoryDonutChartProps {
   selectedCategory?: string | null;
   onSelectCategory?: (category: string | null) => void;
   currency?: string;
+  privacyMask?: boolean;
   size?: number;
   className?: string;
 }
@@ -33,6 +34,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
   selectedCategory: controlledSelected,
   onSelectCategory,
   currency = '€',
+  privacyMask = false,
   size = 210,
   className = '',
 }) => {
@@ -127,12 +129,18 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
           <span className="text-[11px] tracking-wide text-ink-muted-light dark:text-ink-muted-dark truncate max-w-[110px]">
             {activeItem ? activeItem.primaryCategory : 'Total Spent'}
           </span>
-          <TabularAmount
-            amount={activeItem ? activeItem.amount : totalExpenses}
-            currency={currency}
-            decimals={0}
-            className="text-lg font-bold text-ink-light dark:text-ink-dark mt-0.5"
-          />
+          {privacyMask ? (
+            <span className="text-lg font-bold text-ink-light dark:text-ink-dark mt-0.5 tabular-nums">
+              {currency}••••
+            </span>
+          ) : (
+            <TabularAmount
+              amount={activeItem ? activeItem.amount : totalExpenses}
+              currency={currency}
+              decimals={0}
+              className="text-lg font-bold text-ink-light dark:text-ink-dark mt-0.5"
+            />
+          )}
           {activeItem ? (
             <span className="text-xs font-medium text-sage-mint tabular-nums">
               {activeItem.percentage.toFixed(1)}%

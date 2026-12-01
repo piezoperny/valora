@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import type { EtfHolding } from '../../types/models';
+import { getHoldingQuote } from '../../market/quoteCache';
+import type { Holding, HoldingSnapshot } from '../../types/models';
 import { BottomSheetOrModal, SegmentedControl, TabularAmount } from '../ui';
 
 export interface EditEtfPositionModalProps {
   open: boolean;
-  holding: EtfHolding | null;
+  holding: Holding | null;
+  latestSnapshot?: HoldingSnapshot | null;
+  initialShares?: number;
+  initialUnitPrice?: number;
   currency?: string;
   onClose: () => void;
   onSave: (
-    holding: EtfHolding,
+    holding: Holding,
     newShares: number,
     newUnitPrice: number,
   ) => Promise<void> | void;
@@ -19,6 +23,9 @@ type ShareEditMode = 'exact' | 'delta';
 export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
   open,
   holding,
+  latestSnapshot = null,
+  initialShares,
+  initialUnitPrice,
   currency = '€',
   onClose,
   onSave,
@@ -29,22 +36,27 @@ export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const baseShares = initialShares ?? latestSnapshot?.shares ?? 0;
+  const cachedQuotePrice = holding ? getHoldingQuote(holding.id)?.price : undefined;
+  const basePrice =
+    initialUnitPrice ?? cachedQuotePrice ?? latestSnapshot?.unit_price ?? 0;
+
   useEffect(() => {
     if (!open || !holding) return;
     setMode('exact');
-    setSharesInput(String(holding.current_shares));
-    setPriceInput(String(holding.last_unit_price));
+    setSharesInput(String(baseShares));
+    setPriceInput(String(basePrice));
     setErrorMsg(null);
-  }, [open, holding]);
+  }, [open, holding, baseShares, basePrice]);
 
   useEffect(() => {
     if (!holding) return;
     if (mode === 'delta') {
       setSharesInput('');
     } else {
-      setSharesInput(String(holding.current_shares));
+      setSharesInput(String(baseShares));
     }
-  }, [mode, holding]);
+  }, [mode, holding, baseShares]);
 
   if (!holding) return null;
 
@@ -52,7 +64,7 @@ export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
   const computedShares =
     mode === 'exact'
       ? Math.max(0, parsedSharesInput)
-      : Math.max(0, holding.current_shares + parsedSharesInput);
+      : Math.max(0, baseShares + parsedSharesInput);
   const computedPrice = Math.max(
     0,
     Number.parseFloat(priceInput.replace(',', '.')) || 0,
@@ -72,7 +84,7 @@ export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
       onClose();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Failed to update ETF position.',
+        err instanceof Error ? err.message : 'Failed to update holding position.',
       );
     } finally {
       setSaving(false);
@@ -84,7 +96,7 @@ export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
       open={open}
       onClose={onClose}
       title={`Edit ${holding.symbol}`}
-      subtitle={holding.exchange_label || holding.quote_ticker}
+      subtitle={holding.exchange_label || holding.quote_ticker || holding.portfolio_group}
       maxWidthClass="sm:max-w-md"
     >
       <form onSubmit={handleSubmit} className="space-y-4">

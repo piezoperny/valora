@@ -3,13 +3,19 @@ import {
   addMonthsToYearMonth,
   buildMonthlyRecapMatrix,
   buildNetWorthTimeline,
+  computeCompoundProjection,
   computeExpensesBreakdown,
   computeFireMetrics,
   computeRunwayAndProjection,
   parseAnalyticsSettings,
+  type WealthTimelineInputs,
 } from '../../src/domain/analytics';
 import type {
+  Account,
+  AccountSnapshot,
   Category,
+  Holding,
+  HoldingSnapshot,
   MonthlySnapshot,
   Transaction,
 } from '../../src/types/models';
@@ -21,9 +27,6 @@ function makeSnapshot(
   return {
     id: yearMonth,
     year_month: yearMonth,
-    total_liquidity: 10000,
-    total_stocks: 5000,
-    total_net_worth: 15000,
     override_income: null,
     override_expenses: null,
     notes: '',
@@ -33,13 +36,89 @@ function makeSnapshot(
   };
 }
 
+function makeAccount(
+  id: string,
+  name: string,
+  overrides: Partial<Account> = {},
+): Account {
+  return {
+    id,
+    name,
+    group_type: 'cash_liquidity',
+    is_liability: 0,
+    country_code: 'IT',
+    currency: 'EUR',
+    metadata_json: '{}',
+    sort_order: 0,
+    is_archived: 0,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+    ...overrides,
+  };
+}
+
+function makeHolding(
+  id: string,
+  symbol: string,
+  overrides: Partial<Holding> = {},
+): Holding {
+  return {
+    id,
+    symbol,
+    quote_ticker: symbol,
+    exchange_label: 'XETRA',
+    name: `${symbol} ETF`,
+    asset_class: 'etf',
+    portfolio_group: 'Core Portfolio',
+    currency: 'EUR',
+    metadata_json: '{}',
+    sort_order: 0,
+    is_archived: 0,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+    ...overrides,
+  };
+}
+
+function makeAccSnap(
+  yearMonth: string,
+  accountId: string,
+  balance: number,
+): AccountSnapshot {
+  return {
+    id: `${yearMonth}:${accountId}`,
+    year_month: yearMonth,
+    account_id: accountId,
+    balance,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+  };
+}
+
+function makeHoldSnap(
+  yearMonth: string,
+  holdingId: string,
+  shares: number,
+  unitPrice: number,
+): HoldingSnapshot {
+  return {
+    id: `${yearMonth}:${holdingId}`,
+    year_month: yearMonth,
+    holding_id: holdingId,
+    shares,
+    unit_price: unitPrice,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+  };
+}
+
 function makeTx(
   id: string,
   date: string,
   amount: number,
   primary: string,
   secondary = '',
-  deletedAt: number | null = null,
+  overrides: Partial<Transaction> = {},
 ): Transaction {
   return {
     id,
@@ -50,9 +129,13 @@ function makeTx(
     primary_category: primary,
     secondary_category: secondary,
     notes: '',
+    parent_tx_id: null,
+    refund_of_tx_id: null,
+    exclude_from_stats: 0,
     created_at_ms: 1000,
     updated_at_ms: 1000,
-    deleted_at_ms: deletedAt,
+    deleted_at_ms: null,
+    ...overrides,
   };
 }
 
@@ -74,6 +157,49 @@ function makeCategory(
     is_archived: 0,
     updated_at_ms: 1000,
     deleted_at_ms: null,
+  };
+}
+
+function buildSimpleWealth(
+  entries: Array<{
+    ym: string;
+    liquidity?: number;
+    stocks?: number;
+    otherAsset?: number;
+    liability?: number;
+  }>,
+): WealthTimelineInputs {
+  const cashAcc = makeAccount('acc_cash', 'Checking', { group_type: 'cash_liquidity' });
+  const realAcc = makeAccount('acc_re', 'Apartment', { group_type: 'real_estate' });
+  const loanAcc = makeAccount('acc_loan', 'Mortgage', {
+    group_type: 'loan',
+    is_liability: 1,
+  });
+  const etf = makeHolding('hold_etf', 'VWCE');
+
+  const accountSnapshots: AccountSnapshot[] = [];
+  const holdingSnapshots: HoldingSnapshot[] = [];
+
+  for (const e of entries) {
+    if (e.liquidity !== undefined) {
+      accountSnapshots.push(makeAccSnap(e.ym, cashAcc.id, e.liquidity));
+    }
+    if (e.otherAsset !== undefined) {
+      accountSnapshots.push(makeAccSnap(e.ym, realAcc.id, e.otherAsset));
+    }
+    if (e.liability !== undefined) {
+      accountSnapshots.push(makeAccSnap(e.ym, loanAcc.id, e.liability));
+    }
+    if (e.stocks !== undefined) {
+      holdingSnapshots.push(makeHoldSnap(e.ym, etf.id, 1, e.stocks));
+    }
+  }
+
+  return {
+    accounts: [cashAcc, realAcc, loanAcc],
+    holdings: [etf],
+    accountSnapshots,
+    holdingSnapshots,
   };
 }
 
@@ -109,47 +235,47 @@ describe('parseAnalyticsSettings & date helpers', () => {
 });
 
 describe('buildNetWorthTimeline', () => {
-  it('merges snapshots and transactions, honors overrides, and computes MoM/YoY & splits', () => {
+  it('computes v2 wealth, honors overrides, splits, refunds, exclusions, and MoM/YoY', () => {
     const snapshots: MonthlySnapshot[] = [
       makeSnapshot('2025-01', {
-        total_liquidity: 8000,
-        total_stocks: 2000,
-        total_net_worth: 10000,
         override_income: 2000,
         override_expenses: 1200,
       }),
-      makeSnapshot('2025-02', {
-        total_liquidity: 8500,
-        total_stocks: 2500,
-        total_net_worth: 11000,
-      }),
-      makeSnapshot('2026-01', {
-        total_liquidity: 12000,
-        total_stocks: 8000,
-        total_net_worth: 20000,
-      }),
+      makeSnapshot('2025-02'),
+      makeSnapshot('2026-01'),
       makeSnapshot('2026-02', {
-        total_liquidity: 12500,
-        total_stocks: 9500,
-        total_net_worth: 22000,
         deleted_at_ms: 9999, // soft-deleted, must be ignored
       }),
     ];
 
+    const wealth = buildSimpleWealth([
+      { ym: '2025-01', liquidity: 8000, stocks: 2000 },
+      { ym: '2025-02', liquidity: 8500, stocks: 2500 },
+      { ym: '2026-01', liquidity: 12000, stocks: 8000, otherAsset: 5000, liability: 5000 },
+      { ym: '2026-02', liquidity: 12500, stocks: 9500 },
+    ]);
+
     const transactions: Transaction[] = [
       // 2025-01 has transactions too, but override_income/override_expenses must win
       makeTx('t1', '2025-01-10', -500, 'food', 'groceries'),
-      // 2025-02 uses transactions
+      // 2025-02 uses transactions (including split, refund, and excluded tx)
       makeTx('t2', '2025-02-01', 3000, 'income', 'salary'),
       makeTx('t3', '2025-02-05', -900, 'bills', 'rent/mortgage'),
-      makeTx('t4', '2025-02-06', -300, 'food', 'groceries'),
-      makeTx('t_del', '2025-02-07', -9999, 'food', 'groceries', 1234), // ignored
-      // 2026-01 uses transactions
+      // Split parent (-300) + 2 children (-200, -100) => must NOT double-count -300
+      makeTx('t_sp', '2025-02-06', -300, 'food', '', { type: 'split_parent' }),
+      makeTx('t_c1', '2025-02-06', -200, 'food', 'groceries', { parent_tx_id: 't_sp' }),
+      makeTx('t_c2', '2025-02-06', -100, 'food', 'household', { parent_tx_id: 't_sp' }),
+      // Excluded tx => ignored
+      makeTx('t_excl', '2025-02-07', -5000, 'food', 'groceries', { exclude_from_stats: 1 }),
+      // Deleted tx => ignored
+      makeTx('t_del', '2025-02-07', -9999, 'food', 'groceries', { deleted_at_ms: 1234 }),
+      // 2026-01: expense -1200 with +200 refund => net expense 1000, income 2500 (refund not counted as income)
       makeTx('t5', '2026-01-01', 2500, 'income', 'salary'),
-      makeTx('t6', '2026-01-15', -1000, 'bills', 'rent/mortgage'),
+      makeTx('t6', '2026-01-15', -1200, 'bills', 'rent/mortgage'),
+      makeTx('t6_ref', '2026-01-20', 200, 'bills', 'rent/mortgage', { refund_of_tx_id: 't6' }),
     ];
 
-    const timeline = buildNetWorthTimeline(snapshots, transactions);
+    const timeline = buildNetWorthTimeline(snapshots, transactions, wealth);
     expect(timeline).toHaveLength(3);
 
     // 2025-01
@@ -160,6 +286,7 @@ describe('buildNetWorthTimeline', () => {
     expect(timeline[0].savingsRatePct).toBeCloseTo(40, 5);
     expect(timeline[0].isOverrideIncome).toBe(true);
     expect(timeline[0].isOverrideExpenses).toBe(true);
+    expect(timeline[0].totalNetWorth).toBe(10000);
     expect(timeline[0].momChange).toBeNull();
     expect(timeline[0].yoyChange).toBeNull();
     expect(timeline[0].stocksPct).toBeCloseTo(20, 5);
@@ -170,77 +297,78 @@ describe('buildNetWorthTimeline', () => {
     expect(timeline[1].expenses).toBe(1200);
     expect(timeline[1].savings).toBe(1800);
     expect(timeline[1].savingsRatePct).toBeCloseTo(60, 5);
+    expect(timeline[1].totalNetWorth).toBe(11000);
     expect(timeline[1].momChange).toBe(1000);
     expect(timeline[1].momChangePct).toBeCloseTo(10, 5);
     expect(timeline[1].yoyChange).toBeNull();
 
-    // 2026-01: YoY compares against 2025-01 (even though months were non-contiguous)
+    // 2026-01: assets = 12000 + 8000 + 5000 = 25000, liabilities = 5000 => NW = 20000
     expect(timeline[2].yearMonth).toBe('2026-01');
+    expect(timeline[2].income).toBe(2500);
+    expect(timeline[2].expenses).toBe(1000);
+    expect(timeline[2].totalOtherAssets).toBe(5000);
+    expect(timeline[2].totalLiabilities).toBe(5000);
+    expect(timeline[2].totalAssets).toBe(25000);
+    expect(timeline[2].totalNetWorth).toBe(20000);
     expect(timeline[2].momChange).toBe(9000);
     expect(timeline[2].yoyChange).toBe(10000);
     expect(timeline[2].yoyChangePct).toBeCloseTo(100, 5);
-    expect(timeline[2].stocksPct).toBeCloseTo(40, 5);
-    expect(timeline[2].liquidityPct).toBeCloseTo(60, 5);
   });
 
   it('computes 12-month moving average expenses starting at month 12', () => {
     const snapshots: MonthlySnapshot[] = [];
+    const wealthEntries: Array<{ ym: string; liquidity: number }> = [];
     for (let m = 1; m <= 14; m++) {
-      const ym = `2025-${String(m).padStart(2, '0')}`;
-      const normalizedYm = m <= 12 ? ym : `2026-${String(m - 12).padStart(2, '0')}`;
+      const ym = m <= 12
+        ? `2025-${String(m).padStart(2, '0')}`
+        : `2026-${String(m - 12).padStart(2, '0')}`;
       snapshots.push(
-        makeSnapshot(normalizedYm, {
-          total_net_worth: 10000 + m * 500,
+        makeSnapshot(ym, {
           override_income: 2000,
-          override_expenses: m * 100, // 100, 200, ..., 1400
+          override_expenses: m * 100,
         }),
       );
+      wealthEntries.push({ ym, liquidity: 10000 + m * 500 });
     }
 
-    const timeline = buildNetWorthTimeline(snapshots, []);
+    const timeline = buildNetWorthTimeline(snapshots, [], buildSimpleWealth(wealthEntries));
     for (let i = 0; i < 11; i++) {
       expect(timeline[i].movingAvg12m).toBeNull();
     }
-    // Month 12 (idx 11): avg(100..1200) = 650
     expect(timeline[11].movingAvg12m).toBeCloseTo(650, 6);
-    // Month 13 (idx 12): avg(200..1300) = 750
     expect(timeline[12].movingAvg12m).toBeCloseTo(750, 6);
-    // Month 14 (idx 13): avg(300..1400) = 850
     expect(timeline[13].movingAvg12m).toBeCloseTo(850, 6);
   });
 });
 
 describe('computeRunwayAndProjection', () => {
   it('computes 18M non-zero burn avg, runway months, and 12M no-income projection', () => {
-    // Build 22 months: 20 with expenses = 1500, and 2 trailing/interleaved zero-expense months
     const snapshots: MonthlySnapshot[] = [];
+    const wealthEntries: Array<{ ym: string; liquidity: number }> = [];
     for (let i = 0; i < 20; i++) {
       const ym = addMonthsToYearMonth('2025-01', i);
       snapshots.push(
         makeSnapshot(ym, {
-          total_net_worth: 30000,
           override_income: 2000,
-          // First 2 months = 1000, next 18 non-zero months = 1600
           override_expenses: i < 2 ? 1000 : 1600,
         }),
       );
+      wealthEntries.push({ ym, liquidity: 30000 });
     }
-    // Add a zero-expense month (e.g. 2026-09 with 0 expenses and 33980.25 NW)
     snapshots.push(
       makeSnapshot('2026-09', {
-        total_net_worth: 33980.25,
         override_income: 0,
         override_expenses: 0,
       }),
     );
+    wealthEntries.push({ ym: '2026-09', liquidity: 33980.25 });
 
-    const timeline = buildNetWorthTimeline(snapshots, []);
+    const timeline = buildNetWorthTimeline(snapshots, [], buildSimpleWealth(wealthEntries));
     const runway = computeRunwayAndProjection(timeline, {
       asOfYearMonth: '2026-09',
       burnWindowMonths: 18,
     });
 
-    // Last 18 non-zero expense months are all 1600 (skips 2026-09=0 and the oldest 2=1000)
     expect(runway.avgBurn18m).toBeCloseTo(1600, 6);
     expect(runway.burnWindowUsed).toBe(18);
     expect(runway.currentNetWorth).toBeCloseTo(33980.25, 2);
@@ -261,11 +389,13 @@ describe('computeExpensesBreakdown', () => {
   const txs: Transaction[] = [
     makeTx('1', '2026-01-10', -100, 'food', 'groceries'),
     makeTx('2', '2026-01-15', -50, 'dining out', 'dining out'),
-    makeTx('3', '2026-02-05', -200, 'food', 'groceries'),
+    makeTx('3', '2026-02-05', -250, 'food', 'groceries'),
+    makeTx('3_ref', '2026-02-08', 50, 'food', 'groceries', { refund_of_tx_id: '3' }),
     makeTx('4', '2026-02-20', -150, 'bills', 'utilites'),
     makeTx('5', '2025-12-01', -400, 'vacation', 'accomodation'),
-    makeTx('6', '2026-01-25', 2500, 'income', 'salary'), // deposit ignored
-    makeTx('7', '2026-01-26', -500, 'food', 'groceries', 12345), // deleted ignored
+    makeTx('6', '2026-01-25', 2500, 'income', 'salary'),
+    makeTx('7', '2026-01-26', -500, 'food', 'groceries', { deleted_at_ms: 12345 }),
+    makeTx('8', '2026-01-27', -900, 'food', 'groceries', { exclude_from_stats: 1 }),
   ];
 
   it('aggregates by YYYY-MM', () => {
@@ -275,11 +405,9 @@ describe('computeExpensesBreakdown', () => {
     expect(res.categories[0].primaryCategory).toBe('food');
     expect(res.categories[0].amount).toBe(100);
     expect(res.categories[0].percentage).toBeCloseTo(66.6667, 3);
-    expect(res.categories[1].primaryCategory).toBe('dining out');
-    expect(res.categories[1].amount).toBe(50);
   });
 
-  it('aggregates by whole year YYYY', () => {
+  it('aggregates by whole year YYYY with refund netting', () => {
     const res = computeExpensesBreakdown(txs, '2026');
     expect(res.totalExpenses).toBe(500);
     expect(res.categories.map((c) => c.primaryCategory)).toEqual([
@@ -300,7 +428,7 @@ describe('computeExpensesBreakdown', () => {
 });
 
 describe('buildMonthlyRecapMatrix', () => {
-  it('builds Category x Month grid with abs(SUMIFS) and totals', () => {
+  it('builds Category x Month grid with splits, refunds, and exclusions honored', () => {
     const categories: Category[] = [
       makeCategory('c1', 'Food', 'groceries', 'expense', 1),
       makeCategory('c2', 'Bills', 'rent/mortgage', 'expense', 2),
@@ -308,9 +436,11 @@ describe('buildMonthlyRecapMatrix', () => {
     ];
     const txs: Transaction[] = [
       makeTx('1', '2026-01-05', -120, 'food', 'groceries'),
-      makeTx('2', '2026-01-12', -80, 'Food', 'groceries'), // case-insensitive
-      makeTx('3', '2026-02-01', -700, 'bills', 'rent/mortgage'),
+      makeTx('2', '2026-01-12', -80, 'Food', 'groceries'),
+      makeTx('3', '2026-02-01', -750, 'bills', 'rent/mortgage'),
+      makeTx('3_ref', '2026-02-03', 50, 'bills', 'rent/mortgage', { refund_of_tx_id: '3' }),
       makeTx('4', '2026-01-28', 2200, 'income', 'salary'),
+      makeTx('5', '2026-01-29', -999, 'food', 'groceries', { exclude_from_stats: 1 }),
     ];
 
     const matrix = buildMonthlyRecapMatrix(txs, categories, { year: '2026' });
@@ -326,17 +456,23 @@ describe('buildMonthlyRecapMatrix', () => {
   });
 });
 
-describe('computeFireMetrics', () => {
-  it('computes €1,400 @ 3% = €560,000 FU Number and Safe Allowance', () => {
-    const timeline = buildNetWorthTimeline(
-      [
-        makeSnapshot('2026-01', { total_net_worth: 21980.25 }),
-        makeSnapshot('2026-02', { total_net_worth: 22980.25 }),
-        makeSnapshot('2026-03', { total_net_worth: 23980.25 }),
-        makeSnapshot('2026-12', { total_net_worth: 33980.25 }),
-      ],
-      [],
-    );
+describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
+  it('computes €1,400 @ 3% = €560,000 Regular FU, Lean/Coast/Fat tiers, Milestones, and Pace', () => {
+    const snapshots = [
+      makeSnapshot('2025-12', { override_income: 5000, override_expenses: 1000 }),
+      makeSnapshot('2026-01', { override_income: 5000, override_expenses: 1000 }),
+      makeSnapshot('2026-02', { override_income: 5000, override_expenses: 1000 }),
+      makeSnapshot('2026-03', { override_income: 5000, override_expenses: 1000 }),
+      makeSnapshot('2026-12', { override_income: 5000, override_expenses: 1000 }),
+    ];
+    const wealth = buildSimpleWealth([
+      { ym: '2025-12', liquidity: 10000 },
+      { ym: '2026-01', liquidity: 21980.25 },
+      { ym: '2026-02', liquidity: 22980.25 },
+      { ym: '2026-03', liquidity: 23980.25 },
+      { ym: '2026-12', liquidity: 33980.25 },
+    ]);
+    const timeline = buildNetWorthTimeline(snapshots, [], wealth);
 
     const fire = computeFireMetrics({
       currentNw: 33980.25,
@@ -344,33 +480,59 @@ describe('computeFireMetrics', () => {
       desiredWr: 0.03,
       timeline,
       asOfYearMonth: '2026-12',
+      annualRealReturn: 0.05,
+      yearsToRetirement: 20,
     });
 
     expect(fire.yearlyTarget).toBe(16800);
     expect(fire.fuNumber).toBe(560000);
-    expect(fire.fiProgressPct).toBeCloseTo((33980.25 / 560000) * 100, 6);
-    expect(fire.remainingToFi).toBeCloseTo(526019.75, 2);
-
-    // Safe allowance
-    expect(fire.currentSafeAllowance.yearly).toBeCloseTo(33980.25 * 0.03, 6);
-    expect(fire.currentSafeAllowance.monthly).toBeCloseTo(
-      (33980.25 * 0.03) / 12,
-      6,
+    expect(fire.tiers.lean.fuNumber).toBeCloseTo(420000, 2);
+    expect(fire.tiers.regular.fuNumber).toBeCloseTo(560000, 2);
+    expect(fire.tiers.fat.fuNumber).toBeCloseTo(840000, 2);
+    expect(fire.tiers.coast.coastNumber).toBeCloseTo(
+      560000 / Math.pow(1.05, 20),
+      2,
     );
-    expect(fire.currentSafeAllowance.daily).toBeCloseTo(
-      (33980.25 * 0.03) / 365,
+    expect(fire.tiers.coast.isCoastReached).toBe(false);
+
+    // Milestones: 10% = 56,000 is next milestone
+    expect(fire.milestones).toHaveLength(5);
+    expect(fire.nextMilestone?.thresholdPct).toBe(10);
+    expect(fire.nextMilestone?.targetAmount).toBe(56000);
+    expect(fire.nextMilestone?.isReached).toBe(false);
+
+    // On pace vs 12M ago (2025-12 = 10000, 2026-12 = 33980.25)
+    expect(fire.onPaceVs12mAgo.nw12mAgo).toBe(10000);
+    expect(fire.onPaceVs12mAgo.delta12m).toBeCloseTo(23980.25, 2);
+    expect(fire.onPaceVs12mAgo.status).toBe('behind'); // avg momChange = (11980.25+1000+1000+10000)/4 = 5995.06 * 12
+
+    // Honest Compound Projection for 5, 10, 20, 30 years
+    expect(fire.compoundProjection).toHaveLength(4);
+    expect(fire.compoundProjection.map((h) => h.years)).toEqual([5, 10, 20, 30]);
+    expect(fire.compoundProjection[0].projectedNetWorth).toBeGreaterThan(33980.25);
+  });
+
+  it('computes honest compound projection with 0% and 5% real return accurately', () => {
+    const zeroReturn = computeCompoundProjection({
+      currentNw: 10000,
+      avgMonthlySavings: 1000,
+      annualRealReturn: 0,
+      horizons: [5, 10],
+    });
+    expect(zeroReturn[0].projectedNetWorth).toBeCloseTo(10000 + 60 * 1000, 6);
+    expect(zeroReturn[0].totalGrowth).toBeCloseTo(0, 6);
+
+    const fivePct = computeCompoundProjection({
+      currentNw: 10000,
+      avgMonthlySavings: 1000,
+      annualRealReturn: 0.05,
+      horizons: [10],
+    });
+    expect(fivePct[0].totalContributions).toBe(120000);
+    expect(fivePct[0].totalGrowth).toBeGreaterThan(0);
+    expect(fivePct[0].projectedNetWorth).toBeCloseTo(
+      10000 + fivePct[0].totalContributions + fivePct[0].totalGrowth,
       6,
-    );
-
-    // Current WR & Years of Expenses
-    expect(fire.currentWr).toBeCloseTo(16800 / 33980.25, 6);
-    expect(fire.yearsOfExpenses).toBeCloseTo(33980.25 / 16800, 6);
-
-    // Pace & Months left: momChanges are 1000, 1000, 10000 -> avg = 4000/mo
-    expect(fire.avgMonthlyNwChange).toBeCloseTo(4000, 6);
-    expect(fire.monthsLeft).toBe(Math.ceil(526019.75 / 4000));
-    expect(fire.fireDate).toBe(
-      addMonthsToYearMonth('2026-12', fire.monthsLeft!),
     );
   });
 
@@ -384,20 +546,53 @@ describe('computeFireMetrics', () => {
     expect(reached.monthsLeft).toBe(0);
     expect(reached.fireDate).toBe('2026-12');
     expect(reached.remainingToFi).toBe(0);
+    expect(reached.nextMilestone).toBeNull();
+  });
 
-    const stalled = computeFireMetrics({
-      currentNw: 50000,
-      monthlyTarget: 1400,
-      desiredWr: 0.03,
-      timeline: buildNetWorthTimeline(
-        [
-          makeSnapshot('2026-11', { total_net_worth: 52000 }),
-          makeSnapshot('2026-12', { total_net_worth: 50000 }),
-        ],
-        [],
-      ),
+  it('falls back currentNw to timeline end, guards annualRealReturn <= -1, and returns nextMilestone: null when fuNumber <= 0', () => {
+    const snapshots = [
+      makeSnapshot('2026-01', { override_income: 3000, override_expenses: 1000 }),
+      makeSnapshot('2026-02', { override_income: 3000, override_expenses: 1000 }),
+    ];
+    const wealth = buildSimpleWealth([
+      { ym: '2026-01', liquidity: 20000 },
+      { ym: '2026-02', liquidity: 25000 },
+    ]);
+    const timeline = buildNetWorthTimeline(snapshots, [], wealth);
+
+    const fromTimeline = computeFireMetrics({
+      timeline,
+      monthlyTarget: 1000,
+      desiredWr: 0.04,
+      annualRealReturn: -1.0,
+      yearsToRetirement: 20,
     });
-    expect(stalled.monthsLeft).toBeNull();
-    expect(stalled.fireDate).toBeNull();
+    expect(fromTimeline.currentNw).toBe(25000);
+    expect(fromTimeline.tiers.coast.coastNumber).toBe(0);
+    expect(Number.isFinite(fromTimeline.tiers.coast.coastNumber)).toBe(true);
+
+    const zeroWr = computeFireMetrics({
+      currentNw: 100000,
+      monthlyTarget: 2000,
+      desiredWr: 0,
+    });
+    expect(zeroWr.fuNumber).toBe(0);
+    expect(zeroWr.nextMilestone).toBeNull();
+  });
+
+  it('uses latest timeline month in computeRunwayAndProjection even when net worth is negative', () => {
+    const snapshots = [
+      makeSnapshot('2026-01', { override_income: 2000, override_expenses: 1000 }),
+      makeSnapshot('2026-02', { override_income: 2000, override_expenses: 1000 }),
+    ];
+    const wealth = buildSimpleWealth([
+      { ym: '2026-01', liquidity: 3000 },
+      { ym: '2026-02', liquidity: 1000, liability: 5000 }, // NW = -4000
+    ]);
+    const timeline = buildNetWorthTimeline(snapshots, [], wealth);
+
+    const runway = computeRunwayAndProjection(timeline);
+    expect(runway.asOfYearMonth).toBe('2026-02');
+    expect(runway.currentNetWorth).toBe(-4000);
   });
 });

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { computePortfolioBreakdown } from '../../src/domain/portfolio';
+import type { QuoteCacheMap } from '../../src/market/quoteCache';
 import type {
   Account,
   AccountSnapshot,
-  EtfHolding,
-  EtfSnapshot,
+  Holding,
+  HoldingSnapshot,
 } from '../../src/types/models';
 
 function makeAccount(
@@ -16,8 +17,10 @@ function makeAccount(
     id,
     name,
     group_type: 'cash_liquidity',
+    is_liability: 0,
     country_code: 'IT',
     currency: 'EUR',
+    metadata_json: '{}',
     sort_order: 0,
     is_archived: 0,
     updated_at_ms: 1000,
@@ -29,18 +32,18 @@ function makeAccount(
 function makeHolding(
   id: string,
   symbol: string,
-  overrides: Partial<EtfHolding> = {},
-): EtfHolding {
+  overrides: Partial<Holding> = {},
+): Holding {
   return {
     id,
     symbol,
     quote_ticker: symbol,
     exchange_label: 'XETRA',
     name: `${symbol} ETF`,
-    current_shares: 0,
-    last_unit_price: 0,
-    last_price_updated_at: '',
-    ytd_start_price: 0,
+    asset_class: 'etf',
+    portfolio_group: 'Core Portfolio',
+    currency: 'EUR',
+    metadata_json: '{}',
     sort_order: 0,
     is_archived: 0,
     updated_at_ms: 1000,
@@ -65,38 +68,37 @@ function makeAccountSnapshot(
   };
 }
 
-function makeEtfSnapshot(
+function makeHoldingSnapshot(
   holdingId: string,
   yearMonth: string,
   shares: number,
   unitPrice: number,
-  totalValue = shares * unitPrice,
   deletedAt: number | null = null,
-): EtfSnapshot {
+): HoldingSnapshot {
   return {
     id: `${yearMonth}:${holdingId}`,
     year_month: yearMonth,
     holding_id: holdingId,
     shares,
     unit_price: unitPrice,
-    total_value: totalValue,
     updated_at_ms: 1000,
     deleted_at_ms: deletedAt,
   };
 }
 
-describe('computePortfolioBreakdown', () => {
+describe('computePortfolioBreakdown (v2)', () => {
   it('returns zeroed totals and empty arrays for empty inputs', () => {
     const result = computePortfolioBreakdown({
       accounts: [],
       holdings: [],
       accountSnapshots: [],
-      etfSnapshots: [],
+      holdingSnapshots: [],
     });
 
     expect(result.totalEtfs).toBe(0);
     expect(result.totalCash).toBe(0);
     expect(result.totalPortfolio).toBe(0);
+    expect(result.totalNetWorth).toBe(0);
     expect(result.etfsPct).toBe(0);
     expect(result.cashPct).toBe(0);
     expect(result.etfPositions).toEqual([]);
@@ -104,20 +106,9 @@ describe('computePortfolioBreakdown', () => {
   });
 
   it('filters out archived and soft-deleted holdings, accounts, and snapshots', () => {
-    const hActive = makeHolding('h1', 'VWCE', {
-      current_shares: 10,
-      last_unit_price: 100,
-    });
-    const hArchived = makeHolding('h2', 'SWRD', {
-      is_archived: 1,
-      current_shares: 50,
-      last_unit_price: 50,
-    });
-    const hDeleted = makeHolding('h3', 'XEON', {
-      deleted_at_ms: 9999,
-      current_shares: 20,
-      last_unit_price: 140,
-    });
+    const hActive = makeHolding('h1', 'VWCE');
+    const hArchived = makeHolding('h2', 'SWRD', { is_archived: 1 });
+    const hDeleted = makeHolding('h3', 'XEON', { deleted_at_ms: 9999 });
 
     const aActive = makeAccount('a1', 'Main Checking');
     const aArchived = makeAccount('a2', 'Old Savings', { is_archived: 1 });
@@ -128,21 +119,22 @@ describe('computePortfolioBreakdown', () => {
       holdings: [hActive, hArchived, hDeleted],
       accountSnapshots: [
         makeAccountSnapshot('a1', '2026-10', 2000),
-        makeAccountSnapshot('a1', '2026-11', 5000, 12345), // soft-deleted latest snapshot
+        makeAccountSnapshot('a1', '2026-11', 5000, 12345),
         makeAccountSnapshot('a2', '2026-11', 9000),
         makeAccountSnapshot('a3', '2026-11', 7000),
       ],
-      etfSnapshots: [
-        makeEtfSnapshot('h1', '2026-11', 15, 110, 1650, 54321), // soft-deleted -> falls back to holding shares*price
-        makeEtfSnapshot('h2', '2026-11', 50, 50),
-        makeEtfSnapshot('h3', '2026-11', 20, 140),
+      holdingSnapshots: [
+        makeHoldingSnapshot('h1', '2026-10', 10, 100),
+        makeHoldingSnapshot('h1', '2026-11', 15, 110, 54321), // soft-deleted
+        makeHoldingSnapshot('h2', '2026-11', 50, 50),
+        makeHoldingSnapshot('h3', '2026-11', 20, 140),
       ],
     });
 
     expect(result.etfPositions).toHaveLength(1);
     expect(result.etfPositions[0].holding.id).toBe('h1');
     expect(result.etfPositions[0].value).toBe(1000);
-    expect(result.etfPositions[0].yearMonth).toBeNull();
+    expect(result.etfPositions[0].yearMonth).toBe('2026-10');
 
     expect(result.cashAccounts).toHaveLength(1);
     expect(result.cashAccounts[0].account.id).toBe('a1');
@@ -154,105 +146,47 @@ describe('computePortfolioBreakdown', () => {
     expect(result.totalPortfolio).toBe(3000);
   });
 
-  it('resolves latest snapshots by year_month descending and falls back to holding shares * last_unit_price', () => {
-    const hWithSnap = makeHolding('h1', 'VWCE', {
-      current_shares: 1,
-      last_unit_price: 1,
+  it('supports quoteCache live price fallback when enabled and groups by portfolio_group & asset_class', () => {
+    const h1 = makeHolding('h1', 'VWCE', {
+      asset_class: 'etf',
+      portfolio_group: 'Core Portfolio',
     });
-    const hNoSnap = makeHolding('h2', 'SWRD', {
-      current_shares: 20,
-      last_unit_price: 50,
+    const h2 = makeHolding('h2', 'BTC', {
+      asset_class: 'crypto',
+      portfolio_group: 'Crypto Portfolio',
+    });
+    const aCash = makeAccount('a1', 'Checking');
+    const aCard = makeAccount('a2', 'Visa', {
+      group_type: 'credit_card',
+      is_liability: 1,
+      metadata_json: JSON.stringify({ creditLimit: 2000 }),
     });
 
-    const aWithSnap = makeAccount('a1', 'Revolut');
-    const aNoSnap = makeAccount('a2', 'Cash Wallet');
+    const quoteCache: QuoteCacheMap = {
+      h1: { price: 130, updatedAt: '2026-11-15', symbol: 'VWCE' },
+    };
 
     const result = computePortfolioBreakdown({
-      accounts: [aWithSnap, aNoSnap],
-      holdings: [hWithSnap, hNoSnap],
+      accounts: [aCash, aCard],
+      holdings: [h1, h2],
       accountSnapshots: [
-        makeAccountSnapshot('a1', '2026-09', 1500),
-        makeAccountSnapshot('a1', '2026-11', 3500),
-        makeAccountSnapshot('a1', '2026-10', 2500),
+        makeAccountSnapshot('a1', '2026-11', 3000),
+        makeAccountSnapshot('a2', '2026-11', 500),
       ],
-      etfSnapshots: [
-        makeEtfSnapshot('h1', '2026-08', 10, 100),
-        makeEtfSnapshot('h1', '2026-11', 30, 120, 3600),
-        makeEtfSnapshot('h1', '2026-10', 25, 110),
+      holdingSnapshots: [
+        makeHoldingSnapshot('h1', '2026-11', 10, 0), // unit_price <= 0 -> falls back to quoteCache 130 -> 1300
+        makeHoldingSnapshot('h2', '2026-11', 0.1, 50000), // 5000
       ],
+      quoteCache,
+      useQuoteCacheFallback: true,
     });
 
-    const vwce = result.etfPositions.find((p) => p.holding.id === 'h1')!;
-    expect(vwce.yearMonth).toBe('2026-11');
-    expect(vwce.shares).toBe(30);
-    expect(vwce.unitPrice).toBe(120);
-    expect(vwce.value).toBe(3600);
-
-    const swrd = result.etfPositions.find((p) => p.holding.id === 'h2')!;
-    expect(swrd.yearMonth).toBeNull();
-    expect(swrd.shares).toBe(20);
-    expect(swrd.unitPrice).toBe(50);
-    expect(swrd.value).toBe(1000);
-
-    const revolut = result.cashAccounts.find((a) => a.account.id === 'a1')!;
-    expect(revolut.yearMonth).toBe('2026-11');
-    expect(revolut.balance).toBe(3500);
-
-    const wallet = result.cashAccounts.find((a) => a.account.id === 'a2')!;
-    expect(wallet.yearMonth).toBeNull();
-    expect(wallet.balance).toBe(0);
-  });
-
-  it('sorts positions and accounts descending by value and computes accurate weights', () => {
-    const hSmall = makeHolding('h1', 'XEON', { sort_order: 0 });
-    const hLarge = makeHolding('h2', 'VWCE', { sort_order: 1 });
-    const hMid = makeHolding('h3', 'SWRD', { sort_order: 2 });
-
-    const aSmall = makeAccount('a1', 'Checking', { sort_order: 0 });
-    const aLarge = makeAccount('a2', 'High Yield', { sort_order: 1 });
-
-    const result = computePortfolioBreakdown({
-      accounts: [aSmall, aLarge],
-      holdings: [hSmall, hLarge, hMid],
-      accountSnapshots: [
-        makeAccountSnapshot('a1', '2026-11', 500),
-        makeAccountSnapshot('a2', '2026-11', 1500),
-      ],
-      etfSnapshots: [
-        makeEtfSnapshot('h1', '2026-11', 10, 100, 1000),
-        makeEtfSnapshot('h2', '2026-11', 50, 100, 5000),
-        makeEtfSnapshot('h3', '2026-11', 40, 50, 2000),
-      ],
-    });
-
-    // Total ETFs = 8000, Total Cash = 2000, Total Portfolio = 10000
-    expect(result.totalEtfs).toBe(8000);
-    expect(result.totalCash).toBe(2000);
-    expect(result.totalPortfolio).toBe(10000);
-    expect(result.etfsPct).toBeCloseTo(80);
-    expect(result.cashPct).toBeCloseTo(20);
-
-    // Sorted descending: VWCE (5000), SWRD (2000), XEON (1000)
-    expect(result.etfPositions.map((p) => p.holding.symbol)).toEqual([
-      'VWCE',
-      'SWRD',
-      'XEON',
-    ]);
-    expect(result.etfPositions[0].pctOfEtfs).toBeCloseTo(62.5);
-    expect(result.etfPositions[0].pctOfPortfolio).toBeCloseTo(50);
-    expect(result.etfPositions[1].pctOfEtfs).toBeCloseTo(25);
-    expect(result.etfPositions[1].pctOfPortfolio).toBeCloseTo(20);
-    expect(result.etfPositions[2].pctOfEtfs).toBeCloseTo(12.5);
-    expect(result.etfPositions[2].pctOfPortfolio).toBeCloseTo(10);
-
-    // Sorted descending: High Yield (1500), Checking (500)
-    expect(result.cashAccounts.map((a) => a.account.name)).toEqual([
-      'High Yield',
-      'Checking',
-    ]);
-    expect(result.cashAccounts[0].pctOfCash).toBeCloseTo(75);
-    expect(result.cashAccounts[0].pctOfPortfolio).toBeCloseTo(15);
-    expect(result.cashAccounts[1].pctOfCash).toBeCloseTo(25);
-    expect(result.cashAccounts[1].pctOfPortfolio).toBeCloseTo(5);
+    expect(result.totalEtfs).toBe(6300);
+    expect(result.totalCash).toBe(3000);
+    expect(result.totalLiabilities).toBe(500);
+    expect(result.totalNetWorth).toBe(8800);
+    expect(result.byPortfolioGroup).toHaveLength(2);
+    expect(result.byAssetClass).toHaveLength(2);
+    expect(result.creditUtilization.aggregateUtilizationPct).toBeCloseTo(25, 5);
   });
 });

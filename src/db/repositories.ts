@@ -1,16 +1,23 @@
-import type {
-  Account,
-  AccountGroupType,
-  AccountSnapshot,
-  Category,
-  CategoryType,
-  EtfHolding,
-  EtfSnapshot,
-  FinancialSetting,
-  MonthlySnapshot,
-  SyncMetaKey,
-  Transaction,
-  TransactionType,
+import {
+  ACCOUNT_GROUP_TYPES,
+  ASSET_CLASSES,
+  CATEGORY_TYPES,
+  LIABILITY_GROUP_TYPES,
+  TRANSACTION_TYPES,
+  type Account,
+  type AccountGroupType,
+  type AccountSnapshot,
+  type AssetClass,
+  type Category,
+  type CategoryBudget,
+  type CategoryType,
+  type FinancialSetting,
+  type Holding,
+  type HoldingSnapshot,
+  type MonthlySnapshot,
+  type SyncMetaKey,
+  type Transaction,
+  type TransactionType,
 } from '../types/models';
 import type { SqliteEngine } from './sqliteEngine';
 
@@ -19,6 +26,40 @@ function markLocalDirty(engine: SqliteEngine): void {
     `INSERT INTO _sync_meta (key, value) VALUES ('local_dirty', '1')
      ON CONFLICT(key) DO UPDATE SET value = '1'`,
   );
+}
+
+function assertCategoryType(type: string): CategoryType {
+  if (!(CATEGORY_TYPES as readonly string[]).includes(type)) {
+    throw new Error(`Invalid CategoryType "${type}". Expected one of: ${CATEGORY_TYPES.join(', ')}`);
+  }
+  return type as CategoryType;
+}
+
+function assertTransactionType(type: string): TransactionType {
+  if (!(TRANSACTION_TYPES as readonly string[]).includes(type)) {
+    throw new Error(
+      `Invalid TransactionType "${type}". Expected one of: ${TRANSACTION_TYPES.join(', ')}`,
+    );
+  }
+  return type as TransactionType;
+}
+
+function assertAccountGroupType(groupType: string): AccountGroupType {
+  if (!(ACCOUNT_GROUP_TYPES as readonly string[]).includes(groupType)) {
+    throw new Error(
+      `Invalid AccountGroupType "${groupType}". Expected one of: ${ACCOUNT_GROUP_TYPES.join(', ')}`,
+    );
+  }
+  return groupType as AccountGroupType;
+}
+
+function assertAssetClass(assetClass: string): AssetClass {
+  if (!(ASSET_CLASSES as readonly string[]).includes(assetClass)) {
+    throw new Error(
+      `Invalid AssetClass "${assetClass}". Expected one of: ${ASSET_CLASSES.join(', ')}`,
+    );
+  }
+  return assetClass as AssetClass;
 }
 
 // ---------------------------------------------------------------------------
@@ -110,6 +151,7 @@ export class CategoriesRepo {
   }
 
   create(input: CreateCategoryInput): Category {
+    const type = assertCategoryType(input.type);
     const now = Date.now();
     const id = input.id ?? crypto.randomUUID();
     this.engine.transaction(() => {
@@ -121,7 +163,7 @@ export class CategoriesRepo {
           id,
           input.primary_name,
           input.secondary_name,
-          input.type,
+          type,
           input.icon_key ?? 'category',
           input.color_hex ?? '#9AA5B1',
           input.sort_order ?? 0,
@@ -137,6 +179,7 @@ export class CategoriesRepo {
   update(id: string, patch: UpdateCategoryInput): Category | null {
     const existing = this.getById(id);
     if (!existing) return null;
+    const type = patch.type !== undefined ? assertCategoryType(patch.type) : existing.type;
     const now = Date.now();
     this.engine.transaction(() => {
       this.engine.execute(
@@ -147,7 +190,7 @@ export class CategoriesRepo {
         [
           patch.primary_name ?? existing.primary_name,
           patch.secondary_name ?? existing.secondary_name,
-          patch.type ?? existing.type,
+          type,
           patch.icon_key ?? existing.icon_key,
           patch.color_hex ?? existing.color_hex,
           patch.sort_order ?? existing.sort_order,
@@ -179,6 +222,89 @@ export class CategoriesRepo {
 }
 
 // ---------------------------------------------------------------------------
+// CategoryBudgetsRepo
+// ---------------------------------------------------------------------------
+
+export interface UpsertCategoryBudgetInput {
+  primary_category: string;
+  is_watchlisted?: number;
+  monthly_budget?: number | null;
+  sort_order?: number;
+}
+
+export class CategoryBudgetsRepo {
+  constructor(private readonly engine: SqliteEngine) {}
+
+  list(opts: { includeDeleted?: boolean; watchlistedOnly?: boolean } = {}): CategoryBudget[] {
+    const conditions: string[] = [];
+    if (!opts.includeDeleted) conditions.push('deleted_at_ms IS NULL');
+    if (opts.watchlistedOnly) conditions.push('is_watchlisted = 1');
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    return this.engine.query<CategoryBudget & Record<string, never>>(
+      `SELECT * FROM category_budgets ${where} ORDER BY sort_order ASC, primary_category ASC`,
+    );
+  }
+
+  getById(id: string): CategoryBudget | null {
+    return this.engine.queryOne<CategoryBudget & Record<string, never>>(
+      `SELECT * FROM category_budgets WHERE id = ? AND deleted_at_ms IS NULL`,
+      [id],
+    );
+  }
+
+  getByPrimaryCategory(primaryCategory: string): CategoryBudget | null {
+    const id = primaryCategory.trim().toLowerCase();
+    return this.getById(id);
+  }
+
+  upsert(input: UpsertCategoryBudgetInput): CategoryBudget {
+    const primary = input.primary_category.trim();
+    const id = primary.toLowerCase();
+    const now = Date.now();
+    this.engine.transaction(() => {
+      this.engine.execute(
+        `INSERT INTO category_budgets
+          (id, primary_category, is_watchlisted, monthly_budget, sort_order, updated_at_ms, deleted_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(id) DO UPDATE SET
+           primary_category = excluded.primary_category,
+           is_watchlisted = excluded.is_watchlisted,
+           monthly_budget = excluded.monthly_budget,
+           sort_order = excluded.sort_order,
+           updated_at_ms = excluded.updated_at_ms,
+           deleted_at_ms = NULL`,
+        [
+          id,
+          primary,
+          input.is_watchlisted ?? 0,
+          input.monthly_budget ?? null,
+          input.sort_order ?? 0,
+          now,
+        ],
+      );
+      markLocalDirty(this.engine);
+    });
+    return this.getById(id)!;
+  }
+
+  softDelete(id: string): boolean {
+    const now = Date.now();
+    let changes = 0;
+    this.engine.transaction(() => {
+      const res = this.engine.execute(
+        `UPDATE category_budgets SET deleted_at_ms = ?, updated_at_ms = ? WHERE id = ? AND deleted_at_ms IS NULL`,
+        [now, now, id],
+      );
+      changes = res.changes;
+      if (changes > 0) {
+        markLocalDirty(this.engine);
+      }
+    });
+    return changes > 0;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // TransactionsRepo
 // ---------------------------------------------------------------------------
 
@@ -191,6 +317,9 @@ export interface CreateTransactionInput {
   primary_category: string;
   secondary_category?: string;
   notes?: string;
+  parent_tx_id?: string | null;
+  refund_of_tx_id?: string | null;
+  exclude_from_stats?: number;
   created_at_ms?: number;
 }
 
@@ -202,6 +331,9 @@ export interface UpdateTransactionInput {
   primary_category?: string;
   secondary_category?: string;
   notes?: string;
+  parent_tx_id?: string | null;
+  refund_of_tx_id?: string | null;
+  exclude_from_stats?: number;
 }
 
 export interface TransactionFilter {
@@ -210,9 +342,18 @@ export interface TransactionFilter {
   primaryCategory?: string;
   type?: TransactionType;
   search?: string;
+  excludeFromStats?: number;
+  parentTxId?: string | null;
+  refundOfTxId?: string | null;
   limit?: number;
   offset?: number;
   includeDeleted?: boolean;
+}
+
+function normalizeTransactionAmount(type: TransactionType, amount: number): number {
+  if (type === 'withdrawal') return -Math.abs(amount);
+  if (type === 'deposit') return Math.abs(amount);
+  return amount; // split_parent preserves signed amount
 }
 
 export class TransactionsRepo {
@@ -239,6 +380,26 @@ export class TransactionsRepo {
     if (filter.type) {
       conditions.push('type = ?');
       bind.push(filter.type);
+    }
+    if (filter.excludeFromStats !== undefined) {
+      conditions.push('exclude_from_stats = ?');
+      bind.push(filter.excludeFromStats);
+    }
+    if (filter.parentTxId !== undefined) {
+      if (filter.parentTxId === null) {
+        conditions.push('parent_tx_id IS NULL');
+      } else {
+        conditions.push('parent_tx_id = ?');
+        bind.push(filter.parentTxId);
+      }
+    }
+    if (filter.refundOfTxId !== undefined) {
+      if (filter.refundOfTxId === null) {
+        conditions.push('refund_of_tx_id IS NULL');
+      } else {
+        conditions.push('refund_of_tx_id = ?');
+        bind.push(filter.refundOfTxId);
+      }
     }
     if (filter.search) {
       const q = `%${filter.search}%`;
@@ -270,26 +431,30 @@ export class TransactionsRepo {
   }
 
   create(input: CreateTransactionInput): Transaction {
+    const type = assertTransactionType(input.type);
     const now = Date.now();
     const id = input.id ?? crypto.randomUUID();
     const createdAt = input.created_at_ms ?? now;
-    const normalizedAmount =
-      input.type === 'withdrawal' ? -Math.abs(input.amount) : Math.abs(input.amount);
+    const normalizedAmount = normalizeTransactionAmount(type, input.amount);
 
     this.engine.transaction(() => {
       this.engine.execute(
         `INSERT INTO transactions
-          (id, date, type, amount, category_id, primary_category, secondary_category, notes, created_at_ms, updated_at_ms, deleted_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          (id, date, type, amount, category_id, primary_category, secondary_category, notes,
+           parent_tx_id, refund_of_tx_id, exclude_from_stats, created_at_ms, updated_at_ms, deleted_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         [
           id,
           input.date,
-          input.type,
+          type,
           normalizedAmount,
           input.category_id ?? null,
           input.primary_category,
           input.secondary_category ?? '',
           input.notes ?? '',
+          input.parent_tx_id ?? null,
+          input.refund_of_tx_id ?? null,
+          input.exclude_from_stats ?? 0,
           createdAt,
           now,
         ],
@@ -303,16 +468,17 @@ export class TransactionsRepo {
     const existing = this.getById(id);
     if (!existing) return null;
     const now = Date.now();
-    const nextType = patch.type ?? existing.type;
+    const nextType =
+      patch.type !== undefined ? assertTransactionType(patch.type) : existing.type;
     const rawAmount = patch.amount ?? existing.amount;
-    const normalizedAmount =
-      nextType === 'withdrawal' ? -Math.abs(rawAmount) : Math.abs(rawAmount);
+    const normalizedAmount = normalizeTransactionAmount(nextType, rawAmount);
 
     this.engine.transaction(() => {
       this.engine.execute(
         `UPDATE transactions
          SET date = ?, type = ?, amount = ?, category_id = ?, primary_category = ?,
-             secondary_category = ?, notes = ?, updated_at_ms = ?
+             secondary_category = ?, notes = ?, parent_tx_id = ?, refund_of_tx_id = ?,
+             exclude_from_stats = ?, updated_at_ms = ?
          WHERE id = ? AND deleted_at_ms IS NULL`,
         [
           patch.date ?? existing.date,
@@ -322,6 +488,11 @@ export class TransactionsRepo {
           patch.primary_category ?? existing.primary_category,
           patch.secondary_category ?? existing.secondary_category,
           patch.notes ?? existing.notes,
+          patch.parent_tx_id !== undefined ? patch.parent_tx_id : existing.parent_tx_id,
+          patch.refund_of_tx_id !== undefined
+            ? patch.refund_of_tx_id
+            : existing.refund_of_tx_id,
+          patch.exclude_from_stats ?? existing.exclude_from_stats,
           now,
           id,
         ],
@@ -346,6 +517,34 @@ export class TransactionsRepo {
     });
     return changes > 0;
   }
+
+  restore(id: string): boolean {
+    const now = Date.now();
+    let changes = 0;
+    this.engine.transaction(() => {
+      const res = this.engine.execute(
+        `UPDATE transactions SET deleted_at_ms = NULL, updated_at_ms = ? WHERE id = ? AND deleted_at_ms IS NOT NULL`,
+        [now, id],
+      );
+      changes = res.changes;
+      if (changes > 0) {
+        markLocalDirty(this.engine);
+      }
+    });
+    return changes > 0;
+  }
+
+  hardDelete(id: string): boolean {
+    let changes = 0;
+    this.engine.transaction(() => {
+      const res = this.engine.execute(`DELETE FROM transactions WHERE id = ?`, [id]);
+      changes = res.changes;
+      if (changes > 0) {
+        markLocalDirty(this.engine);
+      }
+    });
+    return changes > 0;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -356,8 +555,10 @@ export interface CreateAccountInput {
   id?: string;
   name: string;
   group_type?: AccountGroupType;
+  is_liability?: number;
   country_code?: string;
   currency?: string;
+  metadata_json?: string;
   sort_order?: number;
   is_archived?: number;
 }
@@ -365,8 +566,10 @@ export interface CreateAccountInput {
 export interface UpdateAccountInput {
   name?: string;
   group_type?: AccountGroupType;
+  is_liability?: number;
   country_code?: string;
   currency?: string;
+  metadata_json?: string;
   sort_order?: number;
   is_archived?: number;
 }
@@ -392,19 +595,28 @@ export class AccountsRepo {
   }
 
   create(input: CreateAccountInput): Account {
+    const groupType = assertAccountGroupType(input.group_type ?? 'cash_liquidity');
+    const isLiability =
+      input.is_liability !== undefined
+        ? input.is_liability
+        : LIABILITY_GROUP_TYPES.has(groupType)
+          ? 1
+          : 0;
     const now = Date.now();
     const id = input.id ?? crypto.randomUUID();
     this.engine.transaction(() => {
       this.engine.execute(
         `INSERT INTO accounts
-          (id, name, group_type, country_code, currency, sort_order, is_archived, updated_at_ms, deleted_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          (id, name, group_type, is_liability, country_code, currency, metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         [
           id,
           input.name,
-          input.group_type ?? 'cash_liquidity',
+          groupType,
+          isLiability,
           input.country_code ?? '',
           input.currency ?? 'EUR',
+          input.metadata_json ?? '{}',
           input.sort_order ?? 0,
           input.is_archived ?? 0,
           now,
@@ -418,18 +630,24 @@ export class AccountsRepo {
   update(id: string, patch: UpdateAccountInput): Account | null {
     const existing = this.getById(id);
     if (!existing) return null;
+    const groupType =
+      patch.group_type !== undefined
+        ? assertAccountGroupType(patch.group_type)
+        : existing.group_type;
     const now = Date.now();
     this.engine.transaction(() => {
       this.engine.execute(
         `UPDATE accounts
-         SET name = ?, group_type = ?, country_code = ?, currency = ?,
-             sort_order = ?, is_archived = ?, updated_at_ms = ?
+         SET name = ?, group_type = ?, is_liability = ?, country_code = ?, currency = ?,
+             metadata_json = ?, sort_order = ?, is_archived = ?, updated_at_ms = ?
          WHERE id = ? AND deleted_at_ms IS NULL`,
         [
           patch.name ?? existing.name,
-          patch.group_type ?? existing.group_type,
+          groupType,
+          patch.is_liability ?? existing.is_liability,
           patch.country_code ?? existing.country_code,
           patch.currency ?? existing.currency,
+          patch.metadata_json ?? existing.metadata_json,
           patch.sort_order ?? existing.sort_order,
           patch.is_archived ?? existing.is_archived,
           now,
@@ -459,19 +677,19 @@ export class AccountsRepo {
 }
 
 // ---------------------------------------------------------------------------
-// HoldingsRepo (ETF Holdings)
+// HoldingsRepo (Unit-Tracked Investment Holdings)
 // ---------------------------------------------------------------------------
 
 export interface CreateHoldingInput {
   id?: string;
   symbol: string;
-  quote_ticker: string;
+  quote_ticker?: string;
   exchange_label?: string;
   name?: string;
-  current_shares?: number;
-  last_unit_price?: number;
-  last_price_updated_at?: string;
-  ytd_start_price?: number;
+  asset_class?: AssetClass;
+  portfolio_group?: string;
+  currency?: string;
+  metadata_json?: string;
   sort_order?: number;
   is_archived?: number;
 }
@@ -481,10 +699,10 @@ export interface UpdateHoldingInput {
   quote_ticker?: string;
   exchange_label?: string;
   name?: string;
-  current_shares?: number;
-  last_unit_price?: number;
-  last_price_updated_at?: string;
-  ytd_start_price?: number;
+  asset_class?: AssetClass;
+  portfolio_group?: string;
+  currency?: string;
+  metadata_json?: string;
   sort_order?: number;
   is_archived?: number;
 }
@@ -492,42 +710,43 @@ export interface UpdateHoldingInput {
 export class HoldingsRepo {
   constructor(private readonly engine: SqliteEngine) {}
 
-  list(opts: { includeArchived?: boolean; includeDeleted?: boolean } = {}): EtfHolding[] {
+  list(opts: { includeArchived?: boolean; includeDeleted?: boolean } = {}): Holding[] {
     const conditions: string[] = [];
     if (!opts.includeDeleted) conditions.push('deleted_at_ms IS NULL');
     if (!opts.includeArchived) conditions.push('is_archived = 0');
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    return this.engine.query<EtfHolding & Record<string, never>>(
-      `SELECT * FROM etf_holdings ${where} ORDER BY sort_order ASC, symbol ASC`,
+    return this.engine.query<Holding & Record<string, never>>(
+      `SELECT * FROM holdings ${where} ORDER BY sort_order ASC, symbol ASC`,
     );
   }
 
-  getById(id: string): EtfHolding | null {
-    return this.engine.queryOne<EtfHolding & Record<string, never>>(
-      `SELECT * FROM etf_holdings WHERE id = ? AND deleted_at_ms IS NULL`,
+  getById(id: string): Holding | null {
+    return this.engine.queryOne<Holding & Record<string, never>>(
+      `SELECT * FROM holdings WHERE id = ? AND deleted_at_ms IS NULL`,
       [id],
     );
   }
 
-  create(input: CreateHoldingInput): EtfHolding {
+  create(input: CreateHoldingInput): Holding {
+    const assetClass = assertAssetClass(input.asset_class ?? 'etf');
     const now = Date.now();
     const id = input.id ?? crypto.randomUUID();
     this.engine.transaction(() => {
       this.engine.execute(
-        `INSERT INTO etf_holdings
-          (id, symbol, quote_ticker, exchange_label, name, current_shares, last_unit_price,
-           last_price_updated_at, ytd_start_price, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+        `INSERT INTO holdings
+          (id, symbol, quote_ticker, exchange_label, name, asset_class, portfolio_group,
+           currency, metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         [
           id,
           input.symbol,
-          input.quote_ticker,
+          input.quote_ticker ?? '',
           input.exchange_label ?? '',
           input.name ?? '',
-          input.current_shares ?? 0,
-          input.last_unit_price ?? 0,
-          input.last_price_updated_at ?? '',
-          input.ytd_start_price ?? 0,
+          assetClass,
+          input.portfolio_group ?? 'Core Portfolio',
+          input.currency ?? 'EUR',
+          input.metadata_json ?? '{}',
           input.sort_order ?? 0,
           input.is_archived ?? 0,
           now,
@@ -538,26 +757,30 @@ export class HoldingsRepo {
     return this.getById(id)!;
   }
 
-  update(id: string, patch: UpdateHoldingInput): EtfHolding | null {
+  update(id: string, patch: UpdateHoldingInput): Holding | null {
     const existing = this.getById(id);
     if (!existing) return null;
+    const assetClass =
+      patch.asset_class !== undefined
+        ? assertAssetClass(patch.asset_class)
+        : existing.asset_class;
     const now = Date.now();
     this.engine.transaction(() => {
       this.engine.execute(
-        `UPDATE etf_holdings
+        `UPDATE holdings
          SET symbol = ?, quote_ticker = ?, exchange_label = ?, name = ?,
-             current_shares = ?, last_unit_price = ?, last_price_updated_at = ?,
-             ytd_start_price = ?, sort_order = ?, is_archived = ?, updated_at_ms = ?
+             asset_class = ?, portfolio_group = ?, currency = ?, metadata_json = ?,
+             sort_order = ?, is_archived = ?, updated_at_ms = ?
          WHERE id = ? AND deleted_at_ms IS NULL`,
         [
           patch.symbol ?? existing.symbol,
           patch.quote_ticker ?? existing.quote_ticker,
           patch.exchange_label ?? existing.exchange_label,
           patch.name ?? existing.name,
-          patch.current_shares ?? existing.current_shares,
-          patch.last_unit_price ?? existing.last_unit_price,
-          patch.last_price_updated_at ?? existing.last_price_updated_at,
-          patch.ytd_start_price ?? existing.ytd_start_price,
+          assetClass,
+          patch.portfolio_group ?? existing.portfolio_group,
+          patch.currency ?? existing.currency,
+          patch.metadata_json ?? existing.metadata_json,
           patch.sort_order ?? existing.sort_order,
           patch.is_archived ?? existing.is_archived,
           now,
@@ -574,7 +797,7 @@ export class HoldingsRepo {
     let changes = 0;
     this.engine.transaction(() => {
       const res = this.engine.execute(
-        `UPDATE etf_holdings SET deleted_at_ms = ?, updated_at_ms = ? WHERE id = ? AND deleted_at_ms IS NULL`,
+        `UPDATE holdings SET deleted_at_ms = ?, updated_at_ms = ? WHERE id = ? AND deleted_at_ms IS NULL`,
         [now, now, id],
       );
       changes = res.changes;
@@ -587,7 +810,7 @@ export class HoldingsRepo {
 }
 
 // ---------------------------------------------------------------------------
-// SnapshotsRepo (Monthly, Account & ETF Snapshots with Auto-Recompute)
+// SnapshotsRepo (Monthly, Account & Holding Snapshots — Pure Raw Facts Only)
 // ---------------------------------------------------------------------------
 
 export interface UpsertMonthlySnapshotInput {
@@ -626,23 +849,23 @@ export class SnapshotsRepo {
     );
   }
 
-  listEtfSnapshots(yearMonth?: string): EtfSnapshot[] {
+  listHoldingSnapshots(yearMonth?: string): HoldingSnapshot[] {
     if (yearMonth) {
-      return this.engine.query<EtfSnapshot & Record<string, never>>(
-        `SELECT * FROM etf_snapshots WHERE year_month = ? AND deleted_at_ms IS NULL`,
+      return this.engine.query<HoldingSnapshot & Record<string, never>>(
+        `SELECT * FROM holding_snapshots WHERE year_month = ? AND deleted_at_ms IS NULL`,
         [yearMonth],
       );
     }
-    return this.engine.query<EtfSnapshot & Record<string, never>>(
-      `SELECT * FROM etf_snapshots WHERE deleted_at_ms IS NULL ORDER BY year_month ASC`,
+    return this.engine.query<HoldingSnapshot & Record<string, never>>(
+      `SELECT * FROM holding_snapshots WHERE deleted_at_ms IS NULL ORDER BY year_month ASC`,
     );
   }
 
   private ensureMonthlyParent(yearMonth: string, now: number): void {
     this.engine.execute(
       `INSERT INTO monthly_snapshots
-        (id, year_month, total_liquidity, total_stocks, total_net_worth, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
-       VALUES (?, ?, 0.0, 0.0, 0.0, NULL, NULL, '', ?, NULL)
+        (id, year_month, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
+       VALUES (?, ?, NULL, NULL, '', ?, NULL)
        ON CONFLICT(year_month) DO UPDATE SET
          deleted_at_ms = NULL,
          updated_at_ms = CASE WHEN monthly_snapshots.deleted_at_ms IS NOT NULL THEN excluded.updated_at_ms ELSE monthly_snapshots.updated_at_ms END`,
@@ -650,40 +873,13 @@ export class SnapshotsRepo {
     );
   }
 
-  recomputeMonthlyTotals(yearMonth: string): MonthlySnapshot | null {
-    const now = Date.now();
-    const liqRow = this.engine.queryOne<{ total: number }>(
-      `SELECT COALESCE(SUM(balance), 0.0) AS total
-       FROM account_snapshots
-       WHERE year_month = ? AND deleted_at_ms IS NULL`,
-      [yearMonth],
-    );
-    const stkRow = this.engine.queryOne<{ total: number }>(
-      `SELECT COALESCE(SUM(total_value), 0.0) AS total
-       FROM etf_snapshots
-       WHERE year_month = ? AND deleted_at_ms IS NULL`,
-      [yearMonth],
-    );
-    const totalLiquidity = Number(liqRow?.total ?? 0);
-    const totalStocks = Number(stkRow?.total ?? 0);
-    const totalNetWorth = totalLiquidity + totalStocks;
-
-    this.engine.execute(
-      `UPDATE monthly_snapshots
-       SET total_liquidity = ?, total_stocks = ?, total_net_worth = ?, updated_at_ms = ?
-       WHERE year_month = ? AND deleted_at_ms IS NULL`,
-      [totalLiquidity, totalStocks, totalNetWorth, now, yearMonth],
-    );
-    return this.getMonthly(yearMonth);
-  }
-
   upsertMonthly(input: UpsertMonthlySnapshotInput): MonthlySnapshot {
     const now = Date.now();
     this.engine.transaction(() => {
       this.engine.execute(
         `INSERT INTO monthly_snapshots
-          (id, year_month, total_liquidity, total_stocks, total_net_worth, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
-         VALUES (?, ?, 0.0, 0.0, 0.0, ?, ?, ?, ?, NULL)
+          (id, year_month, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(year_month) DO UPDATE SET
            override_income = COALESCE(excluded.override_income, monthly_snapshots.override_income),
            override_expenses = COALESCE(excluded.override_expenses, monthly_snapshots.override_expenses),
@@ -699,7 +895,6 @@ export class SnapshotsRepo {
           now,
         ],
       );
-      this.recomputeMonthlyTotals(input.year_month);
       markLocalDirty(this.engine);
     });
     return this.getMonthly(input.year_month)!;
@@ -724,7 +919,6 @@ export class SnapshotsRepo {
            deleted_at_ms = NULL`,
         [id, yearMonth, accountId, balance, now],
       );
-      this.recomputeMonthlyTotals(yearMonth);
       markLocalDirty(this.engine);
     });
     return this.engine.queryOne<AccountSnapshot & Record<string, never>>(
@@ -746,60 +940,54 @@ export class SnapshotsRepo {
       );
       changes = res.changes;
       if (changes > 0) {
-        this.recomputeMonthlyTotals(yearMonth);
         markLocalDirty(this.engine);
       }
     });
     return changes > 0;
   }
 
-  upsertEtfSnapshot(
+  upsertHoldingSnapshot(
     yearMonth: string,
     holdingId: string,
     shares: number,
     unitPrice: number,
-    totalValue?: number,
-  ): EtfSnapshot {
+  ): HoldingSnapshot {
     const now = Date.now();
     const id = `${yearMonth}:${holdingId}`;
-    const computedTotal = totalValue !== undefined ? totalValue : shares * unitPrice;
     this.engine.transaction(() => {
       this.ensureMonthlyParent(yearMonth, now);
       this.engine.execute(
-        `INSERT INTO etf_snapshots
-          (id, year_month, holding_id, shares, unit_price, total_value, updated_at_ms, deleted_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+        `INSERT INTO holding_snapshots
+          (id, year_month, holding_id, shares, unit_price, updated_at_ms, deleted_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(year_month, holding_id) DO UPDATE SET
            shares = excluded.shares,
            unit_price = excluded.unit_price,
-           total_value = excluded.total_value,
            updated_at_ms = excluded.updated_at_ms,
            deleted_at_ms = NULL`,
-        [id, yearMonth, holdingId, shares, unitPrice, computedTotal, now],
+        [id, yearMonth, holdingId, shares, unitPrice, now],
       );
-      this.recomputeMonthlyTotals(yearMonth);
       markLocalDirty(this.engine);
     });
-    return this.engine.queryOne<EtfSnapshot & Record<string, never>>(
-      `SELECT * FROM etf_snapshots WHERE id = ?`,
+    return this.engine.queryOne<HoldingSnapshot & Record<string, never>>(
+      `SELECT * FROM holding_snapshots WHERE id = ?`,
       [id],
     )!;
   }
 
-  softDeleteEtfSnapshot(yearMonth: string, holdingId: string): boolean {
+  softDeleteHoldingSnapshot(yearMonth: string, holdingId: string): boolean {
     const now = Date.now();
     const id = `${yearMonth}:${holdingId}`;
     let changes = 0;
     this.engine.transaction(() => {
       const res = this.engine.execute(
-        `UPDATE etf_snapshots
+        `UPDATE holding_snapshots
          SET deleted_at_ms = ?, updated_at_ms = ?
          WHERE id = ? AND deleted_at_ms IS NULL`,
         [now, now, id],
       );
       changes = res.changes;
       if (changes > 0) {
-        this.recomputeMonthlyTotals(yearMonth);
         markLocalDirty(this.engine);
       }
     });
@@ -873,6 +1061,7 @@ export class SettingsRepo {
 export interface Repositories {
   syncMeta: SyncMetaRepo;
   categories: CategoriesRepo;
+  categoryBudgets: CategoryBudgetsRepo;
   transactions: TransactionsRepo;
   accounts: AccountsRepo;
   holdings: HoldingsRepo;
@@ -884,6 +1073,7 @@ export function createRepositories(engine: SqliteEngine): Repositories {
   return {
     syncMeta: new SyncMetaRepo(engine),
     categories: new CategoriesRepo(engine),
+    categoryBudgets: new CategoryBudgetsRepo(engine),
     transactions: new TransactionsRepo(engine),
     accounts: new AccountsRepo(engine),
     holdings: new HoldingsRepo(engine),

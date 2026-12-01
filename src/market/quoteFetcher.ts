@@ -1,4 +1,5 @@
-import type { EtfHolding } from '../types/models';
+import type { Holding } from '../types/models';
+import { setBatchQuotes } from './quoteCache';
 
 export type QuoteProvider = 'twelvedata' | 'finnhub';
 
@@ -198,7 +199,7 @@ export async function fetchEtfQuote(
 }
 
 export async function refreshHoldingsQuotes(
-  holdings: readonly EtfHolding[],
+  holdings: readonly Holding[],
   config: QuoteApiConfig,
 ): Promise<BatchQuoteResult> {
   const updated: BatchQuoteResult['updated'] = [];
@@ -230,6 +231,10 @@ export async function refreshHoldingsQuotes(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+
+  if (updated.length > 0) {
+    setBatchQuotes(updated);
   }
 
   return { updated, errors };

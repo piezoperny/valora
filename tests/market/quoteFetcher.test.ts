@@ -4,7 +4,7 @@ import {
   fetchEtfQuote,
   refreshHoldingsQuotes,
 } from '../../src/market/quoteFetcher';
-import type { EtfHolding } from '../../src/types/models';
+import type { Holding } from '../../src/types/models';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -102,17 +102,21 @@ describe('Market: Live ETF Quote Fetcher', () => {
       }),
     );
 
-    const holdings: EtfHolding[] = [
+    const holdings: Holding[] = [
       {
         id: 'h1',
         symbol: 'SWRD',
         quote_ticker: 'SWRD.AS',
         exchange_label: 'AMS:SWRD',
         name: 'SPDR MSCI World',
-        current_shares: 100,
-        last_unit_price: 46.92,
-        last_price_updated_at: '2026-11-30',
-        ytd_start_price: 40,
+        asset_class: 'etf',
+        portfolio_group: 'Core Portfolio',
+        currency: 'EUR',
+        metadata_json: JSON.stringify({
+          legacyCurrentShares: 100,
+          legacyLastUnitPrice: 46.92,
+          legacyYtdStartPrice: 40,
+        }),
         sort_order: 0,
         is_archived: 0,
         updated_at_ms: 1,
@@ -124,10 +128,14 @@ describe('Market: Live ETF Quote Fetcher', () => {
         quote_ticker: 'VWCE.MI',
         exchange_label: 'BIT:VWCE',
         name: 'Vanguard FTSE All-World',
-        current_shares: 10,
-        last_unit_price: 120,
-        last_price_updated_at: '2026-11-30',
-        ytd_start_price: 100,
+        asset_class: 'etf',
+        portfolio_group: 'Core Portfolio',
+        currency: 'EUR',
+        metadata_json: JSON.stringify({
+          legacyCurrentShares: 10,
+          legacyLastUnitPrice: 120,
+          legacyYtdStartPrice: 100,
+        }),
         sort_order: 1,
         is_archived: 0,
         updated_at_ms: 1,

@@ -1,0 +1,800 @@
+import React, { useMemo, useState } from 'react';
+import {
+  BarChart3,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CloudOff,
+  CreditCard,
+  Eye,
+  EyeOff,
+  Home,
+  Landmark,
+  LayoutGrid,
+  ListOrdered,
+  Monitor,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  RefreshCw,
+  Shield,
+  Sun,
+  TrendingUp,
+  Wallet,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { computeWealthSnapshot } from '../../domain/wealth';
+import { getQuoteCache } from '../../market/quoteCache';
+import type {
+  Account,
+  AccountSnapshot,
+  Holding,
+  HoldingSnapshot,
+} from '../../types/models';
+import { PillBadge, TabularAmount, ValoraLogo, ValoraWordmark } from '../ui';
+
+export type SidebarNavTab = 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault';
+export type SidebarThemeMode = 'light' | 'dark' | 'system';
+export type SidebarSyncPillState = 'synced' | 'offline' | 'syncing' | 'reconnect';
+
+const SIDEBAR_COLLAPSED_KEY = 'valora_sidebar_collapsed_v1';
+
+function readCollapsedState(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export interface AppSidebarProps {
+  activeTab: SidebarNavTab;
+  onSelectTab: (tab: SidebarNavTab) => void;
+  onAddTransaction: () => void;
+  onAddAccount?: () => void;
+  onAddHolding?: () => void;
+  accounts: readonly Account[];
+  holdings: readonly Holding[];
+  accountSnapshots: readonly AccountSnapshot[];
+  holdingSnapshots: readonly HoldingSnapshot[];
+  currency?: string;
+  privacyMask: boolean;
+  onTogglePrivacyMask: () => void;
+  theme: SidebarThemeMode;
+  onCycleTheme: () => void;
+  syncState: SidebarSyncPillState;
+  dirtyCount?: number;
+  storageBackend?: string | null;
+  children?: React.ReactNode;
+}
+
+const NAV_ITEMS: ReadonlyArray<{
+  id: SidebarNavTab;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { id: 'home', label: 'Dashboard', icon: <Home className="w-4 h-4 shrink-0" /> },
+  { id: 'ledger', label: 'Transactions', icon: <ListOrdered className="w-4 h-4 shrink-0" /> },
+  { id: 'snapshots', label: 'Snapshots', icon: <LayoutGrid className="w-4 h-4 shrink-0" /> },
+  { id: 'insights', label: 'Analytics', icon: <BarChart3 className="w-4 h-4 shrink-0" /> },
+  { id: 'vault', label: 'Vault', icon: <Shield className="w-4 h-4 shrink-0" /> },
+];
+
+const SidebarSyncPill: React.FC<{
+  state: SidebarSyncPillState;
+  dirtyCount?: number;
+  compact?: boolean;
+  onClick?: () => void;
+}> = ({ state, dirtyCount = 0, compact = false, onClick }) => {
+  if (state === 'offline') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="cursor-pointer"
+        data-testid="sync-status-pill"
+        title="Offline"
+      >
+        <PillBadge variant="amber" icon={<WifiOff className="w-3 h-3" />}>
+          {compact ? '' : `Offline${dirtyCount > 0 ? ' · unsaved' : ''}`}
+        </PillBadge>
+      </button>
+    );
+  }
+  if (state === 'syncing') {
+    return (
+      <PillBadge
+        variant="lavender"
+        icon={<RefreshCw className="w-3 h-3 animate-spin" />}
+        data-testid="sync-status-pill"
+      >
+        {compact ? '' : 'Syncing…'}
+      </PillBadge>
+    );
+  }
+  if (state === 'reconnect') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="cursor-pointer"
+        data-testid="sync-status-pill"
+        title="Reconnect Drive"
+      >
+        <PillBadge variant="coral" icon={<CloudOff className="w-3 h-3" />}>
+          {compact ? '' : 'Reconnect'}
+        </PillBadge>
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={dirtyCount > 0 ? 'Auto-syncs 1 minute after your last edit' : 'Synced'}
+      className="cursor-pointer"
+      data-testid="sync-status-pill"
+    >
+      {dirtyCount > 0 ? (
+        <PillBadge variant="amber" icon={<CheckCircle2 className="w-3 h-3" />}>
+          {compact ? '' : 'Pending'}
+        </PillBadge>
+      ) : (
+        <PillBadge variant="mint" icon={<CheckCircle2 className="w-3 h-3" />}>
+          {compact ? '' : 'Synced'}
+        </PillBadge>
+      )}
+    </button>
+  );
+};
+
+export const AppSidebar: React.FC<AppSidebarProps> = ({
+  activeTab,
+  onSelectTab,
+  onAddTransaction,
+  onAddAccount,
+  onAddHolding,
+  accounts,
+  holdings,
+  accountSnapshots,
+  holdingSnapshots,
+  currency = '€',
+  privacyMask,
+  onTogglePrivacyMask,
+  theme,
+  onCycleTheme,
+  syncState,
+  dirtyCount = 0,
+  storageBackend,
+  children,
+}) => {
+  const [collapsed, setCollapsed] = useState<boolean>(readCollapsedState);
+  const [mobileWealthOpen, setMobileWealthOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    bank: true,
+    portfolios: true,
+    assets: false,
+    liabilities: false,
+  });
+
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const toggleGroup = (key: string) => {
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const wealth = useMemo(() => {
+    const quoteCache = getQuoteCache();
+    return computeWealthSnapshot({
+      accounts,
+      holdings,
+      accountSnapshots,
+      holdingSnapshots,
+      quoteCache,
+      useQuoteCacheFallback: true,
+    });
+  }, [accounts, holdings, accountSnapshots, holdingSnapshots]);
+
+  const bankItems = useMemo(
+    () =>
+      wealth.accountItems.filter(
+        (i) => i.bucket === 'Cash & Bank' || i.bucket === 'Savings',
+      ),
+    [wealth.accountItems],
+  );
+
+  const assetItems = useMemo(
+    () =>
+      wealth.accountItems.filter(
+        (i) =>
+          i.bucket === 'Real Estate' ||
+          i.bucket === 'Vehicles' ||
+          i.bucket === 'Ventures' ||
+          i.bucket === 'Pension',
+      ),
+    [wealth.accountItems],
+  );
+
+  const liabilityItems = useMemo(
+    () => wealth.accountItems.filter((i) => i.isLiability),
+    [wealth.accountItems],
+  );
+
+  const holdingsByGroup = useMemo(() => {
+    const map = new Map<string, typeof wealth.holdingItems>();
+    for (const item of wealth.holdingItems) {
+      const grp = item.holding.portfolio_group?.trim() || 'Core Portfolio';
+      const list = map.get(grp) ?? [];
+      list.push(item);
+      map.set(grp, list);
+    }
+    return map;
+  }, [wealth]);
+
+  const ThemeIcon =
+    theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
+
+  const renderAmount = (amount: number, opts?: { negative?: boolean; className?: string }) => {
+    if (privacyMask) {
+      return (
+        <span
+          className={[
+            'tabular-nums font-medium text-xs',
+            opts?.negative ? 'text-coral' : '',
+            opts?.className ?? '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
+          {opts?.negative ? `-${currency}••••` : `${currency}••••`}
+        </span>
+      );
+    }
+    return (
+      <TabularAmount
+        amount={opts?.negative ? -Math.abs(amount) : amount}
+        currency={currency}
+        decimals={0}
+        className={[
+          'text-xs',
+          opts?.negative ? 'text-coral' : '',
+          opts?.className ?? '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      />
+    );
+  };
+
+  const renderWealthTree = (onActionComplete?: () => void) => (
+    <div className="space-y-1.5 text-xs">
+      <div className="flex items-center justify-between px-2 py-1">
+        <span className="font-semibold text-ink-muted-light dark:text-ink-muted-dark">
+          Net Worth
+        </span>
+        {renderAmount(wealth.totalNetWorth, {
+          className: 'font-semibold text-ink-light dark:text-ink-dark',
+        })}
+      </div>
+
+      {/* Bank & Cash */}
+      <div>
+        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04]">
+          <button
+            type="button"
+            onClick={() => toggleGroup('bank')}
+            className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            {openGroups.bank ? (
+              <ChevronDown className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
+            )}
+            <Landmark className="w-3.5 h-3.5 text-sage-mint shrink-0" />
+            <span className="truncate font-medium">Bank & Cash</span>
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderAmount(wealth.totalLiquidity)}
+            {onAddAccount ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onAddAccount();
+                  onActionComplete?.();
+                }}
+                aria-label="Add bank or cash account"
+                className="p-0.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {openGroups.bank && bankItems.length > 0 ? (
+          <div className="pl-6 pr-2 py-0.5 space-y-1">
+            {bankItems.map((item) => (
+              <div
+                key={item.account.id}
+                className="flex items-center justify-between text-[11px] text-ink-muted-light dark:text-ink-muted-dark"
+              >
+                <span className="truncate pr-2">{item.account.name}</span>
+                {renderAmount(item.balance)}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Portfolios */}
+      <div>
+        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04]">
+          <button
+            type="button"
+            onClick={() => toggleGroup('portfolios')}
+            className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            {openGroups.portfolios ? (
+              <ChevronDown className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
+            )}
+            <TrendingUp className="w-3.5 h-3.5 text-sage-mint shrink-0" />
+            <span className="truncate font-medium">Portfolios</span>
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderAmount(wealth.totalHoldings)}
+            {onAddHolding ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onAddHolding();
+                  onActionComplete?.();
+                }}
+                aria-label="Add holding"
+                className="p-0.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {openGroups.portfolios && wealth.byPortfolioGroup.length > 0 ? (
+          <div className="pl-6 pr-2 py-0.5 space-y-1.5">
+            {wealth.byPortfolioGroup.map((pg) => {
+              const items = holdingsByGroup.get(pg.portfolioGroup) ?? [];
+              return (
+                <div key={pg.portfolioGroup} className="space-y-0.5">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-ink-light/85 dark:text-ink-dark/85">
+                    <span className="truncate pr-2">{pg.portfolioGroup}</span>
+                    {renderAmount(pg.value)}
+                  </div>
+                  {items.slice(0, 4).map((h) => (
+                    <div
+                      key={h.holding.id}
+                      className="flex items-center justify-between text-[10px] pl-2 text-ink-muted-light dark:text-ink-muted-dark"
+                    >
+                      <span className="truncate pr-2">{h.holding.symbol}</span>
+                      {renderAmount(h.value)}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Other Assets */}
+      <div>
+        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04]">
+          <button
+            type="button"
+            onClick={() => toggleGroup('assets')}
+            className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            {openGroups.assets ? (
+              <ChevronDown className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
+            )}
+            <Wallet className="w-3.5 h-3.5 text-amber-pastel shrink-0" />
+            <span className="truncate font-medium">Assets</span>
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderAmount(wealth.totalOtherAssets)}
+            {onAddAccount ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onAddAccount();
+                  onActionComplete?.();
+                }}
+                aria-label="Add asset"
+                className="p-0.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {openGroups.assets && assetItems.length > 0 ? (
+          <div className="pl-6 pr-2 py-0.5 space-y-1">
+            {assetItems.map((item) => (
+              <div
+                key={item.account.id}
+                className="flex items-center justify-between text-[11px] text-ink-muted-light dark:text-ink-muted-dark"
+              >
+                <span className="truncate pr-2">{item.account.name}</span>
+                {renderAmount(item.balance)}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Loans & Cards */}
+      <div>
+        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04]">
+          <button
+            type="button"
+            onClick={() => toggleGroup('liabilities')}
+            className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            {openGroups.liabilities ? (
+              <ChevronDown className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
+            )}
+            <CreditCard className="w-3.5 h-3.5 text-coral shrink-0" />
+            <span className="truncate font-medium">Loans & Cards</span>
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderAmount(wealth.totalLiabilities, {
+              negative: wealth.totalLiabilities > 0,
+            })}
+            {onAddAccount ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onAddAccount();
+                  onActionComplete?.();
+                }}
+                aria-label="Add loan or card"
+                className="p-0.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {openGroups.liabilities && liabilityItems.length > 0 ? (
+          <div className="pl-6 pr-2 py-0.5 space-y-1">
+            {liabilityItems.map((item) => (
+              <div
+                key={item.account.id}
+                className="flex items-center justify-between text-[11px] text-ink-muted-light dark:text-ink-muted-dark"
+              >
+                <span className="truncate pr-2">{item.account.name}</span>
+                {renderAmount(item.balance, { negative: item.balance > 0 })}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-canvas-light text-ink-light dark:bg-canvas-dark dark:text-ink-dark flex">
+      {/* ===================================================================== */}
+      {/* DESKTOP LEFT SIDEBAR (>= 1024px)                                      */}
+      {/* ===================================================================== */}
+      <aside
+        data-testid="desktop-sidebar"
+        className={[
+          'hidden lg:flex lg:flex-col lg:shrink-0 border-r border-black/[0.06] dark:border-white/[0.08] bg-surface-light/80 dark:bg-surface-dark/80 backdrop-blur-md sticky top-0 h-screen transition-[width] duration-200',
+          collapsed ? 'lg:w-[68px] p-2.5' : 'lg:w-[264px] p-4',
+        ].join(' ')}
+      >
+        {/* Top Brand & + Add transaction */}
+        <div className="space-y-4 shrink-0">
+          <div
+            className={[
+              'flex items-center',
+              collapsed ? 'justify-center pt-1' : 'justify-between px-1.5 pt-1',
+            ].join(' ')}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-2xl bg-sage-mint/15 flex items-center justify-center shrink-0">
+                <ValoraLogo size={22} />
+              </div>
+              {!collapsed ? (
+                <div className="min-w-0">
+                  <ValoraWordmark className="text-base block leading-none" />
+                  <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark truncate block mt-0.5">
+                    {storageBackend ? `SQLite (${storageBackend})` : 'Local vault'}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onAddTransaction}
+            data-testid="desktop-quick-add-btn"
+            title="Add transaction (N)"
+            className={[
+              'w-full flex items-center rounded-2xl text-sm font-semibold bg-pine text-white hover:bg-pine-deep active:scale-[0.99] transition-all cursor-pointer shadow-xs',
+              collapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5',
+            ].join(' ')}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Plus className="w-4 h-4 shrink-0" />
+              {!collapsed ? <span>Add transaction</span> : null}
+            </span>
+            {!collapsed ? (
+              <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white/20 font-mono">
+                N
+              </kbd>
+            ) : null}
+          </button>
+
+          {/* Main Navigation */}
+          <nav className="space-y-1" aria-label="Main navigation">
+            {NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  data-testid={`nav-${item.id}`}
+                  title={collapsed ? item.label : undefined}
+                  className={[
+                    'w-full flex items-center rounded-2xl text-sm font-medium transition-colors cursor-pointer',
+                    collapsed ? 'justify-center p-2.5' : 'gap-3 px-3.5 py-2.5',
+                    active
+                      ? 'bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298]'
+                      : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-ink-light dark:hover:text-ink-dark',
+                  ].join(' ')}
+                >
+                  {item.icon}
+                  {!collapsed ? <span>{item.label}</span> : null}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Collapsible Live Wealth Tree (expanded only) */}
+        {!collapsed ? (
+          <div className="flex-1 overflow-y-auto my-4 pt-3 border-t border-black/[0.05] dark:border-white/[0.06] pr-0.5">
+            {renderWealthTree()}
+          </div>
+        ) : (
+          <div className="flex-1" />
+        )}
+
+        {/* Footer Controls */}
+        <div className="space-y-2.5 pt-3 border-t border-black/[0.05] dark:border-white/[0.06] shrink-0">
+          {!collapsed ? (
+            <div className="flex items-center justify-between gap-1.5 px-1">
+              <SidebarSyncPill
+                state={syncState}
+                dirtyCount={dirtyCount}
+                onClick={() => onSelectTab('vault')}
+              />
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onTogglePrivacyMask}
+                  aria-label={privacyMask ? 'Show amounts' : 'Hide amounts'}
+                  title={privacyMask ? 'Show amounts' : 'Hide amounts'}
+                  data-testid="privacy-toggle-btn"
+                  className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                >
+                  {privacyMask ? (
+                    <EyeOff className="w-4 h-4 text-coral" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onCycleTheme}
+                  aria-label={`Theme: ${theme}`}
+                  title={`Theme: ${theme}`}
+                  className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                >
+                  <ThemeIcon className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleCollapsed}
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                  data-testid="sidebar-collapse-btn"
+                  className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={onTogglePrivacyMask}
+                aria-label={privacyMask ? 'Show amounts' : 'Hide amounts'}
+                title={privacyMask ? 'Show amounts' : 'Hide amounts'}
+                data-testid="privacy-toggle-btn"
+                className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+              >
+                {privacyMask ? (
+                  <EyeOff className="w-4 h-4 text-coral" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onCycleTheme}
+                aria-label={`Theme: ${theme}`}
+                title={`Theme: ${theme}`}
+                className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+              >
+                <ThemeIcon className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={toggleCollapsed}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                data-testid="sidebar-collapse-btn"
+                className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* ===================================================================== */}
+      {/* MAIN CONTENT + MOBILE SHELL (< 1024px)                                */}
+      {/* ===================================================================== */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Mobile Top Bar (< 1024px) */}
+        <header className="lg:hidden sticky top-0 z-30 bg-canvas-light/90 dark:bg-canvas-dark/90 backdrop-blur-md border-b border-black/[0.05] dark:border-white/[0.06] px-4 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-sage-mint/15 flex items-center justify-center shrink-0">
+              <ValoraLogo size={20} />
+            </div>
+            <ValoraWordmark className="text-base" />
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setMobileWealthOpen(true)}
+              data-testid="mobile-wealth-drawer-btn"
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+            >
+              <Wallet className="w-3.5 h-3.5 text-sage-mint" />
+              {renderAmount(wealth.totalNetWorth)}
+            </button>
+
+            <SidebarSyncPill
+              state={syncState}
+              dirtyCount={dirtyCount}
+              compact
+              onClick={() => onSelectTab('vault')}
+            />
+
+            <button
+              type="button"
+              onClick={onTogglePrivacyMask}
+              aria-label={privacyMask ? 'Show amounts' : 'Hide amounts'}
+              className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+            >
+              {privacyMask ? (
+                <EyeOff className="w-4 h-4 text-coral" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onCycleTheme}
+              aria-label={`Theme: ${theme}`}
+              className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+            >
+              <ThemeIcon className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 pb-28 lg:pb-8">
+          {children}
+        </main>
+
+        {/* Mobile Bottom Tab Bar + Floating + Quick-Add */}
+        <nav
+          aria-label="Mobile navigation"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-md border-t border-black/[0.06] dark:border-white/[0.08] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        >
+          <div className="flex items-center justify-around max-w-md mx-auto">
+            {NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  data-testid={`mobile-nav-${item.id}`}
+                  className={[
+                    'flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[11px] font-medium cursor-pointer transition-colors',
+                    active
+                      ? 'text-sage-mint'
+                      : 'text-ink-muted-light dark:text-ink-muted-dark',
+                  ].join(' ')}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        <button
+          type="button"
+          onClick={onAddTransaction}
+          data-testid="mobile-quick-add-btn"
+          aria-label="Add transaction"
+          className="lg:hidden fixed right-4 bottom-20 z-30 w-12 h-12 rounded-full bg-pine text-white shadow-lg flex items-center justify-center hover:bg-pine-deep active:scale-95 transition-all cursor-pointer"
+        >
+          <Plus className="w-5 h-5" />
+        </button>
+
+        {/* Mobile Slide-Over Wealth Drawer */}
+        {mobileWealthOpen ? (
+          <div className="lg:hidden fixed inset-0 z-50 flex">
+            <div
+              className="fixed inset-0 bg-black/40 backdrop-blur-xs"
+              onClick={() => setMobileWealthOpen(false)}
+            />
+            <div className="relative ml-auto w-80 max-w-[85vw] h-full bg-surface-light dark:bg-surface-dark border-l border-black/[0.08] dark:border-white/[0.08] p-4 flex flex-col shadow-xl">
+              <div className="flex items-center justify-between pb-3 border-b border-black/[0.06] dark:border-white/[0.08]">
+                <span className="text-sm font-semibold">Wealth overview</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileWealthOpen(false)}
+                  aria-label="Close wealth drawer"
+                  className="p-1.5 rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto py-3">
+                {renderWealthTree(() => setMobileWealthOpen(false))}
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+};
