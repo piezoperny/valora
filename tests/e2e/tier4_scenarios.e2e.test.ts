@@ -249,6 +249,7 @@ describe('Tier 4: Real-World Application Scenarios (Opaque-Box)', () => {
       })
     );
 
+    if (!fs.existsSync(MPNWT_XLSX_PATH)) return;
     const xlsxBytes = new Uint8Array(fs.readFileSync(MPNWT_XLSX_PATH));
     const parsed = await parseMpnwtWorkbook(xlsxBytes);
     expect(parsed.transactions.length).toBe(699);

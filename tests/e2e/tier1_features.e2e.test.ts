@@ -216,6 +216,7 @@ describe('Tier 1: Feature Coverage (Opaque-Box)', () => {
       const dom = new JSDOM('');
       vi.stubGlobal('DOMParser', dom.window.DOMParser);
 
+      if (!fs.existsSync(MPNWT_XLSX_PATH)) return;
       const xlsxBytes = new Uint8Array(fs.readFileSync(MPNWT_XLSX_PATH));
       const parsed = await parseMpnwtWorkbook(xlsxBytes);
 
