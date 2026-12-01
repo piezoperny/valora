@@ -263,7 +263,7 @@ const RAW_DEFAULT_CATEGORIES: ReadonlyArray<{
   // 1-3: bills
   { primary: 'bills', secondary: 'telephone', type: 'expense', icon: 'phone', color: '#E57373' },
   { primary: 'bills', secondary: 'rent/mortgage', type: 'expense', icon: 'home', color: '#E57373' },
-  { primary: 'bills', secondary: 'utilites', type: 'expense', icon: 'zap', color: '#E57373' },
+  { primary: 'bills', secondary: 'utilities', type: 'expense', icon: 'zap', color: '#E57373' },
   // 4-6: education
   { primary: 'education', secondary: 'books', type: 'expense', icon: 'book-open', color: '#8C9EFF' },
   { primary: 'education', secondary: 'tuition', type: 'expense', icon: 'graduation-cap', color: '#8C9EFF' },

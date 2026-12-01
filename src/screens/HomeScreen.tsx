@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Flame,
   Landmark,
+  Pencil,
   RefreshCw,
   TrendingUp,
 } from 'lucide-react';
@@ -21,6 +22,8 @@ import type {
 } from '../types/models';
 import { Card, PillBadge, TabularAmount } from '../components/ui';
 import { NetWorthScrubChart, type ScrubbedPoint } from '../components/charts';
+import { EditEtfPositionModal } from '../components/forms/EditEtfPositionModal';
+import { getDbClient } from '../db';
 
 export interface HomeScreenProps {
   monthlySnapshots: readonly MonthlySnapshot[];
@@ -30,6 +33,7 @@ export interface HomeScreenProps {
   holdings: readonly EtfHolding[];
   settings: Record<string, string>;
   onRefreshQuotes?: () => Promise<void> | void;
+  onDataReload?: () => Promise<void> | void;
   onNavigate?: (tab: 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault') => void;
 }
 
@@ -47,11 +51,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   holdings,
   settings,
   onRefreshQuotes,
+  onDataReload,
   onNavigate,
 }) => {
   const [scrubPoint, setScrubPoint] = useState<ScrubbedPoint | null>(null);
   const [refreshingQuotes, setRefreshingQuotes] = useState(false);
   const [quoteStatus, setQuoteStatus] = useState<string | null>(null);
+  const [editingHolding, setEditingHolding] = useState<EtfHolding | null>(null);
 
   const parsedSettings = useMemo(
     () => parseAnalyticsSettings(settings),
@@ -405,9 +411,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               {activeHoldings.map((h) => {
                 const value = h.current_shares * h.last_unit_price;
                 return (
-                  <div
+                  <button
                     key={h.id}
-                    className="py-2.5 flex items-center justify-between gap-3"
+                    type="button"
+                    onClick={() => setEditingHolding(h)}
+                    className="w-full text-left py-2.5 px-2 -mx-2 rounded-2xl flex items-center justify-between gap-3 hover:bg-surface-muted-light/70 dark:hover:bg-surface-muted-dark/70 active:scale-[0.99] transition-all cursor-pointer group"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
@@ -419,6 +427,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                             {h.exchange_label}
                           </span>
                         )}
+                        <Pencil className="w-3 h-3 text-ink-muted-light dark:text-ink-muted-dark opacity-0 group-hover:opacity-100 transition-opacity" />
                       </div>
                       <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate mt-0.5 tabular-nums">
                         {h.current_shares.toFixed(2)} sh ×{' '}
@@ -440,12 +449,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         </p>
                       )}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           )}
         </Card>
+
+        <EditEtfPositionModal
+          open={editingHolding !== null}
+          holding={editingHolding}
+          currency={currency}
+          onClose={() => setEditingHolding(null)}
+          onSave={async (holding, newShares, newUnitPrice) => {
+            const client = getDbClient();
+            await client.holdings.update(holding.id, {
+              current_shares: newShares,
+              last_unit_price: newUnitPrice,
+              last_price_updated_at: new Date().toISOString().slice(0, 10),
+            });
+            const now = new Date();
+            const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            await client.snapshots.upsertEtfSnapshot(
+              currentYm,
+              holding.id,
+              newShares,
+              newUnitPrice,
+              newShares * newUnitPrice,
+            );
+            await client.snapshots.recomputeMonthlyTotals(currentYm);
+            await onDataReload?.();
+          }}
+        />
 
         {/* Cash Accounts */}
         <Card padding="md">

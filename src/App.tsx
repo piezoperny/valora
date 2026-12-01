@@ -716,6 +716,7 @@ export function App() {
                   holdings={holdings}
                   settings={settings}
                   onRefreshQuotes={handleRefreshQuotes}
+                  onDataReload={loadAllData}
                   onNavigate={setActiveTab}
                 />
               )}

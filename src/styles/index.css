@@ -33,6 +33,33 @@
     background-color: var(--color-canvas-dark);
     color: var(--color-ink-dark);
   }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(107, 114, 110, 0.25) transparent;
+  }
+
+  html.dark * {
+    scrollbar-color: rgba(155, 163, 158, 0.22) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(107, 114, 110, 0.25);
+    border-radius: 9999px;
+  }
+
+  html.dark *::-webkit-scrollbar-thumb {
+    background-color: rgba(155, 163, 158, 0.22);
+  }
 }
 
 @layer utilities {

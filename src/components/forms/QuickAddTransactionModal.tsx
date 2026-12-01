@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Delete, Trash2 } from 'lucide-react';
 import type { Category, Transaction, TransactionType } from '../../types/models';
 import { BottomSheetOrModal, FilterChip, SegmentedControl } from '../ui';
+import { getCategoryColor, getCategoryIcon } from '../ui/CategoryIcon';
 
 export interface QuickAddTransactionPayload {
   id?: string;
@@ -26,6 +27,15 @@ export interface QuickAddTransactionModalProps {
 
 function getTodayIso(): string {
   const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getYesterdayIso(): string {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -248,14 +258,21 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           value={txType}
           onChange={setTxType}
           options={[
-            { value: 'withdrawal', label: 'Withdrawal' },
-            { value: 'deposit', label: 'Deposit' },
+            { value: 'withdrawal', label: 'Expense' },
+            { value: 'deposit', label: 'Income' },
           ]}
         />
 
-        {/* Amount Input */}
-        <div className="rounded-2xl bg-surface-muted-light dark:bg-surface-muted-dark p-3.5 border border-black/[0.05] dark:border-white/[0.06]">
-          <div className="flex items-center justify-between gap-2 mb-1">
+        {/* Expressive Hero Amount Card */}
+        <div
+          className={[
+            'rounded-3xl p-4 border transition-colors',
+            txType === 'withdrawal'
+              ? 'bg-coral/[0.08] border-coral/20'
+              : 'bg-sage-mint/[0.10] border-sage-mint/25',
+          ].join(' ')}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
             <label
               htmlFor="tx-amount-input"
               className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark"
@@ -265,15 +282,15 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
             <button
               type="button"
               onClick={() => setShowNumpad((v) => !v)}
-              className="text-[11px] font-medium text-sage-mint hover:underline cursor-pointer"
+              className="text-[11px] font-semibold text-sage-mint hover:underline cursor-pointer"
             >
               {showNumpad ? 'Hide Numpad' : 'Show Numpad'}
             </button>
           </div>
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex items-baseline gap-1.5 flex-nowrap">
             <span
               className={[
-                'text-2xl font-semibold',
+                'text-3xl font-bold shrink-0 whitespace-nowrap select-none',
                 txType === 'withdrawal' ? 'text-coral' : 'text-sage-mint',
               ].join(' ')}
             >
@@ -294,7 +311,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
                   setAmountStr(v);
                 }
               }}
-              className="w-full bg-transparent text-3xl font-semibold tabular-nums tracking-tight text-ink-light dark:text-ink-dark focus:outline-none"
+              className="w-full min-w-0 bg-transparent text-4xl font-bold tabular-nums tracking-tight text-ink-light dark:text-ink-dark focus:outline-none"
             />
           </div>
 
@@ -305,7 +322,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
                   key={key}
                   type="button"
                   onClick={() => handleNumpadPress(key)}
-                  className="h-11 rounded-xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] text-base font-medium tabular-nums flex items-center justify-center active:scale-95 transition-transform cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
+                  className="h-11 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] text-base font-medium tabular-nums flex items-center justify-center active:scale-95 transition-transform cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
                 >
                   {key === 'BACK' ? <Delete className="w-4 h-4" /> : key}
                 </button>
@@ -314,45 +331,87 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           )}
         </div>
 
-        {/* Date */}
-        <div>
-          <label
-            htmlFor="tx-date-input"
-            className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
-          >
-            Date
-          </label>
+        {/* Quick Date Pills + Picker */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+              Date
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDate(getTodayIso())}
+                className={[
+                  'px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer',
+                  date === getTodayIso()
+                    ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                    : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark',
+                ].join(' ')}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setDate(getYesterdayIso())}
+                className={[
+                  'px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer',
+                  date === getYesterdayIso()
+                    ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                    : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark',
+                ].join(' ')}
+              >
+                Yesterday
+              </button>
+            </div>
+          </div>
           <input
             id="tx-date-input"
             data-testid="tx-date-input"
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="w-full rounded-xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
+            className="w-full rounded-2xl px-3.5 py-2.5 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
           />
         </div>
 
-        {/* Two-level Primary / Secondary Category Chips */}
+        {/* Colorful M3 Expressive Category Icon Grid */}
         <div className="space-y-2.5">
           <div>
-            <span className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
-              Primary Category
+            <span className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-2">
+              Category
             </span>
-            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
-              {primaryList.map((p) => (
-                <FilterChip
-                  key={p.name}
-                  label={p.name}
-                  selected={primaryCategory === p.name}
-                  onClick={() => handlePrimarySelect(p.name)}
-                  icon={
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {primaryList.map((p) => {
+                const Icon = getCategoryIcon(p.name);
+                const color = getCategoryColor(p.name, p.colorHex);
+                const selected = primaryCategory === p.name;
+                return (
+                  <button
+                    key={p.name}
+                    type="button"
+                    onClick={() => handlePrimarySelect(p.name)}
+                    className={[
+                      'flex flex-col items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-center transition-all active:scale-95 cursor-pointer border',
+                      selected
+                        ? 'bg-surface-light dark:bg-surface-dark border-ink-light/30 dark:border-ink-dark/40 shadow-sm'
+                        : 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border-transparent hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark',
+                    ].join(' ')}
+                  >
                     <span
-                      className="w-2 h-2 rounded-full inline-block"
-                      style={{ backgroundColor: p.colorHex }}
-                    />
-                  }
-                />
-              ))}
+                      className="w-8 h-8 rounded-xl flex items-center justify-center"
+                      style={{
+                        backgroundColor: `${color}${selected ? '30' : '18'}`,
+                        color,
+                      }}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <span className="text-[11px] font-medium capitalize leading-tight line-clamp-1">
+                      {p.name}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -361,7 +420,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
               <span className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
                 Subcategory
               </span>
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
+              <div className="flex flex-wrap gap-1.5">
                 {secondaryList.map((s) => (
                   <FilterChip
                     key={s.id}
@@ -390,7 +449,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
             placeholder="Merchant, description, or tag…"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            className="w-full rounded-xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
+            className="w-full rounded-2xl px-3.5 py-2.5 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
           />
         </div>
 
@@ -398,7 +457,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           <p className="text-xs text-coral font-medium">{errorMsg}</p>
         )}
 
-        {/* Actions */}
+        {/* Oversized Pill Actions */}
         <div className="flex items-center gap-2 pt-1">
           {isEditing && onDelete && (
             <button
@@ -406,7 +465,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
               disabled={submitting}
               onClick={handleDelete}
               aria-label="Delete transaction"
-              className="inline-flex items-center justify-center gap-1.5 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-coral bg-coral/10 hover:bg-coral/20 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-3 text-sm font-medium text-coral bg-coral/10 hover:bg-coral/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
             >
               <Trash2 className="w-4 h-4" />
               <span>Delete</span>
@@ -416,13 +475,18 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
             type="submit"
             disabled={submitting}
             data-testid="tx-submit-btn"
-            className="flex-1 rounded-2xl px-4 py-2.5 text-sm font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50"
+            className={[
+              'flex-1 rounded-full px-5 py-3.5 text-sm font-semibold text-white shadow-sm hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50',
+              txType === 'withdrawal' ? 'bg-coral' : 'bg-sage-mint',
+            ].join(' ')}
           >
             {submitting
               ? 'Saving…'
               : isEditing
                 ? 'Update Transaction'
-                : 'Save Transaction'}
+                : txType === 'withdrawal'
+                  ? 'Save Expense'
+                  : 'Save Income'}
           </button>
         </div>
       </form>

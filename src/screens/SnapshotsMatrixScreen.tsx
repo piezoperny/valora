@@ -137,6 +137,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   >({});
   const [savingMobile, setSavingMobile] = useState(false);
   const [mobileSavedBanner, setMobileSavedBanner] = useState(false);
+  const [desktopCheckInOpen, setDesktopCheckInOpen] = useState(false);
 
   const activeAccounts = useMemo(
     () => accounts.filter((a) => a.deleted_at_ms === null && a.is_archived === 0),
@@ -384,15 +385,24 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       {/* DESKTOP (>= 1024px): Spreadsheet Year Matrix                         */}
       {/* ===================================================================== */}
       <div className="hidden lg:block space-y-3" data-testid="desktop-year-matrix">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {availableYears.map((yr) => (
-            <FilterChip
-              key={yr}
-              label={String(yr)}
-              selected={selectedYear === yr}
-              onClick={() => setSelectedYear(yr)}
-            />
-          ))}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {availableYears.map((yr) => (
+              <FilterChip
+                key={yr}
+                label={String(yr)}
+                selected={selectedYear === yr}
+                onClick={() => setSelectedYear(yr)}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setDesktopCheckInOpen(true)}
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-sage-mint text-white shadow-sm hover:opacity-95 active:scale-95 transition-all cursor-pointer"
+          >
+            Update Month ({mobileMonth})
+          </button>
         </div>
 
         <Card padding="none" className="overflow-hidden">
@@ -413,7 +423,17 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                           : '',
                       ].join(' ')}
                     >
-                      {col.label}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMonth(col.key);
+                          setDesktopCheckInOpen(true);
+                        }}
+                        title={`Open guided check-in for ${col.key}`}
+                        className="hover:text-sage-mint hover:underline cursor-pointer"
+                      >
+                        {col.label}
+                      </button>
                     </th>
                   ))}
                   <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap min-w-[84px] border-l border-black/[0.06] dark:border-white/[0.08]">
@@ -1150,6 +1170,126 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </button>
           </form>
         )}
+      </BottomSheetOrModal>
+
+      {/* Guided Desktop Monthly Check-In Modal */}
+      <BottomSheetOrModal
+        open={desktopCheckInOpen}
+        onClose={() => setDesktopCheckInOpen(false)}
+        title={`Monthly Check-In · ${mobileMonth}`}
+        subtitle="Pre-filled from your latest balances — or copy last month in 1 click"
+        maxWidthClass="sm:max-w-lg"
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <input
+              type="month"
+              value={mobileMonth}
+              onChange={(e) => setMobileMonth(e.target.value)}
+              className="rounded-2xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+            />
+            <button
+              type="button"
+              onClick={handlePrefillFromPrevMonth}
+              className="rounded-full px-3.5 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-80 cursor-pointer"
+            >
+              Copy Previous Month
+            </button>
+          </div>
+
+          <div className="rounded-2xl bg-sage-mint/[0.09] border border-sage-mint/20 p-3 flex items-center justify-between">
+            <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+              Live Net Worth Preview
+            </span>
+            <TabularAmount
+              amount={mobileTotals.nw}
+              currency={currency}
+              className="text-lg font-bold"
+            />
+          </div>
+
+          {activeHoldings.length > 0 && (
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold uppercase tracking-wide text-ink-muted-light dark:text-ink-muted-dark">
+                Stocks / ETFs
+              </span>
+              {activeHoldings.map((h) => {
+                const draft = mobileEtfDraft[h.id] ?? {
+                  shares: String(h.current_shares),
+                  unitPrice: String(h.last_unit_price),
+                };
+                return (
+                  <div key={h.id} className="grid grid-cols-3 gap-2 items-center">
+                    <span className="text-xs font-semibold truncate">{h.symbol}</span>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Shares"
+                      value={draft.shares}
+                      onChange={(e) =>
+                        setMobileEtfDraft((prev) => ({
+                          ...prev,
+                          [h.id]: { ...draft, shares: e.target.value },
+                        }))
+                      }
+                      className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                    />
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Price"
+                      value={draft.unitPrice}
+                      onChange={(e) =>
+                        setMobileEtfDraft((prev) => ({
+                          ...prev,
+                          [h.id]: { ...draft, unitPrice: e.target.value },
+                        }))
+                      }
+                      className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {activeAccounts.length > 0 && (
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold uppercase tracking-wide text-ink-muted-light dark:text-ink-muted-dark">
+                Cash &amp; Liquidity
+              </span>
+              {activeAccounts.map((acc) => (
+                <div key={acc.id} className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-medium truncate">{acc.name}</span>
+                  <input
+                    type="number"
+                    step="any"
+                    value={mobileAccDraft[acc.id] ?? ''}
+                    onChange={(e) =>
+                      setMobileAccDraft((prev) => ({
+                        ...prev,
+                        [acc.id]: e.target.value,
+                      }))
+                    }
+                    className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={savingMobile}
+            onClick={async () => {
+              await handleSaveMobileCheckIn();
+              setDesktopCheckInOpen(false);
+            }}
+            className="w-full rounded-full py-3 text-sm font-semibold bg-sage-mint text-white shadow-sm hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+          >
+            {savingMobile ? 'Saving…' : `Save ${mobileMonth} Snapshot`}
+          </button>
+        </div>
       </BottomSheetOrModal>
 
       {/* Add Account & Add ETF Modals */}
