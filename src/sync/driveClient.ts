@@ -270,7 +270,7 @@ export async function uploadValoraDbAndCsvMirror(
     transactionsCsv?: string | null;
     csvFileId?: string | null;
   },
-): Promise<{ dbFile: DriveFileMetadata; csvFile: DriveFileMetadata | null }> {
+): Promise<{ dbFile: DriveFileMetadata; csvFile: DriveFileMetadata | null; csvWarning?: string }> {
   const dbName = params.dbFileName ?? 'valora.db';
 
   let dbFile: DriveFileMetadata;
@@ -306,29 +306,34 @@ export async function uploadValoraDbAndCsvMirror(
   }
 
   let csvFile: DriveFileMetadata | null = null;
+  let csvWarning: string | undefined;
   if (params.transactionsCsv !== undefined && params.transactionsCsv !== null) {
-    if (params.csvFileId) {
-      csvFile = await updateMultipartFile(accessToken, params.csvFileId, {
-        content: params.transactionsCsv,
-        mimeType: CSV_MIME_TYPE,
-      });
-    } else if (targetFolderId) {
-      const existingCsv = await findFileInFolder(accessToken, targetFolderId, 'transactions.csv');
-      if (existingCsv) {
-        csvFile = await updateMultipartFile(accessToken, existingCsv.id, {
+    try {
+      if (params.csvFileId) {
+        csvFile = await updateMultipartFile(accessToken, params.csvFileId, {
           content: params.transactionsCsv,
           mimeType: CSV_MIME_TYPE,
         });
-      } else {
-        csvFile = await createMultipartFile(accessToken, {
-          name: 'transactions.csv',
-          mimeType: CSV_MIME_TYPE,
-          content: params.transactionsCsv,
-          parentId: targetFolderId,
-        });
+      } else if (targetFolderId) {
+        const existingCsv = await findFileInFolder(accessToken, targetFolderId, 'transactions.csv');
+        if (existingCsv) {
+          csvFile = await updateMultipartFile(accessToken, existingCsv.id, {
+            content: params.transactionsCsv,
+            mimeType: CSV_MIME_TYPE,
+          });
+        } else {
+          csvFile = await createMultipartFile(accessToken, {
+            name: 'transactions.csv',
+            mimeType: CSV_MIME_TYPE,
+            content: params.transactionsCsv,
+            parentId: targetFolderId,
+          });
+        }
       }
+    } catch (err) {
+      csvWarning = err instanceof Error ? err.message : String(err);
     }
   }
 
-  return { dbFile, csvFile };
+  return { dbFile, csvFile, ...(csvWarning ? { csvWarning } : {}) };
 }

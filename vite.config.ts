@@ -1,15 +1,33 @@
+import { execSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function getAppBuildId(): string {
+  let gitHash = 'dev';
+  try {
+    gitHash = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim() || 'dev';
+  } catch {
+    gitHash = 'dev';
+  }
+  const now = new Date();
+  const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 12);
+  return `${gitHash}-${stamp}`;
+}
+
 export default defineConfig({
   base: './',
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(getAppBuildId()),
+  },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       manifest: {
         name: 'Valora',
         short_name: 'Valora',

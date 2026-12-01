@@ -19,7 +19,11 @@ import {
 import { getDbClient } from '../db';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
 import { decodeSetupBundle, encodeSetupBundle } from '../sync/setupBundle';
-import { syncOrchestrator } from '../sync/syncOrchestrator';
+import {
+  CSV_MIRROR_STORAGE_KEY,
+  syncOrchestrator,
+} from '../sync/syncOrchestrator';
+import { forceCheckAndReloadPwa } from '../components/ui/PwaUpdateBanner';
 import {
   clearQuoteConfig,
   getQuoteConfig,
@@ -162,9 +166,20 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       return true;
     }
   });
-  const [driveStatusMsg, setDriveStatusMsg] = useState<string | null>(null);
+  const [driveActionFeedback, setDriveActionFeedback] = useState<string | null>(null);
   const [setupBundleInput, setSetupBundleInput] = useState<string>('');
   const [driveBusy, setDriveBusy] = useState(false);
+  const [reconfigureMode, setReconfigureMode] = useState(false);
+  const [step1Tab, setStep1Tab] = useState<'bundle' | 'manual'>('bundle');
+  const [csvMirrorEnabled, setCsvMirrorEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(CSV_MIRROR_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [syncLogOpen, setSyncLogOpen] = useState(false);
+  const [confirmForceAction, setConfirmForceAction] = useState<'push' | 'pull' | null>(null);
 
   // Quotes state (localStorage only)
   const initialQuoteConfig = useMemo(() => getQuoteConfig(), []);
@@ -249,18 +264,17 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   };
 
   const handleConnectDrive = async () => {
-    setDriveStatusMsg(null);
+    setDriveActionFeedback(null);
     if (!driveClientId.trim()) {
-      setDriveStatusMsg('Enter your Google OAuth Web Client ID first.');
+      setDriveActionFeedback('Enter your Google OAuth Web Client ID first.');
       return;
     }
     handleSaveDriveConfig(driveClientId, pickerApiKey);
     setDriveBusy(true);
     try {
       await onConnectDrive(driveClientId.trim());
-      setDriveStatusMsg('Connected to Google Drive.');
     } catch (err) {
-      setDriveStatusMsg(
+      setDriveActionFeedback(
         err instanceof Error ? err.message : 'Failed to connect to Google Drive.',
       );
     } finally {
@@ -269,14 +283,14 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   };
 
   const handlePickFile = async () => {
-    setDriveStatusMsg(null);
+    setDriveActionFeedback(null);
     handleSaveDriveConfig(driveClientId, pickerApiKey);
     setDriveBusy(true);
     try {
       await onPickDriveFile(pickerApiKey.trim() || undefined);
-      setDriveStatusMsg('Linked Drive file.');
+      setReconfigureMode(false);
     } catch (err) {
-      setDriveStatusMsg(
+      setDriveActionFeedback(
         err instanceof Error ? err.message : 'Failed to pick Drive file.',
       );
     } finally {
@@ -285,15 +299,89 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   };
 
   const handleSyncNow = async () => {
-    setDriveStatusMsg(null);
+    setDriveActionFeedback(null);
     setDriveBusy(true);
     try {
       await onSyncNow();
-      setDriveStatusMsg('Sync completed.');
     } catch (err) {
-      setDriveStatusMsg(err instanceof Error ? err.message : 'Sync failed.');
+      setDriveActionFeedback(err instanceof Error ? err.message : 'Sync failed.');
     } finally {
       setDriveBusy(false);
+    }
+  };
+
+  const handleForcePull = async () => {
+    setDriveActionFeedback(null);
+    setConfirmForceAction(null);
+    setDriveBusy(true);
+    try {
+      await syncOrchestrator.forcePullFromDrive();
+      await onDataReload();
+    } catch (err) {
+      setDriveActionFeedback(err instanceof Error ? err.message : 'Force pull failed.');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleForcePush = async () => {
+    setDriveActionFeedback(null);
+    setConfirmForceAction(null);
+    setDriveBusy(true);
+    try {
+      await syncOrchestrator.forcePushToDrive();
+    } catch (err) {
+      setDriveActionFeedback(err instanceof Error ? err.message : 'Force push failed.');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const toggleCsvMirror = () => {
+    const next = !csvMirrorEnabled;
+    setCsvMirrorEnabled(next);
+    try {
+      localStorage.setItem(CSV_MIRROR_STORAGE_KEY, next ? 'true' : 'false');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRestoreBundle = async () => {
+    setDriveActionFeedback(null);
+    try {
+      const decoded = decodeSetupBundle(setupBundleInput);
+      if (decoded.clientId) {
+        setDriveClientId(decoded.clientId);
+        window.localStorage.setItem(GDRIVE_CLIENT_ID_KEY, decoded.clientId);
+      }
+      if (decoded.pickerApiKey) {
+        setPickerApiKey(decoded.pickerApiKey);
+        window.localStorage.setItem(GDRIVE_PICKER_KEY, decoded.pickerApiKey);
+      }
+      if (decoded.quoteProvider && decoded.quoteApiKey) {
+        setQuoteProvider(decoded.quoteProvider);
+        setQuoteApiKey(decoded.quoteApiKey);
+        saveQuoteConfig({
+          provider: decoded.quoteProvider,
+          apiKey: decoded.quoteApiKey,
+        });
+      }
+      if (decoded.driveFileId) {
+        await syncOrchestrator.linkDriveFileId(
+          decoded.driveFileId,
+          decoded.driveFileName,
+        );
+      }
+      // Clear input immediately so bundle is never shown again
+      setSetupBundleInput('');
+      setDriveActionFeedback(
+        'Restored setup bundle! Sign in with Google to sync valora.db.',
+      );
+    } catch (err) {
+      setDriveActionFeedback(
+        err instanceof Error ? err.message : 'Invalid setup bundle.',
+      );
     }
   };
 
@@ -838,7 +926,18 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             <Cloud className="w-4 h-4 text-sage-mint" />
             <h2 className="text-base font-semibold">Google Drive SQLite Sync</h2>
           </div>
-          {syncStatusBadge()}
+          <div className="flex items-center gap-2">
+            {syncState.driveFileId && !reconfigureMode && (
+              <button
+                type="button"
+                onClick={() => setReconfigureMode(true)}
+                className="rounded-full px-3 py-1 text-[11px] font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+              >
+                Reconfigure
+              </button>
+            )}
+            {syncStatusBadge()}
+          </div>
         </div>
 
         <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
@@ -848,77 +947,18 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           on this device and are never stored in <code className="font-mono">valora.db</code>.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
-              Google OAuth Web Client ID
-            </label>
-            <input
-              type="password"
-              autoComplete="off"
-              value={driveClientId}
-              onChange={(e) => setDriveClientId(e.target.value)}
-              placeholder="1234567890-xxxx.apps.googleusercontent.com"
-              className="w-full rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
-            />
+        {/* Truthful Sync Error & Status Banners */}
+        {syncState.error && (
+          <div className="rounded-xl p-3 bg-coral-pastel/15 border border-coral-pastel/30 flex items-start gap-2 text-xs text-coral-pastel">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="break-all">{syncState.error}</span>
           </div>
-          <div>
-            <label className="block text-xs font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
-              Google Picker API Key (optional, for file picker)
-            </label>
-            <input
-              type="password"
-              value={pickerApiKey}
-              onChange={(e) => setPickerApiKey(e.target.value)}
-              placeholder="AIzaSy..."
-              className="w-full rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={driveBusy}
-            onClick={handleConnectDrive}
-            className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 disabled:opacity-50 cursor-pointer"
-          >
-            <Cloud className="w-3.5 h-3.5" />
-            {syncState.status === 'NEEDS_RECONNECT'
-              ? 'Reconnect Drive'
-              : 'Connect Drive'}
-          </button>
-
-          <button
-            type="button"
-            disabled={driveBusy}
-            onClick={handlePickFile}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 disabled:opacity-50 cursor-pointer"
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-            Pick valora.db
-          </button>
-
-          <button
-            type="button"
-            disabled={driveBusy || !syncState.driveFileId}
-            onClick={handleSyncNow}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-sage-mint/15 text-[#2C7A56] dark:text-[#7CD9AA] hover:opacity-85 disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Sync Now
-          </button>
-
-          <label className="ml-auto inline-flex items-center gap-2 text-xs cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autoSync}
-              onChange={toggleAutoSync}
-              className="accent-sage-mint"
-            />
-            Auto-sync on change
-          </label>
-        </div>
+        )}
+        {driveActionFeedback && (
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            {driveActionFeedback}
+          </p>
+        )}
 
         {syncState.conflicts.length > 0 && (
           <div className="rounded-xl p-3 bg-coral-pastel/15 border border-coral-pastel/30 flex items-center justify-between gap-3">
@@ -935,121 +975,434 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           </div>
         )}
 
-        {(driveStatusMsg || syncState.error) && (
-          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-            {driveStatusMsg || syncState.error}
-          </p>
-        )}
+        {/* GUIDED 3-STEP SETUP WIZARD (shown when unlinked or Reconfigure clicked) */}
+        {(!syncState.driveFileId || reconfigureMode) ? (
+          <div className="space-y-4 pt-1">
+            {reconfigureMode && syncState.driveFileId && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setReconfigureMode(false)}
+                  className="rounded-full px-3 py-1 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+                >
+                  Back to Dashboard
+                </button>
+              </div>
+            )}
 
-        {/* KeePass 1-Paste Setup Bundle */}
-        <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-semibold">
-                KeePass 1-Paste Setup Bundle
-              </p>
-              <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                Deterministic bundle for new PCs &amp; Android — once restored, keys are masked automatically.
-              </p>
+            {/* Step 1 — Credentials */}
+            <div className="rounded-2xl p-3.5 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 border border-black/[0.06] dark:border-white/[0.08] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold">
+                  Step 1 — Credentials
+                </span>
+                <div className="inline-flex rounded-full p-0.5 bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => setStep1Tab('bundle')}
+                    className={[
+                      'rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer',
+                      step1Tab === 'bundle'
+                        ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                        : 'text-ink-muted-light dark:text-ink-muted-dark',
+                    ].join(' ')}
+                  >
+                    Paste KeePass Bundle
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStep1Tab('manual')}
+                    className={[
+                      'rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer',
+                      step1Tab === 'manual'
+                        ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                        : 'text-ink-muted-light dark:text-ink-muted-dark',
+                    ].join(' ')}
+                  >
+                    Manual Keys
+                  </button>
+                </div>
+              </div>
+
+              {step1Tab === 'bundle' ? (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Paste your <code className="font-mono">valora-setup:v1:...</code> bundle from KeePass. Keys are masked &amp; cleared immediately after restore.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={setupBundleInput}
+                      onChange={(e) => setSetupBundleInput(e.target.value)}
+                      placeholder="Paste valora-setup:v1:... from KeePass"
+                      className="flex-1 min-w-0 rounded-xl px-3 py-2 text-xs font-mono bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
+                    />
+                    <button
+                      type="button"
+                      disabled={!setupBundleInput.trim()}
+                      onClick={() => void handleRestoreBundle()}
+                      className="shrink-0 rounded-full px-3.5 py-2 text-xs font-semibold bg-sage-mint text-white disabled:opacity-40 cursor-pointer"
+                    >
+                      Restore
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
+                      OAuth Client ID
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={driveClientId}
+                      onChange={(e) => {
+                        setDriveClientId(e.target.value);
+                        handleSaveDriveConfig(e.target.value, pickerApiKey);
+                      }}
+                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                      className="w-full rounded-xl px-3 py-2 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
+                      Picker API Key
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={pickerApiKey}
+                      onChange={(e) => {
+                        setPickerApiKey(e.target.value);
+                        handleSaveDriveConfig(driveClientId, e.target.value);
+                      }}
+                      placeholder="AIzaSy..."
+                      className="w-full rounded-xl px-3 py-2 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
+                      Quotes API Key
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={quoteApiKey}
+                      onChange={(e) => {
+                        setQuoteApiKey(e.target.value);
+                        saveQuoteConfig({
+                          provider: quoteProvider,
+                          apiKey: e.target.value,
+                        });
+                      }}
+                      placeholder="Quotes key"
+                      className="w-full rounded-xl px-3 py-2 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                const bundle = encodeSetupBundle({
-                  clientId: driveClientId,
-                  pickerApiKey,
-                  driveFileId: syncState.driveFileId ?? undefined,
-                  driveFileName: syncState.driveFileName ?? undefined,
-                  quoteProvider,
-                  quoteApiKey,
-                });
-                try {
-                  await navigator.clipboard.writeText(bundle);
-                  setDriveStatusMsg(
-                    'Copied deterministic Valora Setup Bundle to clipboard — save it in KeePass!',
-                  );
-                } catch {
-                  setDriveStatusMsg(
-                    'Clipboard blocked by browser — please copy from a secure HTTPS context.',
-                  );
-                }
-              }}
-              className="rounded-full px-3.5 py-1.5 text-xs font-semibold bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
-            >
-              Copy Setup Bundle
-            </button>
-          </div>
 
-          {/* Live Checklist of Included Fields */}
-          <div className="flex flex-wrap gap-1.5 text-[11px]">
-            <PillBadge variant={driveClientId.trim() ? 'mint' : 'neutral'}>
-              Client ID {driveClientId.trim() ? '✓' : '—'}
-            </PillBadge>
-            <PillBadge variant={pickerApiKey.trim() ? 'mint' : 'neutral'}>
-              Picker Key {pickerApiKey.trim() ? '✓' : '—'}
-            </PillBadge>
-            <PillBadge variant={syncState.driveFileId ? 'mint' : 'neutral'}>
-              Drive File {syncState.driveFileId ? `✓ (${syncState.driveFileName || 'linked'})` : '—'}
-            </PillBadge>
-            <PillBadge variant={quoteApiKey.trim() ? 'mint' : 'neutral'}>
-              Quotes Key {quoteApiKey.trim() ? '✓' : '—'}
-            </PillBadge>
-          </div>
+            {/* Step 2 — Sign in to Google */}
+            <div className="rounded-2xl p-3.5 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 border border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold">Step 2 — Sign in to Google</p>
+                <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                  {syncState.status === 'SYNCED' || syncState.status === 'SYNCING'
+                    ? 'Connected · Active session'
+                    : syncState.status === 'NEEDS_RECONNECT'
+                      ? 'Session expired — sign in again'
+                      : 'Authorize Drive access for this session'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={driveBusy}
+                onClick={handleConnectDrive}
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                Sign in with Google
+              </button>
+            </div>
 
-          <div className="flex items-center gap-2">
-            <input
-              type="password"
-              autoComplete="off"
-              value={setupBundleInput}
-              onChange={(e) => setSetupBundleInput(e.target.value)}
-              placeholder="Paste valora-setup:v1:... from KeePass (hidden once restored)"
-              className="flex-1 min-w-0 rounded-xl px-3 py-2 text-xs font-mono bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
-            />
-            <button
-              type="button"
-              disabled={!setupBundleInput.trim()}
-              onClick={async () => {
-                try {
-                  const decoded = decodeSetupBundle(setupBundleInput);
-                  if (decoded.clientId) {
-                    setDriveClientId(decoded.clientId);
-                    window.localStorage.setItem(GDRIVE_CLIENT_ID_KEY, decoded.clientId);
-                  }
-                  if (decoded.pickerApiKey) {
-                    setPickerApiKey(decoded.pickerApiKey);
-                    window.localStorage.setItem(GDRIVE_PICKER_KEY, decoded.pickerApiKey);
-                  }
-                  if (decoded.quoteProvider && decoded.quoteApiKey) {
-                    setQuoteProvider(decoded.quoteProvider);
-                    setQuoteApiKey(decoded.quoteApiKey);
-                    saveQuoteConfig({
-                      provider: decoded.quoteProvider,
-                      apiKey: decoded.quoteApiKey,
+            {/* Step 3 — Link valora.db */}
+            <div className="rounded-2xl p-3.5 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 border border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold">Step 3 — Link valora.db</p>
+                <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                  {syncState.driveFileId
+                    ? `✓ Linked: ${syncState.driveFileName || 'valora.db'}`
+                    : 'Pick valora.db from your custom Google Drive folder'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={driveBusy}
+                onClick={handlePickFile}
+                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08] hover:opacity-85 disabled:opacity-50 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                Pick valora.db
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* CONNECTED SYNC DASHBOARD (once linked) */
+          <div className="space-y-4 pt-1">
+            {/* Metadata & Status Row */}
+            <div className="rounded-2xl p-3.5 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 border border-black/[0.06] dark:border-white/[0.08] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                  Linked File
+                </div>
+                <div className="font-semibold truncate">
+                  {syncState.driveFileName || 'valora.db'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                  Drive Modified
+                </div>
+                <div className="font-medium">
+                  {syncState.driveModifiedTime
+                    ? new Date(syncState.driveModifiedTime).toLocaleString()
+                    : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                  File Size
+                </div>
+                <div className="font-medium tabular-nums">
+                  {syncState.driveFileSizeBytes != null
+                    ? `${(syncState.driveFileSizeBytes / 1024).toFixed(1)} KB`
+                    : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                  Session Token
+                </div>
+                <div className="font-medium">
+                  {syncState.status === 'NEEDS_RECONNECT'
+                    ? 'Sign in needed'
+                    : syncState.status === 'SYNCED' || syncState.status === 'SYNCING'
+                      ? 'Active'
+                      : 'Ready'}
+                </div>
+              </div>
+            </div>
+
+            {syncState.pendingChanges && (
+              <div className="flex items-center gap-2">
+                <PillBadge variant="amber">
+                  Local pending changes
+                </PillBadge>
+              </div>
+            )}
+
+            {/* Primary & Force Actions */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={driveBusy}
+                onClick={handleSyncNow}
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-sage-mint text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Smart Sync
+              </button>
+
+              <button
+                type="button"
+                disabled={driveBusy}
+                onClick={() => setConfirmForceAction('pull')}
+                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Force Pull
+              </button>
+
+              <button
+                type="button"
+                disabled={driveBusy}
+                onClick={() => setConfirmForceAction('push')}
+                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 disabled:opacity-50 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Force Push
+              </button>
+
+              {syncState.status === 'NEEDS_RECONNECT' && (
+                <button
+                  type="button"
+                  disabled={driveBusy}
+                  onClick={handleConnectDrive}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  Sign in with Google
+                </button>
+              )}
+            </div>
+
+            {/* Inline Confirmation for Force Pull / Force Push */}
+            {confirmForceAction && (
+              <div className="rounded-xl p-3 bg-coral-pastel/15 border border-coral-pastel/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-coral-pastel">
+                  {confirmForceAction === 'pull'
+                    ? 'Overwrite local database with Google Drive version?'
+                    : 'Overwrite Google Drive valora.db with local database?'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmForceAction(null)}
+                    className="rounded-full px-3 py-1 font-medium bg-surface-light dark:bg-surface-dark cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void (confirmForceAction === 'pull'
+                        ? handleForcePull()
+                        : handleForcePush())
+                    }
+                    className="rounded-full px-3 py-1 font-semibold bg-coral-pastel text-white cursor-pointer"
+                  >
+                    Confirm {confirmForceAction === 'pull' ? 'Force Pull' : 'Force Push'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Toggles */}
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSync}
+                  onChange={toggleAutoSync}
+                  className="accent-sage-mint"
+                />
+                Auto-sync on change
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={csvMirrorEnabled}
+                  onChange={toggleCsvMirror}
+                  className="accent-sage-mint"
+                />
+                Mirror transactions.csv alongside valora.db
+              </label>
+            </div>
+
+            {/* Copy Setup Bundle + 4-Badge Checklist */}
+            <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold">Setup Bundle</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const bundle = encodeSetupBundle({
+                      clientId: driveClientId,
+                      pickerApiKey,
+                      driveFileId: syncState.driveFileId ?? undefined,
+                      driveFileName: syncState.driveFileName ?? undefined,
+                      quoteProvider,
+                      quoteApiKey,
                     });
-                  }
-                  if (decoded.driveFileId) {
-                    await syncOrchestrator.linkDriveFileId(
-                      decoded.driveFileId,
-                      decoded.driveFileName,
-                    );
-                  }
-                  // Clear input immediately so bundle is never shown again
-                  setSetupBundleInput('');
-                  setDriveStatusMsg(
-                    'Restored full Valora setup! Tap "Connect Drive" to pull valora.db immediately.',
-                  );
-                } catch (err) {
-                  setDriveStatusMsg(
-                    err instanceof Error ? err.message : 'Invalid setup bundle.',
-                  );
-                }
-              }}
-              className="shrink-0 rounded-full px-3.5 py-2 text-xs font-semibold bg-sage-mint text-white disabled:opacity-40 cursor-pointer"
-            >
-              Restore
-            </button>
+                    try {
+                      await navigator.clipboard.writeText(bundle);
+                      setDriveActionFeedback(
+                        'Copied deterministic Valora Setup Bundle to clipboard — save it in KeePass!',
+                      );
+                    } catch {
+                      setDriveActionFeedback(
+                        'Clipboard blocked by browser — please copy from a secure HTTPS context.',
+                      );
+                    }
+                  }}
+                  className="rounded-full px-3.5 py-1.5 text-xs font-semibold bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+                >
+                  Copy Setup Bundle
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <PillBadge variant={driveClientId.trim() ? 'mint' : 'neutral'}>
+                  Client ID {driveClientId.trim() ? '✓' : '—'}
+                </PillBadge>
+                <PillBadge variant={pickerApiKey.trim() ? 'mint' : 'neutral'}>
+                  Picker Key {pickerApiKey.trim() ? '✓' : '—'}
+                </PillBadge>
+                <PillBadge variant={syncState.driveFileId ? 'mint' : 'neutral'}>
+                  Drive File {syncState.driveFileId ? '✓' : '—'}
+                </PillBadge>
+                <PillBadge variant={quoteApiKey.trim() ? 'mint' : 'neutral'}>
+                  Quotes Key {quoteApiKey.trim() ? '✓' : '—'}
+                </PillBadge>
+              </div>
+            </div>
+
+            {/* Collapsible Live Sync Log */}
+            <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
+              <button
+                type="button"
+                onClick={() => setSyncLogOpen((prev) => !prev)}
+                className="text-xs font-semibold hover:underline cursor-pointer"
+              >
+                {syncLogOpen ? '▾' : '▸'} Live Sync Log ({syncState.syncLog.length})
+              </button>
+              {syncLogOpen && (
+                <div className="overflow-x-auto rounded-xl border border-black/[0.06] dark:border-white/[0.08]">
+                  {syncState.syncLog.length === 0 ? (
+                    <p className="p-3 text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                      No sync events recorded yet.
+                    </p>
+                  ) : (
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark">
+                        <tr>
+                          <th className="px-2.5 py-1.5 font-medium">Time</th>
+                          <th className="px-2.5 py-1.5 font-medium">Action</th>
+                          <th className="px-2.5 py-1.5 font-medium">HTTP</th>
+                          <th className="px-2.5 py-1.5 font-medium">Bytes</th>
+                          <th className="px-2.5 py-1.5 font-medium">Details</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                        {syncState.syncLog.map((entry, idx) => (
+                          <tr key={`${entry.timestampMs}-${idx}`}>
+                            <td className="px-2.5 py-1.5 whitespace-nowrap tabular-nums">
+                              {new Date(entry.timestampMs).toLocaleTimeString()}
+                            </td>
+                            <td className="px-2.5 py-1.5 font-mono font-semibold">
+                              {entry.action}
+                            </td>
+                            <td className="px-2.5 py-1.5 tabular-nums">
+                              {entry.statusCode ?? '—'}
+                            </td>
+                            <td className="px-2.5 py-1.5 tabular-nums">
+                              {entry.bytes != null ? `${entry.bytes}` : '—'}
+                            </td>
+                            <td className="px-2.5 py-1.5 break-all">
+                              {entry.message}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </Card>
 
       {/* =================================================================== */}
@@ -1613,6 +1966,25 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           </div>
         </form>
       </BottomSheetOrModal>
+
+      {/* Version & Cache Footer */}
+      <Card padding="md" className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+          <span className="font-semibold text-ink-light dark:text-ink-dark">
+            Version &amp; Cache
+          </span>{' '}
+          · Build{' '}
+          <code className="font-mono text-[11px]">{__APP_BUILD_ID__}</code>
+        </div>
+        <button
+          type="button"
+          onClick={() => void forceCheckAndReloadPwa()}
+          className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          Check for Update / Force Reload
+        </button>
+      </Card>
     </div>
   );
 };

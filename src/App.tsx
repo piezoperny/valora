@@ -30,6 +30,7 @@ import type {
   Transaction,
 } from './types/models';
 import { BottomSheetOrModal, Card, PillBadge } from './components/ui';
+import { PwaUpdateBanner } from './components/ui/PwaUpdateBanner';
 import {
   QuickAddTransactionModal,
   type AddAccountPayload,
@@ -954,6 +955,7 @@ export function App() {
           </div>
         </div>
       </BottomSheetOrModal>
+      <PwaUpdateBanner />
     </div>
   );
 }
