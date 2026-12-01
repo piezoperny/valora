@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS _sync_meta (
     value TEXT NOT NULL
 );
 
--- 2. Two-Level Categories (seeded with 44 categories from mpnwt.xlsx)
+-- 2. Two-Level Categories (seeded with default categories)
 CREATE TABLE IF NOT EXISTS categories (
     id TEXT PRIMARY KEY,
     primary_name TEXT NOT NULL,

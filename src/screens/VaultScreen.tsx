@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { getDbClient } from '../db';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
-import { parseMpnwtXlsx } from '../importers/mpnwtExcelImporter';
 import {
   clearQuoteConfig,
   getQuoteConfig,
@@ -180,7 +179,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const [ioMsg, setIoMsg] = useState<string | null>(null);
   const [ioError, setIoError] = useState<string | null>(null);
   const [ioBusy, setIoBusy] = useState(false);
-  const xlsxInputRef = useRef<HTMLInputElement | null>(null);
   const dbInputRef = useRef<HTMLInputElement | null>(null);
   const encBackupInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -307,7 +305,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   };
 
   // -------------------------------------------------------------------------
-  // mpnwt.xlsx Importer
+  // Database Payload Import Helper
   // -------------------------------------------------------------------------
   const importPayloadToDb = async (payload: {
     categories: readonly Category[];
@@ -533,26 +531,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     await client.executeBatch(statements);
     await client.syncMeta.setLocalDirty(true);
     await onDataReload();
-  };
-
-  const handleImportXlsxFile = async (file: File) => {
-    setIoMsg(null);
-    setIoError(null);
-    setIoBusy(true);
-    try {
-      const buf = await file.arrayBuffer();
-      const parsed = await parseMpnwtXlsx(new Uint8Array(buf));
-      await importPayloadToDb(parsed);
-      setIoMsg(
-        `Imported ${parsed.categories.length} categories, ${parsed.transactions.length} transactions, ${parsed.accounts.length} accounts, ${parsed.etfHoldings.length} ETFs, and ${parsed.monthlySnapshots.length} monthly snapshots.`,
-      );
-    } catch (err) {
-      setIoError(
-        err instanceof Error ? err.message : 'Failed to import Excel workbook.',
-      );
-    } finally {
-      setIoBusy(false);
-    }
   };
 
   const handleDownloadRawDb = async () => {
@@ -971,7 +949,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           </h2>
         </div>
 
-        {/* Drag-and-drop mpnwt.xlsx zone */}
+        {/* Drag-and-drop valora.db zone */}
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -982,17 +960,17 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             e.preventDefault();
             setDragActive(false);
             const file = e.dataTransfer.files?.[0];
-            if (file) void handleImportXlsxFile(file);
+            if (file) void handleLoadRawDb(file);
           }}
-          onClick={() => xlsxInputRef.current?.click()}
+          onClick={() => dbInputRef.current?.click()}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
-              xlsxInputRef.current?.click();
+              dbInputRef.current?.click();
             }
           }}
-          data-testid="xlsx-dropzone"
+          data-testid="db-dropzone"
           className={[
             'rounded-2xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer',
             dragActive
@@ -1002,24 +980,13 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         >
           <Upload className="w-6 h-6 mx-auto mb-2 text-sage-mint" />
           <p className="text-sm font-medium">
-            Drop <code className="font-mono">mpnwt.xlsx</code> here or click to
-            import
+            Drop <code className="font-mono">valora.db</code> here or click to
+            load
           </p>
           <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark mt-1">
-            Idempotent UUIDv5 import — safe to re-run without creating
-            duplicates.
+            Validated with SQLite header + PRAGMA quick_check and automatic
+            rollback on error.
           </p>
-          <input
-            ref={xlsxInputRef}
-            type="file"
-            accept=".xlsx"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleImportXlsxFile(file);
-              e.target.value = '';
-            }}
-          />
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">

@@ -675,7 +675,7 @@ export const computeMonthlyCategoryRecap = buildMonthlyRecapMatrix;
 
 /**
  * Computes FIRE (Financial Independence, Retire Early) metrics matching `FIRE (IDEAL)`
- * in `mpnwt.xlsx` (`2023` rows 30–48).
+ * FIRE & Safe Withdrawal Rate calculation.
  */
 export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
   const currentNw = input.currentNw ?? input.currentNetWorth ?? 0;

@@ -19,13 +19,9 @@
   - Client-side Google Identity Services (`drive.file` scope) + Google Picker API (see [`GDRIVE_SETUP.md`](./GDRIVE_SETUP.md))
   - In-place `PATCH` updates by `fileId` to preserve Google Drive Version History + `transactions.csv` mirror
   - Automatic row-by-row `ATTACH DATABASE` merge with side-by-side Conflict Resolution modal
-- **Workbook Migration (`mpnwt.xlsx` → `valora.db`)**:
-  - **In-app drag-and-drop** importer in **Vault** (`fflate` + `DOMParser`, deterministic UUIDv5 — idempotent re-imports)
-  - **Standalone Python 3 CLI** (`scripts/migrate_mpnwt_to_sqlite.py`, zero third-party dependencies):
-    ```bash
-    python3 scripts/migrate_mpnwt_to_sqlite.py /path/to/mpnwt.xlsx ./valora.db
-    ```
-  - Formula-injection-safe `transactions.csv` export and raw `valora.db` download/load
+- **Portable Backup & Export**:
+  - Direct drag-and-drop `valora.db` load/download (with SQLite integrity check & rollback)
+  - Formula-injection-safe `transactions.csv` export
 - **Live ETF Quotes**: Optional **TwelveData** or **Finnhub** API key stored strictly in `localStorage` (never in `valora.db`), plus manual unit price override anytime.
 - **Local Security**: Optional PBKDF2-SHA256 device PIN lock, **WebAuthn** biometric unlock (Android fingerprint / Touch ID / Windows Hello), and **AES-256-GCM** passphrase-encrypted JSON backup export/import.
 
