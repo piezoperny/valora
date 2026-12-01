@@ -1,0 +1,114 @@
+import { createRepositories, type Repositories } from './repositories';
+import type { WorkerRequest, WorkerResponse } from './rpcTypes';
+import { REQUIRED_TABLES } from './schema.sql';
+import { SqliteEngine } from './sqliteEngine';
+
+interface WorkerScopeLike {
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+  onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
+}
+
+const ctx = self as unknown as WorkerScopeLike;
+
+const engine = new SqliteEngine();
+let repos: Repositories | null = null;
+
+function getRepos(): Repositories {
+  if (!repos) {
+    repos = createRepositories(engine);
+  }
+  return repos;
+}
+
+async function handleRequest(req: WorkerRequest): Promise<{ result: unknown; transfer?: Transferable[] }> {
+  switch (req.type) {
+    case 'init': {
+      const backend = await engine.init();
+      repos = createRepositories(engine);
+      return { result: { backend } };
+    }
+    case 'getStorageBackend': {
+      return { result: engine.getStorageBackend() };
+    }
+    case 'query': {
+      return { result: engine.query(req.sql, req.bind) };
+    }
+    case 'execute': {
+      const res = await engine.executeAndFlush(req.sql, req.bind);
+      return { result: res };
+    }
+    case 'executeBatch': {
+      let totalChanges = 0;
+      engine.transaction(() => {
+        for (const stmt of req.statements) {
+          const res = engine.execute(stmt.sql, stmt.bind);
+          totalChanges += res.changes;
+        }
+      });
+      await engine.flush();
+      return { result: { changes: totalChanges } };
+    }
+    case 'exportDatabaseBytes': {
+      const bytes = await engine.exportDatabaseBytes();
+      return { result: bytes, transfer: [bytes.buffer] };
+    }
+    case 'importDatabaseBytes': {
+      await engine.importDatabaseBytes(req.bytes);
+      repos = createRepositories(engine);
+      return { result: undefined };
+    }
+    case 'readRemoteTables': {
+      const allowed = new Set<string>(REQUIRED_TABLES);
+      const result = await engine.withAttachedRemoteDb(req.remoteBytes, 'remote', (db) => {
+        const out: Record<string, Record<string, unknown>[]> = {};
+        for (const table of req.tables) {
+          if (!allowed.has(table)) {
+            throw new Error(`Invalid table name: ${table}`);
+          }
+          const rows: Record<string, unknown>[] = [];
+          db.exec({
+            sql: `SELECT * FROM "remote"."${table}"`,
+            rowMode: 'object',
+            callback: (row) => {
+              rows.push(row as Record<string, unknown>);
+            },
+          });
+          out[table] = rows;
+        }
+        return out;
+      });
+      return { result };
+    }
+    case 'repoCall': {
+      const r = getRepos();
+      const repoInstance = r[req.repo] as unknown as Record<string, (...a: unknown[]) => unknown>;
+      const fn = repoInstance?.[req.method];
+      if (typeof fn !== 'function') {
+        throw new Error(`Unknown repository method: ${req.repo}.${req.method}`);
+      }
+      const res = fn.apply(repoInstance, req.args);
+      await engine.flush();
+      return { result: res };
+    }
+    case 'close': {
+      await engine.close();
+      repos = null;
+      return { result: undefined };
+    }
+  }
+}
+
+ctx.onmessage = (event: MessageEvent<WorkerRequest>) => {
+  const req = event.data;
+  void handleRequest(req)
+    .then(({ result, transfer }) => {
+      const resp: WorkerResponse = { id: req.id, ok: true, result };
+      ctx.postMessage(resp, transfer);
+    })
+    .catch((err: unknown) => {
+      const error = err instanceof Error ? err.message : String(err);
+      const errorName = err instanceof Error ? err.name : 'Error';
+      const resp: WorkerResponse = { id: req.id, ok: false, error, errorName };
+      ctx.postMessage(resp);
+    });
+};

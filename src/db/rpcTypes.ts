@@ -1,0 +1,34 @@
+import type { SqlValue } from '@sqlite.org/sqlite-wasm';
+import type { StorageBackend } from './sqliteEngine';
+
+export interface SqlStatement {
+  sql: string;
+  bind?: SqlValue[] | Record<string, SqlValue>;
+}
+
+export type RepoName =
+  | 'syncMeta'
+  | 'categories'
+  | 'transactions'
+  | 'accounts'
+  | 'holdings'
+  | 'snapshots'
+  | 'settings';
+
+export type WorkerRequestPayload =
+  | { type: 'init' }
+  | { type: 'getStorageBackend' }
+  | { type: 'query'; sql: string; bind?: SqlValue[] | Record<string, SqlValue> }
+  | { type: 'execute'; sql: string; bind?: SqlValue[] | Record<string, SqlValue> }
+  | { type: 'executeBatch'; statements: SqlStatement[] }
+  | { type: 'exportDatabaseBytes' }
+  | { type: 'importDatabaseBytes'; bytes: Uint8Array }
+  | { type: 'readRemoteTables'; remoteBytes: Uint8Array; tables: string[] }
+  | { type: 'repoCall'; repo: RepoName; method: string; args: unknown[] }
+  | { type: 'close' };
+
+export type WorkerRequest = WorkerRequestPayload & { id: number };
+
+export type WorkerResponse =
+  | { id: number; ok: true; result: unknown; backend?: StorageBackend }
+  | { id: number; ok: false; error: string; errorName?: string };

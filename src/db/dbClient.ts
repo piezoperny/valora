@@ -1,0 +1,436 @@
+import type { SqlValue } from '@sqlite.org/sqlite-wasm';
+import type {
+  Account,
+  AccountSnapshot,
+  Category,
+  EtfHolding,
+  EtfSnapshot,
+  FinancialSetting,
+  MonthlySnapshot,
+  SyncMetaKey,
+  Transaction,
+} from '../types/models';
+import {
+  createRepositories,
+  type CreateAccountInput,
+  type CreateCategoryInput,
+  type CreateHoldingInput,
+  type CreateTransactionInput,
+  type Repositories,
+  type TransactionFilter,
+  type UpdateAccountInput,
+  type UpdateCategoryInput,
+  type UpdateHoldingInput,
+  type UpdateTransactionInput,
+  type UpsertMonthlySnapshotInput,
+} from './repositories';
+import type {
+  RepoName,
+  SqlStatement,
+  WorkerRequest,
+  WorkerRequestPayload,
+  WorkerResponse,
+} from './rpcTypes';
+import { REQUIRED_TABLES } from './schema.sql';
+import {
+  DatabaseIntegrityError,
+  OpfsTabLockError,
+  SqliteEngine,
+  type StorageBackend,
+} from './sqliteEngine';
+
+type PendingRequest = {
+  resolve: (value: unknown) => void;
+  reject: (reason: unknown) => void;
+};
+
+export type DbMutationListener = () => void;
+
+export class ValoraDbClient {
+  private worker: Worker | null = null;
+  private directEngine: SqliteEngine | null = null;
+  private directRepos: Repositories | null = null;
+  private nextId = 1;
+  private pending = new Map<number, PendingRequest>();
+  private initPromise: Promise<StorageBackend> | null = null;
+  private mutationListeners = new Set<DbMutationListener>();
+
+  constructor(options: { engine?: SqliteEngine } = {}) {
+    if (options.engine) {
+      this.directEngine = options.engine;
+    }
+  }
+
+  onMutate(listener: DbMutationListener): () => void {
+    this.mutationListeners.add(listener);
+    return () => {
+      this.mutationListeners.delete(listener);
+    };
+  }
+
+  private emitMutate(): void {
+    for (const listener of this.mutationListeners) {
+      try {
+        listener();
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
+  async init(): Promise<StorageBackend> {
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+    this.initPromise = this.doInit();
+    return this.initPromise;
+  }
+
+  private async doInit(): Promise<StorageBackend> {
+    if (this.directEngine) {
+      const backend = await this.directEngine.init();
+      this.directRepos = createRepositories(this.directEngine);
+      return backend;
+    }
+
+    if (typeof Worker === 'undefined') {
+      this.directEngine = new SqliteEngine({ storageMode: 'memory' });
+      const backend = await this.directEngine.init();
+      this.directRepos = createRepositories(this.directEngine);
+      return backend;
+    }
+
+    this.worker = new Worker(new URL('./sqliteWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+
+    this.worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      const resp = event.data;
+      const entry = this.pending.get(resp.id);
+      if (!entry) return;
+      this.pending.delete(resp.id);
+      if (resp.ok) {
+        entry.resolve(resp.result);
+      } else {
+        if (resp.errorName === 'DatabaseIntegrityError') {
+          entry.reject(new DatabaseIntegrityError(resp.error));
+        } else if (resp.errorName === 'OpfsTabLockError') {
+          entry.reject(new OpfsTabLockError(resp.error));
+        } else {
+          entry.reject(new Error(resp.error));
+        }
+      }
+    };
+
+    this.worker.onerror = (err) => {
+      const error = new Error(err.message || 'SQLite Worker error');
+      for (const [, entry] of this.pending) {
+        entry.reject(error);
+      }
+      this.pending.clear();
+    };
+
+    const res = (await this.sendWorkerRequest({ type: 'init' })) as { backend: StorageBackend };
+    return res.backend;
+  }
+
+  private sendWorkerRequest(
+    req: WorkerRequestPayload,
+    transfer?: Transferable[],
+  ): Promise<unknown> {
+    if (!this.worker) {
+      return Promise.reject(new Error('SQLite Worker is not initialized'));
+    }
+    const id = this.nextId++;
+    const fullReq = { ...req, id } as WorkerRequest;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      if (transfer && transfer.length > 0) {
+        this.worker!.postMessage(fullReq, transfer);
+      } else {
+        this.worker!.postMessage(fullReq);
+      }
+    });
+  }
+
+  private async callRepo<T>(repo: RepoName, method: string, args: unknown[] = []): Promise<T> {
+    await this.init();
+    if (this.directRepos && this.directEngine) {
+      const instance = this.directRepos[repo] as unknown as Record<
+        string,
+        (...a: unknown[]) => unknown
+      >;
+      const result = instance[method].apply(instance, args) as T;
+      await this.directEngine.flush();
+      if (
+        method.startsWith('create') ||
+        method.startsWith('update') ||
+        method.startsWith('upsert') ||
+        method.startsWith('softDelete') ||
+        method === 'set'
+      ) {
+        this.emitMutate();
+      }
+      return result;
+    }
+
+    const result = (await this.sendWorkerRequest({
+      type: 'repoCall',
+      repo,
+      method,
+      args,
+    })) as T;
+
+    if (
+      method.startsWith('create') ||
+      method.startsWith('update') ||
+      method.startsWith('upsert') ||
+      method.startsWith('softDelete') ||
+      method === 'set'
+    ) {
+      this.emitMutate();
+    }
+    return result;
+  }
+
+  async getStorageBackend(): Promise<StorageBackend> {
+    await this.init();
+    if (this.directEngine) {
+      return this.directEngine.getStorageBackend();
+    }
+    return (await this.sendWorkerRequest({ type: 'getStorageBackend' })) as StorageBackend;
+  }
+
+  async query<T extends Record<string, SqlValue> = Record<string, SqlValue>>(
+    sql: string,
+    bind?: SqlValue[] | Record<string, SqlValue>,
+  ): Promise<T[]> {
+    await this.init();
+    if (this.directEngine) {
+      return this.directEngine.query<T>(sql, bind);
+    }
+    return (await this.sendWorkerRequest({ type: 'query', sql, bind })) as T[];
+  }
+
+  async execute(
+    sql: string,
+    bind?: SqlValue[] | Record<string, SqlValue>,
+  ): Promise<{ changes: number }> {
+    await this.init();
+    if (this.directEngine) {
+      const res = await this.directEngine.executeAndFlush(sql, bind);
+      this.emitMutate();
+      return res;
+    }
+    const res = (await this.sendWorkerRequest({ type: 'execute', sql, bind })) as {
+      changes: number;
+    };
+    this.emitMutate();
+    return res;
+  }
+
+  async executeBatch(statements: SqlStatement[]): Promise<{ changes: number }> {
+    await this.init();
+    if (this.directEngine) {
+      let totalChanges = 0;
+      this.directEngine.transaction(() => {
+        for (const stmt of statements) {
+          totalChanges += this.directEngine!.execute(stmt.sql, stmt.bind).changes;
+        }
+      });
+      await this.directEngine.flush();
+      this.emitMutate();
+      return { changes: totalChanges };
+    }
+    const res = (await this.sendWorkerRequest({
+      type: 'executeBatch',
+      statements,
+    })) as { changes: number };
+    this.emitMutate();
+    return res;
+  }
+
+  async exportDatabaseBytes(): Promise<Uint8Array> {
+    await this.init();
+    if (this.directEngine) {
+      return this.directEngine.exportDatabaseBytes();
+    }
+    return (await this.sendWorkerRequest({ type: 'exportDatabaseBytes' })) as Uint8Array;
+  }
+
+  async importDatabaseBytes(bytes: Uint8Array): Promise<void> {
+    await this.init();
+    if (this.directEngine) {
+      await this.directEngine.importDatabaseBytes(bytes);
+      this.directRepos = createRepositories(this.directEngine);
+      this.emitMutate();
+      return;
+    }
+    const copy = new Uint8Array(bytes);
+    await this.sendWorkerRequest({ type: 'importDatabaseBytes', bytes: copy }, [copy.buffer]);
+    this.emitMutate();
+  }
+
+  async readRemoteTables(
+    remoteBytes: Uint8Array,
+    tables: string[] = [...REQUIRED_TABLES],
+  ): Promise<Record<string, Record<string, unknown>[]>> {
+    await this.init();
+    if (this.directEngine) {
+      const allowed = new Set<string>(REQUIRED_TABLES);
+      return this.directEngine.withAttachedRemoteDb(remoteBytes, 'remote', (db) => {
+        const out: Record<string, Record<string, unknown>[]> = {};
+        for (const table of tables) {
+          if (!allowed.has(table)) {
+            throw new Error(`Invalid table name: ${table}`);
+          }
+          const rows: Record<string, unknown>[] = [];
+          db.exec({
+            sql: `SELECT * FROM "remote"."${table}"`,
+            rowMode: 'object',
+            callback: (row) => {
+              rows.push(row as Record<string, unknown>);
+            },
+          });
+          out[table] = rows;
+        }
+        return out;
+      });
+    }
+    const copy = new Uint8Array(remoteBytes);
+    return (await this.sendWorkerRequest(
+      { type: 'readRemoteTables', remoteBytes: copy, tables },
+      [copy.buffer],
+    )) as Record<string, Record<string, unknown>[]>;
+  }
+
+  async close(): Promise<void> {
+    if (this.directEngine) {
+      await this.directEngine.close();
+      this.directRepos = null;
+    } else if (this.worker) {
+      await this.sendWorkerRequest({ type: 'close' });
+      this.worker.terminate();
+      this.worker = null;
+    }
+    this.initPromise = null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Typed Repository Proxies
+  // -------------------------------------------------------------------------
+
+  readonly syncMeta = {
+    get: (key: SyncMetaKey | string) => this.callRepo<string | null>('syncMeta', 'get', [key]),
+    set: (key: SyncMetaKey | string, value: string) =>
+      this.callRepo<void>('syncMeta', 'set', [key, value]),
+    getAll: () => this.callRepo<Record<string, string>>('syncMeta', 'getAll', []),
+    isLocalDirty: () => this.callRepo<boolean>('syncMeta', 'isLocalDirty', []),
+    setLocalDirty: (dirty: boolean) =>
+      this.callRepo<void>('syncMeta', 'setLocalDirty', [dirty]),
+  };
+
+  readonly categories = {
+    list: (opts?: { includeArchived?: boolean; includeDeleted?: boolean }) =>
+      this.callRepo<Category[]>('categories', 'list', [opts]),
+    getById: (id: string) => this.callRepo<Category | null>('categories', 'getById', [id]),
+    create: (input: CreateCategoryInput) =>
+      this.callRepo<Category>('categories', 'create', [input]),
+    update: (id: string, patch: UpdateCategoryInput) =>
+      this.callRepo<Category | null>('categories', 'update', [id, patch]),
+    softDelete: (id: string) => this.callRepo<boolean>('categories', 'softDelete', [id]),
+  };
+
+  readonly transactions = {
+    list: (filter?: TransactionFilter) =>
+      this.callRepo<Transaction[]>('transactions', 'list', [filter]),
+    getById: (id: string) => this.callRepo<Transaction | null>('transactions', 'getById', [id]),
+    create: (input: CreateTransactionInput) =>
+      this.callRepo<Transaction>('transactions', 'create', [input]),
+    update: (id: string, patch: UpdateTransactionInput) =>
+      this.callRepo<Transaction | null>('transactions', 'update', [id, patch]),
+    softDelete: (id: string) => this.callRepo<boolean>('transactions', 'softDelete', [id]),
+  };
+
+  readonly accounts = {
+    list: (opts?: { includeArchived?: boolean; includeDeleted?: boolean }) =>
+      this.callRepo<Account[]>('accounts', 'list', [opts]),
+    getById: (id: string) => this.callRepo<Account | null>('accounts', 'getById', [id]),
+    create: (input: CreateAccountInput) => this.callRepo<Account>('accounts', 'create', [input]),
+    update: (id: string, patch: UpdateAccountInput) =>
+      this.callRepo<Account | null>('accounts', 'update', [id, patch]),
+    softDelete: (id: string) => this.callRepo<boolean>('accounts', 'softDelete', [id]),
+  };
+
+  readonly holdings = {
+    list: (opts?: { includeArchived?: boolean; includeDeleted?: boolean }) =>
+      this.callRepo<EtfHolding[]>('holdings', 'list', [opts]),
+    getById: (id: string) => this.callRepo<EtfHolding | null>('holdings', 'getById', [id]),
+    create: (input: CreateHoldingInput) =>
+      this.callRepo<EtfHolding>('holdings', 'create', [input]),
+    update: (id: string, patch: UpdateHoldingInput) =>
+      this.callRepo<EtfHolding | null>('holdings', 'update', [id, patch]),
+    softDelete: (id: string) => this.callRepo<boolean>('holdings', 'softDelete', [id]),
+  };
+
+  readonly snapshots = {
+    listMonthly: (opts?: { includeDeleted?: boolean }) =>
+      this.callRepo<MonthlySnapshot[]>('snapshots', 'listMonthly', [opts]),
+    getMonthly: (yearMonth: string) =>
+      this.callRepo<MonthlySnapshot | null>('snapshots', 'getMonthly', [yearMonth]),
+    listAccountSnapshots: (yearMonth?: string) =>
+      this.callRepo<AccountSnapshot[]>('snapshots', 'listAccountSnapshots', [yearMonth]),
+    listEtfSnapshots: (yearMonth?: string) =>
+      this.callRepo<EtfSnapshot[]>('snapshots', 'listEtfSnapshots', [yearMonth]),
+    recomputeMonthlyTotals: (yearMonth: string) =>
+      this.callRepo<MonthlySnapshot | null>('snapshots', 'recomputeMonthlyTotals', [yearMonth]),
+    upsertMonthly: (input: UpsertMonthlySnapshotInput) =>
+      this.callRepo<MonthlySnapshot>('snapshots', 'upsertMonthly', [input]),
+    upsertAccountSnapshot: (yearMonth: string, accountId: string, balance: number) =>
+      this.callRepo<AccountSnapshot>('snapshots', 'upsertAccountSnapshot', [
+        yearMonth,
+        accountId,
+        balance,
+      ]),
+    softDeleteAccountSnapshot: (yearMonth: string, accountId: string) =>
+      this.callRepo<boolean>('snapshots', 'softDeleteAccountSnapshot', [yearMonth, accountId]),
+    upsertEtfSnapshot: (
+      yearMonth: string,
+      holdingId: string,
+      shares: number,
+      unitPrice: number,
+      totalValue?: number,
+    ) =>
+      this.callRepo<EtfSnapshot>('snapshots', 'upsertEtfSnapshot', [
+        yearMonth,
+        holdingId,
+        shares,
+        unitPrice,
+        totalValue,
+      ]),
+    softDeleteEtfSnapshot: (yearMonth: string, holdingId: string) =>
+      this.callRepo<boolean>('snapshots', 'softDeleteEtfSnapshot', [yearMonth, holdingId]),
+    softDeleteMonthly: (yearMonth: string) =>
+      this.callRepo<boolean>('snapshots', 'softDeleteMonthly', [yearMonth]),
+  };
+
+  readonly settings = {
+    get: (key: string) => this.callRepo<string | null>('settings', 'get', [key]),
+    getAll: () => this.callRepo<Record<string, string>>('settings', 'getAll', []),
+    set: (key: string, value: string) =>
+      this.callRepo<FinancialSetting>('settings', 'set', [key, value]),
+  };
+}
+
+let sharedClient: ValoraDbClient | null = null;
+
+export function getDbClient(): ValoraDbClient {
+  if (!sharedClient) {
+    sharedClient = new ValoraDbClient();
+  }
+  return sharedClient;
+}
+
+export function createDirectDbClient(engine?: SqliteEngine): ValoraDbClient {
+  return new ValoraDbClient({ engine: engine ?? new SqliteEngine({ storageMode: 'memory' }) });
+}

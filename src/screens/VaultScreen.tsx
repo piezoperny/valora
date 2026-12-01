@@ -1,0 +1,1537 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  CheckCircle2,
+  Cloud,
+  Download,
+  FileSpreadsheet,
+  Fingerprint,
+  FolderOpen,
+  KeyRound,
+  Lock,
+  Plus,
+  RefreshCw,
+  Shield,
+  TrendingUp,
+  Upload,
+} from 'lucide-react';
+import { getDbClient } from '../db';
+import { exportTransactionsToCsv } from '../importers/csvExporter';
+import { parseMpnwtXlsx } from '../importers/mpnwtExcelImporter';
+import {
+  clearQuoteConfig,
+  getQuoteConfig,
+  saveQuoteConfig,
+  type QuoteProvider,
+} from '../market/quoteFetcher';
+import {
+  decryptBackupJson,
+  encryptBackupJson,
+} from '../security/encryptedBackup';
+import {
+  clearPinHash,
+  hashPin,
+  isPinEnabled,
+  savePinHash,
+} from '../security/pinLock';
+import {
+  clearWebAuthnCredential,
+  getStoredCredentialId,
+  isPlatformAuthenticatorAvailable,
+  registerBiometricLock,
+} from '../security/webAuthn';
+import type { SyncState } from '../sync';
+import type {
+  Account,
+  AccountSnapshot,
+  Category,
+  EtfHolding,
+  EtfSnapshot,
+  FinancialSetting,
+  MonthlySnapshot,
+  Transaction,
+} from '../types/models';
+import type { StorageBackend } from '../db';
+import {
+  BottomSheetOrModal,
+  Card,
+  PillBadge,
+  SegmentedControl,
+} from '../components/ui';
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+const GDRIVE_CLIENT_ID_KEY = 'valora_gdrive_client_id';
+const GDRIVE_PICKER_KEY = 'valora_gdrive_picker_key';
+const AUTO_SYNC_KEY = 'valora_auto_sync';
+
+export interface VaultScreenProps {
+  storageBackend: StorageBackend | null;
+  theme: ThemeMode;
+  onThemeChange: (mode: ThemeMode) => void;
+  settings: Record<string, string>;
+  onSaveSetting: (key: string, value: string) => Promise<void>;
+  categories: readonly Category[];
+  accounts: readonly Account[];
+  holdings: readonly EtfHolding[];
+  transactions: readonly Transaction[];
+  monthlySnapshots: readonly MonthlySnapshot[];
+  accountSnapshots: readonly AccountSnapshot[];
+  etfSnapshots: readonly EtfSnapshot[];
+  syncState: SyncState;
+  onConnectDrive: (clientId: string) => Promise<void>;
+  onPickDriveFile: (apiKey?: string) => Promise<void>;
+  onSyncNow: () => Promise<void>;
+  onOpenConflicts: () => void;
+  onRefreshQuotes: () => Promise<void>;
+  onLockApp: () => void;
+  onDataReload: () => Promise<void>;
+}
+
+interface BackupBundle {
+  version: 1;
+  exportedAt: string;
+  categories: readonly Category[];
+  accounts: readonly Account[];
+  etfHoldings: readonly EtfHolding[];
+  monthlySnapshots: readonly MonthlySnapshot[];
+  accountSnapshots: readonly AccountSnapshot[];
+  etfSnapshots: readonly EtfSnapshot[];
+  transactions: readonly Transaction[];
+  settings: Record<string, string>;
+}
+
+function triggerDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export const VaultScreen: React.FC<VaultScreenProps> = ({
+  storageBackend,
+  theme,
+  onThemeChange,
+  settings,
+  onSaveSetting,
+  categories,
+  accounts,
+  holdings,
+  transactions,
+  monthlySnapshots,
+  accountSnapshots,
+  etfSnapshots,
+  syncState,
+  onConnectDrive,
+  onPickDriveFile,
+  onSyncNow,
+  onOpenConflicts,
+  onRefreshQuotes,
+  onLockApp,
+  onDataReload,
+}) => {
+  // Google Drive state (localStorage only)
+  const [driveClientId, setDriveClientId] = useState<string>(() => {
+    try {
+      return (
+        localStorage.getItem(GDRIVE_CLIENT_ID_KEY) ||
+        (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ||
+        ''
+      );
+    } catch {
+      return '';
+    }
+  });
+  const [pickerApiKey, setPickerApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(GDRIVE_PICKER_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [autoSync, setAutoSync] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(AUTO_SYNC_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [driveStatusMsg, setDriveStatusMsg] = useState<string | null>(null);
+  const [driveBusy, setDriveBusy] = useState(false);
+
+  // Quotes state (localStorage only)
+  const initialQuoteConfig = useMemo(() => getQuoteConfig(), []);
+  const [quoteProvider, setQuoteProvider] = useState<QuoteProvider>(
+    initialQuoteConfig.provider,
+  );
+  const [quoteApiKey, setQuoteApiKey] = useState<string>(
+    initialQuoteConfig.apiKey,
+  );
+  const [quoteMsg, setQuoteMsg] = useState<string | null>(null);
+  const [quoteBusy, setQuoteBusy] = useState(false);
+
+  // Importer / Backup state
+  const [dragActive, setDragActive] = useState(false);
+  const [ioMsg, setIoMsg] = useState<string | null>(null);
+  const [ioError, setIoError] = useState<string | null>(null);
+  const [ioBusy, setIoBusy] = useState(false);
+  const xlsxInputRef = useRef<HTMLInputElement | null>(null);
+  const dbInputRef = useRef<HTMLInputElement | null>(null);
+  const encBackupInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Encrypted backup modal
+  const [backupModalMode, setBackupModalMode] = useState<
+    'export' | 'import' | null
+  >(null);
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [pendingEncryptedText, setPendingEncryptedText] = useState<string | null>(
+    null,
+  );
+
+  // Security (PIN & WebAuthn)
+  const [pinConfigured, setPinConfigured] = useState<boolean>(() =>
+    isPinEnabled(),
+  );
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [pinMsg, setPinMsg] = useState<string | null>(null);
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricEnabled, setBiometricEnabled] = useState<boolean>(() =>
+    Boolean(getStoredCredentialId()),
+  );
+
+  // Currency
+  const [currencyInput, setCurrencyInput] = useState(
+    settings.currency_symbol || '€',
+  );
+
+  // Manage Entities tab
+  const [manageTab, setManageTab] = useState<'etfs' | 'accounts' | 'categories'>(
+    'etfs',
+  );
+  const [newCatPrimary, setNewCatPrimary] = useState('');
+  const [newCatSecondary, setNewCatSecondary] = useState('');
+  const [newCatType, setNewCatType] = useState<'expense' | 'income'>('expense');
+  const [priceEdits, setPriceEdits] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setCurrencyInput(settings.currency_symbol || '€');
+  }, [settings.currency_symbol]);
+
+  useEffect(() => {
+    void isPlatformAuthenticatorAvailable().then(setBiometricAvailable);
+  }, []);
+
+  // -------------------------------------------------------------------------
+  // Google Drive handlers
+  // -------------------------------------------------------------------------
+  const handleSaveDriveConfig = (clientId: string, apiKey: string) => {
+    try {
+      if (clientId.trim()) {
+        localStorage.setItem(GDRIVE_CLIENT_ID_KEY, clientId.trim());
+      } else {
+        localStorage.removeItem(GDRIVE_CLIENT_ID_KEY);
+      }
+      if (apiKey.trim()) {
+        localStorage.setItem(GDRIVE_PICKER_KEY, apiKey.trim());
+      } else {
+        localStorage.removeItem(GDRIVE_PICKER_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleConnectDrive = async () => {
+    setDriveStatusMsg(null);
+    if (!driveClientId.trim()) {
+      setDriveStatusMsg('Enter your Google OAuth Web Client ID first.');
+      return;
+    }
+    handleSaveDriveConfig(driveClientId, pickerApiKey);
+    setDriveBusy(true);
+    try {
+      await onConnectDrive(driveClientId.trim());
+      setDriveStatusMsg('Connected to Google Drive.');
+    } catch (err) {
+      setDriveStatusMsg(
+        err instanceof Error ? err.message : 'Failed to connect to Google Drive.',
+      );
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handlePickFile = async () => {
+    setDriveStatusMsg(null);
+    handleSaveDriveConfig(driveClientId, pickerApiKey);
+    setDriveBusy(true);
+    try {
+      await onPickDriveFile(pickerApiKey.trim() || undefined);
+      setDriveStatusMsg('Linked Drive file.');
+    } catch (err) {
+      setDriveStatusMsg(
+        err instanceof Error ? err.message : 'Failed to pick Drive file.',
+      );
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setDriveStatusMsg(null);
+    setDriveBusy(true);
+    try {
+      await onSyncNow();
+      setDriveStatusMsg('Sync completed.');
+    } catch (err) {
+      setDriveStatusMsg(err instanceof Error ? err.message : 'Sync failed.');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const toggleAutoSync = () => {
+    const next = !autoSync;
+    setAutoSync(next);
+    try {
+      localStorage.setItem(AUTO_SYNC_KEY, next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // mpnwt.xlsx Importer
+  // -------------------------------------------------------------------------
+  const importPayloadToDb = async (payload: {
+    categories: readonly Category[];
+    accounts: readonly Account[];
+    etfHoldings: readonly EtfHolding[];
+    monthlySnapshots: readonly MonthlySnapshot[];
+    accountSnapshots: readonly AccountSnapshot[];
+    etfSnapshots: readonly EtfSnapshot[];
+    transactions: readonly Transaction[];
+    financialSettings: readonly FinancialSetting[];
+  }) => {
+    const client = getDbClient();
+    const statements: { sql: string; bind: (string | number | null)[] }[] = [];
+
+    for (const c of payload.categories) {
+      statements.push({
+        sql: `INSERT INTO categories (id, primary_name, secondary_name, type, icon_key, color_hex, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                primary_name=excluded.primary_name,
+                secondary_name=excluded.secondary_name,
+                type=excluded.type,
+                icon_key=excluded.icon_key,
+                color_hex=excluded.color_hex,
+                sort_order=excluded.sort_order,
+                is_archived=excluded.is_archived,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          c.id,
+          c.primary_name,
+          c.secondary_name,
+          c.type,
+          c.icon_key,
+          c.color_hex,
+          c.sort_order,
+          c.is_archived,
+          c.updated_at_ms,
+          c.deleted_at_ms,
+        ],
+      });
+    }
+
+    for (const a of payload.accounts) {
+      statements.push({
+        sql: `INSERT INTO accounts (id, name, group_type, country_code, currency, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                name=excluded.name,
+                group_type=excluded.group_type,
+                country_code=excluded.country_code,
+                currency=excluded.currency,
+                sort_order=excluded.sort_order,
+                is_archived=excluded.is_archived,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          a.id,
+          a.name,
+          a.group_type,
+          a.country_code,
+          a.currency,
+          a.sort_order,
+          a.is_archived,
+          a.updated_at_ms,
+          a.deleted_at_ms,
+        ],
+      });
+    }
+
+    for (const e of payload.etfHoldings) {
+      statements.push({
+        sql: `INSERT INTO etf_holdings (id, symbol, quote_ticker, exchange_label, name, current_shares, last_unit_price, last_price_updated_at, ytd_start_price, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                symbol=excluded.symbol,
+                quote_ticker=excluded.quote_ticker,
+                exchange_label=excluded.exchange_label,
+                name=excluded.name,
+                current_shares=excluded.current_shares,
+                last_unit_price=excluded.last_unit_price,
+                last_price_updated_at=excluded.last_price_updated_at,
+                ytd_start_price=excluded.ytd_start_price,
+                sort_order=excluded.sort_order,
+                is_archived=excluded.is_archived,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          e.id,
+          e.symbol,
+          e.quote_ticker,
+          e.exchange_label,
+          e.name,
+          e.current_shares,
+          e.last_unit_price,
+          e.last_price_updated_at,
+          e.ytd_start_price,
+          e.sort_order,
+          e.is_archived,
+          e.updated_at_ms,
+          e.deleted_at_ms,
+        ],
+      });
+    }
+
+    for (const m of payload.monthlySnapshots) {
+      statements.push({
+        sql: `INSERT INTO monthly_snapshots (id, year_month, total_liquidity, total_stocks, total_net_worth, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                year_month=excluded.year_month,
+                total_liquidity=excluded.total_liquidity,
+                total_stocks=excluded.total_stocks,
+                total_net_worth=excluded.total_net_worth,
+                override_income=excluded.override_income,
+                override_expenses=excluded.override_expenses,
+                notes=excluded.notes,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          m.id,
+          m.year_month,
+          m.total_liquidity,
+          m.total_stocks,
+          m.total_net_worth,
+          m.override_income,
+          m.override_expenses,
+          m.notes,
+          m.updated_at_ms,
+          m.deleted_at_ms,
+        ],
+      });
+    }
+
+    for (const as of payload.accountSnapshots) {
+      statements.push({
+        sql: `INSERT INTO account_snapshots (id, year_month, account_id, balance, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                year_month=excluded.year_month,
+                account_id=excluded.account_id,
+                balance=excluded.balance,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          as.id,
+          as.year_month,
+          as.account_id,
+          as.balance,
+          as.updated_at_ms,
+          as.deleted_at_ms,
+        ],
+      });
+    }
+
+    for (const es of payload.etfSnapshots) {
+      statements.push({
+        sql: `INSERT INTO etf_snapshots (id, year_month, holding_id, shares, unit_price, total_value, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                year_month=excluded.year_month,
+                holding_id=excluded.holding_id,
+                shares=excluded.shares,
+                unit_price=excluded.unit_price,
+                total_value=excluded.total_value,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          es.id,
+          es.year_month,
+          es.holding_id,
+          es.shares,
+          es.unit_price,
+          es.total_value,
+          es.updated_at_ms,
+          es.deleted_at_ms,
+        ],
+      });
+    }
+
+    for (const t of payload.transactions) {
+      statements.push({
+        sql: `INSERT INTO transactions (id, date, type, amount, category_id, primary_category, secondary_category, notes, created_at_ms, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                date=excluded.date,
+                type=excluded.type,
+                amount=excluded.amount,
+                category_id=excluded.category_id,
+                primary_category=excluded.primary_category,
+                secondary_category=excluded.secondary_category,
+                notes=excluded.notes,
+                created_at_ms=excluded.created_at_ms,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          t.id,
+          t.date,
+          t.type,
+          t.amount,
+          t.category_id,
+          t.primary_category,
+          t.secondary_category,
+          t.notes,
+          t.created_at_ms,
+          t.updated_at_ms,
+          t.deleted_at_ms,
+        ],
+      });
+    }
+
+    for (const s of payload.financialSettings) {
+      statements.push({
+        sql: `INSERT INTO financial_settings (key, value, updated_at_ms)
+              VALUES (?, ?, ?)
+              ON CONFLICT(key) DO UPDATE SET
+                value=excluded.value,
+                updated_at_ms=excluded.updated_at_ms`,
+        bind: [s.key, s.value, s.updated_at_ms],
+      });
+    }
+
+    await client.executeBatch(statements);
+    await client.syncMeta.setLocalDirty(true);
+    await onDataReload();
+  };
+
+  const handleImportXlsxFile = async (file: File) => {
+    setIoMsg(null);
+    setIoError(null);
+    setIoBusy(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const parsed = await parseMpnwtXlsx(new Uint8Array(buf));
+      await importPayloadToDb(parsed);
+      setIoMsg(
+        `Imported ${parsed.categories.length} categories, ${parsed.transactions.length} transactions, ${parsed.accounts.length} accounts, ${parsed.etfHoldings.length} ETFs, and ${parsed.monthlySnapshots.length} monthly snapshots.`,
+      );
+    } catch (err) {
+      setIoError(
+        err instanceof Error ? err.message : 'Failed to import Excel workbook.',
+      );
+    } finally {
+      setIoBusy(false);
+    }
+  };
+
+  const handleDownloadRawDb = async () => {
+    setIoMsg(null);
+    setIoError(null);
+    try {
+      const bytes = await getDbClient().exportDatabaseBytes();
+      const copy = new Uint8Array(bytes);
+      triggerDownload(
+        new Blob([copy], { type: 'application/x-sqlite3' }),
+        'valora.db',
+      );
+      setIoMsg('Downloaded valora.db.');
+    } catch (err) {
+      setIoError(
+        err instanceof Error ? err.message : 'Failed to export valora.db.',
+      );
+    }
+  };
+
+  const handleLoadRawDb = async (file: File) => {
+    setIoMsg(null);
+    setIoError(null);
+    setIoBusy(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      await getDbClient().importDatabaseBytes(bytes);
+      await onDataReload();
+      setIoMsg('Loaded valora.db successfully.');
+    } catch (err) {
+      setIoError(
+        err instanceof Error
+          ? err.message
+          : 'Invalid SQLite database file (rolled back safely).',
+      );
+    } finally {
+      setIoBusy(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    setIoMsg(null);
+    setIoError(null);
+    const csv = exportTransactionsToCsv([...transactions]);
+    triggerDownload(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+      'transactions.csv',
+    );
+    setIoMsg(`Exported ${transactions.length} transactions to transactions.csv.`);
+  };
+
+  const handleEncryptedBackupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIoMsg(null);
+    setIoError(null);
+    if (!backupPassphrase) {
+      setIoError('Passphrase is required.');
+      return;
+    }
+
+    setIoBusy(true);
+    try {
+      if (backupModalMode === 'export') {
+        const bundle: BackupBundle = {
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          categories,
+          accounts,
+          etfHoldings: holdings,
+          monthlySnapshots,
+          accountSnapshots,
+          etfSnapshots,
+          transactions,
+          settings,
+        };
+        const envelope = await encryptBackupJson(bundle, backupPassphrase);
+        triggerDownload(
+          new Blob([JSON.stringify(envelope, null, 2)], {
+            type: 'application/json',
+          }),
+          `valora-backup-${new Date().toISOString().slice(0, 10)}.enc.json`,
+        );
+        setIoMsg('Exported AES-256-GCM encrypted backup.');
+      } else if (backupModalMode === 'import' && pendingEncryptedText) {
+        const bundle = await decryptBackupJson<BackupBundle>(
+          pendingEncryptedText,
+          backupPassphrase,
+        );
+        const now = Date.now();
+        const financialSettings: FinancialSetting[] = Object.entries(
+          bundle.settings ?? {},
+        ).map(([key, value]) => ({
+          key,
+          value,
+          updated_at_ms: now,
+        }));
+        await importPayloadToDb({
+          categories: bundle.categories ?? [],
+          accounts: bundle.accounts ?? [],
+          etfHoldings: bundle.etfHoldings ?? [],
+          monthlySnapshots: bundle.monthlySnapshots ?? [],
+          accountSnapshots: bundle.accountSnapshots ?? [],
+          etfSnapshots: bundle.etfSnapshots ?? [],
+          transactions: bundle.transactions ?? [],
+          financialSettings,
+        });
+        setIoMsg('Restored AES-256-GCM encrypted backup.');
+      }
+      setBackupModalMode(null);
+      setBackupPassphrase('');
+      setPendingEncryptedText(null);
+    } catch (err) {
+      setIoError(
+        err instanceof Error ? err.message : 'Encrypted backup operation failed.',
+      );
+    } finally {
+      setIoBusy(false);
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Quotes config
+  // -------------------------------------------------------------------------
+  const handleSaveQuoteSettings = async (refreshAfter = false) => {
+    setQuoteMsg(null);
+    saveQuoteConfig({ provider: quoteProvider, apiKey: quoteApiKey });
+    if (refreshAfter) {
+      setQuoteBusy(true);
+      try {
+        await onRefreshQuotes();
+        setQuoteMsg('Quotes refreshed.');
+      } catch (err) {
+        setQuoteMsg(
+          err instanceof Error ? err.message : 'Failed to refresh quotes.',
+        );
+      } finally {
+        setQuoteBusy(false);
+      }
+    } else {
+      setQuoteMsg('Quote API settings saved locally.');
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Security (PIN & WebAuthn)
+  // -------------------------------------------------------------------------
+  const handleSavePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinMsg(null);
+    if (newPin.length < 4) {
+      setPinMsg('PIN must be at least 4 digits/characters.');
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setPinMsg('PIN entries do not match.');
+      return;
+    }
+    try {
+      const hash = await hashPin(newPin);
+      savePinHash(hash);
+      setPinConfigured(true);
+      setNewPin('');
+      setConfirmPin('');
+      setPinMsg('Device PIN lock enabled (stored locally only).');
+    } catch (err) {
+      setPinMsg(err instanceof Error ? err.message : 'Failed to save PIN.');
+    }
+  };
+
+  const handleDisablePin = () => {
+    clearPinHash();
+    clearWebAuthnCredential();
+    setPinConfigured(false);
+    setBiometricEnabled(false);
+    setPinMsg('PIN & biometric lock disabled.');
+  };
+
+  const handleToggleBiometric = async () => {
+    setPinMsg(null);
+    if (biometricEnabled) {
+      clearWebAuthnCredential();
+      setBiometricEnabled(false);
+      setPinMsg('Biometric unlock removed.');
+      return;
+    }
+    try {
+      await registerBiometricLock();
+      setBiometricEnabled(true);
+      setPinMsg('Biometric unlock registered.');
+    } catch (err) {
+      setPinMsg(
+        err instanceof Error
+          ? err.message
+          : 'Biometric registration cancelled or unavailable.',
+      );
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Manage Entities handlers
+  // -------------------------------------------------------------------------
+  const handleSaveEtfPrice = async (holding: EtfHolding) => {
+    const raw = priceEdits[holding.id];
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    await getDbClient().holdings.update(holding.id, {
+      last_unit_price: parsed,
+      last_price_updated_at: new Date().toISOString().slice(0, 10),
+    });
+    setPriceEdits((prev) => {
+      const next = { ...prev };
+      delete next[holding.id];
+      return next;
+    });
+  };
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatPrimary.trim() || !newCatSecondary.trim()) return;
+    await getDbClient().categories.create({
+      primary_name: newCatPrimary.trim().toLowerCase(),
+      secondary_name: newCatSecondary.trim().toLowerCase(),
+      type: newCatType,
+      sort_order: categories.length,
+    });
+    setNewCatPrimary('');
+    setNewCatSecondary('');
+  };
+
+  const syncStatusBadge = () => {
+    switch (syncState.status) {
+      case 'SYNCED':
+        return (
+          <PillBadge variant="mint" icon={<CheckCircle2 className="w-3 h-3" />}>
+            Synced
+          </PillBadge>
+        );
+      case 'SYNCING':
+        return (
+          <PillBadge
+            variant="lavender"
+            icon={<RefreshCw className="w-3 h-3 animate-spin" />}
+          >
+            Syncing…
+          </PillBadge>
+        );
+      case 'CONFLICT':
+        return (
+          <PillBadge variant="coral" icon={<AlertTriangle className="w-3 h-3" />}>
+            {syncState.conflicts.length} Conflict(s)
+          </PillBadge>
+        );
+      case 'NEEDS_RECONNECT':
+        return (
+          <PillBadge variant="coral" icon={<Cloud className="w-3 h-3" />}>
+            Reconnect Drive
+          </PillBadge>
+        );
+      case 'OFFLINE':
+        return <PillBadge variant="amber">Offline</PillBadge>;
+      default:
+        return <PillBadge variant="neutral">Unlinked</PillBadge>;
+    }
+  };
+
+  return (
+    <div className="space-y-5" data-testid="vault-screen">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-sage-mint/15 text-sage-mint flex items-center justify-center">
+            <Shield className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">
+              Vault &amp; Settings
+            </h1>
+            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+              Storage: {storageBackend ?? 'initializing'} · {transactions.length}{' '}
+              transactions · {categories.length} categories
+            </p>
+          </div>
+        </div>
+        {pinConfigured && (
+          <button
+            type="button"
+            onClick={onLockApp}
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            Lock App
+          </button>
+        )}
+      </div>
+
+      {/* =================================================================== */}
+      {/* 1. GOOGLE DRIVE SYNC CARD                                           */}
+      {/* =================================================================== */}
+      <Card padding="lg" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cloud className="w-4 h-4 text-sage-mint" />
+            <h2 className="text-base font-semibold">Google Drive SQLite Sync</h2>
+          </div>
+          {syncStatusBadge()}
+        </div>
+
+        <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+          Your canonical <code className="font-mono">valora.db</code> lives in
+          your Google Drive (<code className="font-mono">drive.file</code> scope
+          only) and merges row-by-row across devices. OAuth tokens stay strictly
+          in memory.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
+              Google OAuth Web Client ID
+            </label>
+            <input
+              type="text"
+              value={driveClientId}
+              onChange={(e) => setDriveClientId(e.target.value)}
+              placeholder="1234567890-xxxx.apps.googleusercontent.com"
+              className="w-full rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
+              Google Picker API Key (optional, for file picker)
+            </label>
+            <input
+              type="password"
+              value={pickerApiKey}
+              onChange={(e) => setPickerApiKey(e.target.value)}
+              placeholder="AIzaSy..."
+              className="w-full rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={driveBusy}
+            onClick={handleConnectDrive}
+            className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            {syncState.status === 'NEEDS_RECONNECT'
+              ? 'Reconnect Drive'
+              : 'Connect Drive'}
+          </button>
+
+          <button
+            type="button"
+            disabled={driveBusy}
+            onClick={handlePickFile}
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 disabled:opacity-50 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            Pick valora.db
+          </button>
+
+          <button
+            type="button"
+            disabled={driveBusy || !syncState.driveFileId}
+            onClick={handleSyncNow}
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-sage-mint/15 text-[#2C7A56] dark:text-[#7CD9AA] hover:opacity-85 disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Sync Now
+          </button>
+
+          <label className="ml-auto inline-flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoSync}
+              onChange={toggleAutoSync}
+              className="accent-sage-mint"
+            />
+            Auto-sync on change
+          </label>
+        </div>
+
+        {syncState.conflicts.length > 0 && (
+          <div className="rounded-xl p-3 bg-coral-pastel/15 border border-coral-pastel/30 flex items-center justify-between gap-3">
+            <span className="text-xs font-medium text-coral-pastel">
+              {syncState.conflicts.length} row conflict(s) require resolution.
+            </span>
+            <button
+              type="button"
+              onClick={onOpenConflicts}
+              className="rounded-full px-3 py-1 text-xs font-semibold bg-coral-pastel text-white cursor-pointer"
+            >
+              Resolve Conflicts
+            </button>
+          </div>
+        )}
+
+        {(driveStatusMsg || syncState.error) && (
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            {driveStatusMsg || syncState.error}
+          </p>
+        )}
+      </Card>
+
+      {/* =================================================================== */}
+      {/* 2. IMPORT / EXPORT & ENCRYPTED BACKUP                               */}
+      {/* =================================================================== */}
+      <Card padding="lg" className="space-y-4">
+        <div className="flex items-center gap-2">
+          <FileSpreadsheet className="w-4 h-4 text-sage-mint" />
+          <h2 className="text-base font-semibold">
+            Data Migration, Import &amp; Backup
+          </h2>
+        </div>
+
+        {/* Drag-and-drop mpnwt.xlsx zone */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) void handleImportXlsxFile(file);
+          }}
+          onClick={() => xlsxInputRef.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              xlsxInputRef.current?.click();
+            }
+          }}
+          data-testid="xlsx-dropzone"
+          className={[
+            'rounded-2xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer',
+            dragActive
+              ? 'border-sage-mint bg-sage-mint/10'
+              : 'border-black/15 dark:border-white/15 hover:border-sage-mint/60',
+          ].join(' ')}
+        >
+          <Upload className="w-6 h-6 mx-auto mb-2 text-sage-mint" />
+          <p className="text-sm font-medium">
+            Drop <code className="font-mono">mpnwt.xlsx</code> here or click to
+            import
+          </p>
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark mt-1">
+            Idempotent UUIDv5 import — safe to re-run without creating
+            duplicates.
+          </p>
+          <input
+            ref={xlsxInputRef}
+            type="file"
+            accept=".xlsx"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleImportXlsxFile(file);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            disabled={ioBusy}
+            onClick={handleDownloadRawDb}
+            className="flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Download valora.db
+          </button>
+
+          <button
+            type="button"
+            disabled={ioBusy}
+            onClick={() => dbInputRef.current?.click()}
+            className="flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Load valora.db
+          </button>
+          <input
+            ref={dbInputRef}
+            type="file"
+            accept=".db,.sqlite,.sqlite3"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleLoadRawDb(file);
+              e.target.value = '';
+            }}
+          />
+
+          <button
+            type="button"
+            disabled={ioBusy}
+            onClick={handleExportCsv}
+            className="flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </button>
+
+          <button
+            type="button"
+            disabled={ioBusy}
+            onClick={() => {
+              setBackupPassphrase('');
+              setBackupModalMode('export');
+            }}
+            className="flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-medium bg-sage-mint/15 text-[#2C7A56] dark:text-[#7CD9AA] hover:opacity-85 cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            AES-256 Backup
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between pt-1">
+          <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            Have an encrypted <code className="font-mono">.enc.json</code>{' '}
+            backup?
+          </span>
+          <button
+            type="button"
+            disabled={ioBusy}
+            onClick={() => encBackupInputRef.current?.click()}
+            className="text-xs font-semibold text-sage-mint hover:underline cursor-pointer"
+          >
+            Restore Encrypted JSON
+          </button>
+          <input
+            ref={encBackupInputRef}
+            type="file"
+            accept=".json"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const text = await file.text();
+              setPendingEncryptedText(text);
+              setBackupPassphrase('');
+              setBackupModalMode('import');
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        {ioMsg && (
+          <p className="text-xs text-[#2C7A56] dark:text-[#7CD9AA]">{ioMsg}</p>
+        )}
+        {ioError && <p className="text-xs text-coral-pastel">{ioError}</p>}
+      </Card>
+
+      {/* =================================================================== */}
+      {/* 3. LIVE QUOTES & APPEARANCE / CURRENCY                              */}
+      {/* =================================================================== */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <Card padding="lg" className="space-y-4">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-sage-mint" />
+            <h2 className="text-base font-semibold">Live ETF Quotes API</h2>
+          </div>
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            API keys are stored exclusively in{' '}
+            <code className="font-mono">localStorage</code> and never written to{' '}
+            <code className="font-mono">valora.db</code>.
+          </p>
+
+          <SegmentedControl<QuoteProvider>
+            size="sm"
+            value={quoteProvider}
+            onChange={setQuoteProvider}
+            options={[
+              { value: 'twelvedata', label: 'TwelveData' },
+              { value: 'finnhub', label: 'Finnhub' },
+            ]}
+          />
+
+          <input
+            type="password"
+            value={quoteApiKey}
+            onChange={(e) => setQuoteApiKey(e.target.value)}
+            placeholder={`Enter ${quoteProvider === 'twelvedata' ? 'TwelveData' : 'Finnhub'} API key`}
+            className="w-full rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleSaveQuoteSettings(false)}
+              className="rounded-full px-3.5 py-1.5 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
+            >
+              Save Key
+            </button>
+            <button
+              type="button"
+              disabled={quoteBusy}
+              onClick={() => void handleSaveQuoteSettings(true)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium bg-sage-mint/15 text-[#2C7A56] dark:text-[#7CD9AA] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh Quotes
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearQuoteConfig();
+                setQuoteApiKey('');
+                setQuoteMsg('Quote API key cleared.');
+              }}
+              className="rounded-full px-3 py-1.5 text-xs text-ink-muted-light dark:text-ink-muted-dark hover:underline cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+          {quoteMsg && (
+            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+              {quoteMsg}
+            </p>
+          )}
+        </Card>
+
+        <Card padding="lg" className="space-y-4">
+          <h2 className="text-base font-semibold">Appearance &amp; Currency</h2>
+
+          <div>
+            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
+              Theme
+            </label>
+            <SegmentedControl<ThemeMode>
+              size="sm"
+              value={theme}
+              onChange={onThemeChange}
+              options={[
+                { value: 'light', label: 'Light' },
+                { value: 'dark', label: 'Dark' },
+                { value: 'system', label: 'System' },
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
+              Display Currency Symbol
+            </label>
+            <div className="flex items-center gap-2">
+              {['€', '$', '£', 'CHF'].map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => {
+                    setCurrencyInput(sym);
+                    void onSaveSetting('currency_symbol', sym);
+                  }}
+                  className={[
+                    'px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer',
+                    currencyInput === sym
+                      ? 'bg-sage-mint text-white'
+                      : 'bg-surface-muted-light dark:bg-surface-muted-dark',
+                  ].join(' ')}
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      {/* =================================================================== */}
+      {/* 4. LOCAL SECURITY (PBKDF2 PIN + WEBAUTHN BIOMETRICS)                */}
+      {/* =================================================================== */}
+      <Card padding="lg" className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-sage-mint" />
+            <h2 className="text-base font-semibold">
+              Device Lock (PIN &amp; Biometrics)
+            </h2>
+          </div>
+          <PillBadge variant={pinConfigured ? 'mint' : 'neutral'}>
+            {pinConfigured ? 'PIN Active' : 'Unlocked'}
+          </PillBadge>
+        </div>
+
+        <form onSubmit={handleSavePin} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <input
+            type="password"
+            inputMode="numeric"
+            value={newPin}
+            onChange={(e) => setNewPin(e.target.value)}
+            placeholder={pinConfigured ? 'New PIN (4+ chars)' : 'Set PIN (4+ chars)'}
+            className="rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+          />
+          <input
+            type="password"
+            inputMode="numeric"
+            value={confirmPin}
+            onChange={(e) => setConfirmPin(e.target.value)}
+            placeholder="Confirm PIN"
+            className="rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              className="rounded-full px-4 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
+            >
+              {pinConfigured ? 'Update PIN' : 'Enable PIN'}
+            </button>
+            {pinConfigured && (
+              <button
+                type="button"
+                onClick={handleDisablePin}
+                className="rounded-full px-3 py-2 text-xs font-medium text-coral-pastel hover:bg-coral-pastel/10 cursor-pointer"
+              >
+                Disable
+              </button>
+            )}
+          </div>
+        </form>
+
+        {biometricAvailable && pinConfigured && (
+          <div className="flex items-center justify-between pt-2 border-t border-black/[0.05] dark:border-white/[0.06]">
+            <div className="flex items-center gap-2 text-xs">
+              <Fingerprint className="w-4 h-4 text-sage-mint" />
+              <span>
+                WebAuthn Biometric Unlock (Fingerprint / Touch ID / Windows
+                Hello)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleBiometric}
+              className="rounded-full px-3.5 py-1.5 text-xs font-semibold bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+            >
+              {biometricEnabled ? 'Remove Biometric' : 'Enable Biometric'}
+            </button>
+          </div>
+        )}
+
+        {pinMsg && (
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            {pinMsg}
+          </p>
+        )}
+      </Card>
+
+      {/* =================================================================== */}
+      {/* 5. MANAGE ETFs, ACCOUNTS & CATEGORIES                               */}
+      {/* =================================================================== */}
+      <Card padding="lg" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">
+            Manage ETFs, Accounts &amp; Categories
+          </h2>
+          <SegmentedControl<'etfs' | 'accounts' | 'categories'>
+            size="sm"
+            value={manageTab}
+            onChange={setManageTab}
+            options={[
+              { value: 'etfs', label: `ETFs (${holdings.length})` },
+              { value: 'accounts', label: `Accounts (${accounts.length})` },
+              { value: 'categories', label: `Categories (${categories.length})` },
+            ]}
+          />
+        </div>
+
+        {manageTab === 'etfs' && (
+          <div className="space-y-2">
+            {holdings.length === 0 ? (
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                No ETF holdings yet. Add one from Snapshots.
+              </p>
+            ) : (
+              holdings.map((h) => (
+                <div
+                  key={h.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-xs"
+                >
+                  <div>
+                    <span className="font-semibold">{h.symbol}</span>{' '}
+                    <span className="text-ink-muted-light dark:text-ink-muted-dark">
+                      ({h.quote_ticker}) · {h.current_shares.toFixed(2)} sh
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={priceEdits[h.id] ?? String(h.last_unit_price)}
+                      onChange={(e) =>
+                        setPriceEdits((prev) => ({
+                          ...prev,
+                          [h.id]: e.target.value,
+                        }))
+                      }
+                      aria-label={`Manual unit price for ${h.symbol}`}
+                      className="w-24 rounded-lg px-2 py-1 text-xs bg-surface-light dark:bg-surface-dark border border-black/10 dark:border-white/10 tabular-nums"
+                    />
+                    {priceEdits[h.id] !== undefined && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveEtfPrice(h)}
+                        className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-sage-mint text-white cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void getDbClient().holdings.update(h.id, {
+                          is_archived: h.is_archived ? 0 : 1,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
+                    >
+                      <Archive className="w-3 h-3" />
+                      {h.is_archived ? 'Unarchive' : 'Archive'}
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {manageTab === 'accounts' && (
+          <div className="space-y-2">
+            {accounts.map((a) => (
+              <div
+                key={a.id}
+                className="flex items-center justify-between rounded-xl px-3 py-2 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-xs"
+              >
+                <div>
+                  <span className="font-semibold">{a.name}</span>{' '}
+                  <span className="text-ink-muted-light dark:text-ink-muted-dark">
+                    ({a.group_type})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void getDbClient().accounts.update(a.id, {
+                      is_archived: a.is_archived ? 0 : 1,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
+                >
+                  <Archive className="w-3 h-3" />
+                  {a.is_archived ? 'Unarchive' : 'Archive'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {manageTab === 'categories' && (
+          <div className="space-y-3">
+            <form
+              onSubmit={handleAddCategory}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <input
+                type="text"
+                value={newCatPrimary}
+                onChange={(e) => setNewCatPrimary(e.target.value)}
+                placeholder="Primary (e.g. food)"
+                className="rounded-xl px-3 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+              />
+              <input
+                type="text"
+                value={newCatSecondary}
+                onChange={(e) => setNewCatSecondary(e.target.value)}
+                placeholder="Secondary (e.g. bakery)"
+                className="rounded-xl px-3 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+              />
+              <select
+                value={newCatType}
+                onChange={(e) =>
+                  setNewCatType(e.target.value as 'expense' | 'income')
+                }
+                className="rounded-xl px-3 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+              >
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+              </select>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add
+              </button>
+            </form>
+
+            <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+              {categories.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between rounded-xl px-3 py-1.5 bg-surface-muted-light/50 dark:bg-surface-muted-dark/50 text-xs"
+                >
+                  <span>
+                    <span className="font-medium capitalize">
+                      {c.primary_name}
+                    </span>{' '}
+                    ·{' '}
+                    <span className="text-ink-muted-light dark:text-ink-muted-dark capitalize">
+                      {c.secondary_name}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void getDbClient().categories.update(c.id, {
+                        is_archived: c.is_archived ? 0 : 1,
+                      })
+                    }
+                    className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark hover:underline cursor-pointer"
+                  >
+                    {c.is_archived ? 'Unarchive' : 'Archive'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* Encrypted Backup Passphrase Modal */}
+      <BottomSheetOrModal
+        open={backupModalMode !== null}
+        onClose={() => setBackupModalMode(null)}
+        title={
+          backupModalMode === 'export'
+            ? 'Encrypt Backup (AES-256-GCM)'
+            : 'Decrypt Encrypted Backup'
+        }
+      >
+        <form onSubmit={handleEncryptedBackupSubmit} className="space-y-4">
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            {backupModalMode === 'export'
+              ? 'Choose a strong passphrase. Your backup will be encrypted locally using PBKDF2-SHA256 + AES-256-GCM.'
+              : 'Enter the passphrase used to encrypt this backup file.'}
+          </p>
+          <input
+            type="password"
+            value={backupPassphrase}
+            onChange={(e) => setBackupPassphrase(e.target.value)}
+            placeholder="Passphrase"
+            autoFocus
+            className="w-full rounded-xl px-3 py-2.5 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBackupModalMode(null)}
+              className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={ioBusy || !backupPassphrase}
+              className="rounded-full px-5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark disabled:opacity-50 cursor-pointer"
+            >
+              {backupModalMode === 'export' ? 'Encrypt & Download' : 'Decrypt & Restore'}
+            </button>
+          </div>
+        </form>
+      </BottomSheetOrModal>
+    </div>
+  );
+};

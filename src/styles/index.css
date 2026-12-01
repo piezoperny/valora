@@ -7,11 +7,16 @@
   --color-canvas-dark: #111312;
   --color-surface-light: #FFFFFF;
   --color-surface-dark: #1A1D1B;
+  --color-surface-muted-light: #F3EFEA;
+  --color-surface-muted-dark: #232724;
   --color-sage-mint: #4CAF82;
   --color-coral: #E57373;
   --color-lavender: #8C9EFF;
+  --color-amber-pastel: #E6A23C;
   --color-ink-light: #181A19;
   --color-ink-dark: #F3F2EE;
+  --color-ink-muted-light: #6B726E;
+  --color-ink-muted-dark: #9BA39E;
 }
 
 @layer base {
@@ -27,5 +32,20 @@
   html.dark body {
     background-color: var(--color-canvas-dark);
     color: var(--color-ink-dark);
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
 }
