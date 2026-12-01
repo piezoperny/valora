@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { getDbClient } from '../db';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
+import { decodeSetupBundle, encodeSetupBundle } from '../sync/setupBundle';
 import {
   clearQuoteConfig,
   getQuoteConfig,
@@ -161,6 +162,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     }
   });
   const [driveStatusMsg, setDriveStatusMsg] = useState<string | null>(null);
+  const [setupBundleInput, setSetupBundleInput] = useState<string>('');
   const [driveBusy, setDriveBusy] = useState(false);
 
   // Quotes state (localStorage only)
@@ -936,6 +938,99 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             {driveStatusMsg || syncState.error}
           </p>
         )}
+
+        {/* KeePass 1-Paste Setup Bundle */}
+        <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold">
+                KeePass 1-Paste Setup Bundle
+              </p>
+              <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                Packs your Client ID, Picker Key, Drive File ID &amp; Quote API key into one string for new devices.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const bundle = encodeSetupBundle({
+                  clientId: driveClientId,
+                  pickerApiKey,
+                  driveFileId: syncState.driveFileId ?? undefined,
+                  driveFileName: syncState.driveFileName ?? undefined,
+                  quoteProvider,
+                  quoteApiKey,
+                });
+                try {
+                  await navigator.clipboard.writeText(bundle);
+                  setDriveStatusMsg(
+                    'Copied Valora Setup Bundle to clipboard — paste it into KeePass!',
+                  );
+                } catch {
+                  setSetupBundleInput(bundle);
+                  setDriveStatusMsg(
+                    'Generated Setup Bundle in the box below — copy it into KeePass.',
+                  );
+                }
+              }}
+              className="rounded-full px-3.5 py-1.5 text-xs font-semibold bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 cursor-pointer"
+            >
+              Copy Setup Bundle
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={setupBundleInput}
+              onChange={(e) => setSetupBundleInput(e.target.value)}
+              placeholder="Paste valora-setup:v1:... from KeePass"
+              className="flex-1 min-w-0 rounded-xl px-3 py-2 text-xs font-mono bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
+            />
+            <button
+              type="button"
+              disabled={!setupBundleInput.trim()}
+              onClick={async () => {
+                try {
+                  const decoded = decodeSetupBundle(setupBundleInput);
+                  if (decoded.clientId) {
+                    setDriveClientId(decoded.clientId);
+                    window.localStorage.setItem(GDRIVE_CLIENT_ID_KEY, decoded.clientId);
+                  }
+                  if (decoded.pickerApiKey) {
+                    setPickerApiKey(decoded.pickerApiKey);
+                    window.localStorage.setItem(GDRIVE_PICKER_KEY, decoded.pickerApiKey);
+                  }
+                  if (decoded.driveFileId) {
+                    const client = getDbClient();
+                    await client.syncMeta.set('last_synced_drive_file_id', decoded.driveFileId);
+                    if (decoded.driveFileName) {
+                      await client.syncMeta.set('last_synced_drive_file_name', decoded.driveFileName);
+                    }
+                  }
+                  if (decoded.quoteProvider && decoded.quoteApiKey) {
+                    setQuoteProvider(decoded.quoteProvider);
+                    setQuoteApiKey(decoded.quoteApiKey);
+                    saveQuoteConfig({
+                      provider: decoded.quoteProvider,
+                      apiKey: decoded.quoteApiKey,
+                    });
+                  }
+                  setSetupBundleInput('');
+                  setDriveStatusMsg(
+                    'Restored full Valora setup! Tap "Connect Drive" to start syncing.',
+                  );
+                } catch (err) {
+                  setDriveStatusMsg(
+                    err instanceof Error ? err.message : 'Invalid setup bundle.',
+                  );
+                }
+              }}
+              className="shrink-0 rounded-full px-3.5 py-2 text-xs font-semibold bg-sage-mint text-white disabled:opacity-40 cursor-pointer"
+            >
+              Restore
+            </button>
+          </div>
+        </div>
       </Card>
 
       {/* =================================================================== */}
