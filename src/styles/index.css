@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-canvas-light: #FAF8F5;
+  --color-canvas-dark: #111312;
+  --color-surface-light: #FFFFFF;
+  --color-surface-dark: #1A1D1B;
+  --color-sage-mint: #4CAF82;
+  --color-coral: #E57373;
+  --color-lavender: #8C9EFF;
+  --color-ink-light: #181A19;
+  --color-ink-dark: #F3F2EE;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-canvas-light);
+    color: var(--color-ink-light);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html.dark,
+  html.dark body {
+    background-color: var(--color-canvas-dark);
+    color: var(--color-ink-dark);
+  }
+}

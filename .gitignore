@@ -1,14 +1,18 @@
-*.iml
-.gradle
-/local.properties
-/.idea
+# Dependencies & build output
+node_modules/
+dist/
+
+# Databases, backups & personal spreadsheets (NEVER commit)
+*.db
+*.sqlite*
+*.bak
+*.xlsx
+
+# Environment & secrets
+.env*
+
+# OS & editor artifacts
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
-*.keystore
-*.jks
-app/build/
-build/
+
+# Agent teamwork metadata
+.agents/
