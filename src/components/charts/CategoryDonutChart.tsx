@@ -13,7 +13,7 @@ export interface CategoryDonutChartProps {
 }
 
 const PASTEL_PALETTE = [
-  '#4CAF82', // sage mint
+  '#2D7A59', // botanical pine
   '#8C9EFF', // lavender
   '#E57373', // coral
   '#E6A23C', // warm amber
@@ -124,7 +124,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
 
         {/* Center Summary */}
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
-          <span className="text-[11px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark truncate max-w-[110px]">
+          <span className="text-[11px] tracking-wide text-ink-muted-light dark:text-ink-muted-dark truncate max-w-[110px]">
             {activeItem ? activeItem.primaryCategory : 'Total Spent'}
           </span>
           <TabularAmount

@@ -238,7 +238,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                     : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08]',
                 ].join(' ')}
               >
-                {tf}
+                {tf === 'ALL' ? 'All' : tf}
               </button>
             );
           })}
@@ -276,8 +276,8 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
         >
           <defs>
             <linearGradient id="valoraNwGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#4CAF82" stopOpacity="0.26" />
-              <stop offset="100%" stopColor="#4CAF82" stopOpacity="0.0" />
+              <stop offset="0%" stopColor="#2D7A59" stopOpacity="0.26" />
+              <stop offset="100%" stopColor="#2D7A59" stopOpacity="0.0" />
             </linearGradient>
           </defs>
 
@@ -302,7 +302,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
             <path
               d={historyPath}
               fill="none"
-              stroke="#4CAF82"
+              stroke="#2D7A59"
               strokeWidth={2.5}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -339,7 +339,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 cx={activeCoord.x}
                 cy={activeCoord.y}
                 r={5.5}
-                fill={activeCoord.pt.isProjection ? '#8C9EFF' : '#4CAF82'}
+                fill={activeCoord.pt.isProjection ? '#8C9EFF' : '#2D7A59'}
                 stroke="#FFFFFF"
                 strokeWidth={2}
               />

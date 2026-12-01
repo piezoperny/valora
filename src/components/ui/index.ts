@@ -20,3 +20,9 @@ export {
   formatAmountParts,
   type TabularAmountProps,
 } from './TabularAmount';
+export {
+  ValoraLogo,
+  ValoraWordmark,
+  type ValoraLogoProps,
+  type ValoraWordmarkProps,
+} from './ValoraLogo';

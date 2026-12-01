@@ -3,7 +3,10 @@ import {
   ChevronDown,
   ChevronRight,
   Flame,
+  Landmark,
+  PieChart,
   ShieldAlert,
+  TrendingUp,
 } from 'lucide-react';
 import {
   buildMonthlyRecapMatrix,
@@ -13,14 +16,27 @@ import {
   computeRunwayAndProjection,
   parseAnalyticsSettings,
 } from '../domain/analytics';
-import type { Category, MonthlySnapshot, Transaction } from '../types/models';
+import { computePortfolioBreakdown } from '../domain/portfolio';
+import type {
+  Account,
+  AccountSnapshot,
+  Category,
+  EtfHolding,
+  EtfSnapshot,
+  MonthlySnapshot,
+  Transaction,
+} from '../types/models';
 import {
   Card,
   PillBadge,
   SegmentedControl,
   TabularAmount,
 } from '../components/ui';
-import { CashflowBarChart, CategoryDonutChart } from '../components/charts';
+import {
+  CashflowBarChart,
+  CategoryDonutChart,
+  PortfolioColumnsChart,
+} from '../components/charts';
 
 export interface InsightsScreenProps {
   transactions: readonly Transaction[];
@@ -28,10 +44,25 @@ export interface InsightsScreenProps {
   monthlySnapshots: readonly MonthlySnapshot[];
   settings: Record<string, string>;
   onSaveSetting?: (key: string, value: string) => Promise<void> | void;
+  accounts?: readonly Account[];
+  holdings?: readonly EtfHolding[];
+  accountSnapshots?: readonly AccountSnapshot[];
+  etfSnapshots?: readonly EtfSnapshot[];
+  privacyMask?: boolean;
 }
 
-type InsightsTab = 'expenses' | 'recap' | 'runway';
+type InsightsTab = 'expenses' | 'recap' | 'runway' | 'portfolio';
 type BreakdownScope = 'month' | 'year' | 'all';
+
+const ETF_SHADES = [
+  '#2D7A59',
+  '#3B966E',
+  '#52AD84',
+  '#1F5C42',
+  '#66C298',
+  '#5E8B7E',
+  '#8C9EFF',
+];
 
 export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   transactions,
@@ -39,6 +70,11 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   monthlySnapshots,
   settings,
   onSaveSetting,
+  accounts = [],
+  holdings = [],
+  accountSnapshots = [],
+  etfSnapshots = [],
+  privacyMask = false,
 }) => {
   const parsedSettings = useMemo(
     () => parseAnalyticsSettings(settings),
@@ -172,13 +208,24 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
     return max;
   }, [recapMatrix]);
 
+  const portfolio = useMemo(
+    () =>
+      computePortfolioBreakdown({
+        accounts,
+        holdings,
+        accountSnapshots,
+        etfSnapshots,
+      }),
+    [accounts, holdings, accountSnapshots, etfSnapshots],
+  );
+
   return (
     <div className="space-y-4" data-testid="insights-screen">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">Insights</h1>
           <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-            Spending breakdown, category heatmap, runway &amp; FIRE simulator
+            Spending breakdown, category heatmap, runway &amp; portfolio
           </p>
         </div>
 
@@ -190,6 +237,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
             { value: 'expenses', label: 'Expenses' },
             { value: 'recap', label: 'Recap Matrix' },
             { value: 'runway', label: 'Cashflow & FIRE' },
+            { value: 'portfolio', label: 'Portfolio' },
           ]}
         />
       </div>
@@ -496,7 +544,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 options={[
                   { value: '12', label: '12M' },
                   { value: '24', label: '24M' },
-                  { value: '60', label: 'ALL' },
+                  { value: '60', label: 'All' },
                 ]}
               />
             </div>
@@ -705,6 +753,260 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   >
                     {savingFire ? 'Saving…' : 'Save as Default'}
                   </button>
+                </div>
+              )}
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 4: Portfolio (Cash vs. ETFs Columns & Per-ETF / Cash Breakdown)   */}
+      {/* ===================================================================== */}
+      {activeTab === 'portfolio' && (
+        <div className="space-y-4" data-testid="insights-portfolio-tab">
+          {/* Top KPI Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Card padding="md">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+                  Total Portfolio
+                </span>
+                <PieChart className="w-4 h-4 text-ink-muted-light dark:text-ink-muted-dark" />
+              </div>
+              <TabularAmount
+                amount={portfolio.totalPortfolio}
+                currency={currency}
+                decimals={0}
+                className="mt-1.5 block text-2xl font-semibold tracking-tight"
+              />
+              <p className="mt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                {portfolio.etfPositions.length} ETF{portfolio.etfPositions.length === 1 ? '' : 's'} ·{' '}
+                {portfolio.cashAccounts.length} cash account{portfolio.cashAccounts.length === 1 ? '' : 's'}
+              </p>
+            </Card>
+
+            <Card padding="md">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+                  Total ETFs
+                </span>
+                <PillBadge variant="mint" size="sm">
+                  {portfolio.etfsPct.toFixed(1)}%
+                </PillBadge>
+              </div>
+              <TabularAmount
+                amount={portfolio.totalEtfs}
+                currency={currency}
+                decimals={0}
+                className="mt-1.5 block text-2xl font-semibold tracking-tight text-[#1F5C42] dark:text-[#66C298]"
+              />
+              <div className="mt-2 h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-sage-mint transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(0, portfolio.etfsPct))}%` }}
+                />
+              </div>
+            </Card>
+
+            <Card padding="md">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+                  Total Cash
+                </span>
+                <PillBadge variant="lavender" size="sm">
+                  {portfolio.cashPct.toFixed(1)}%
+                </PillBadge>
+              </div>
+              <TabularAmount
+                amount={portfolio.totalCash}
+                currency={currency}
+                decimals={0}
+                className="mt-1.5 block text-2xl font-semibold tracking-tight text-[#4959B8] dark:text-[#B5C0FF]"
+              />
+              <div className="mt-2 h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-lavender transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(0, portfolio.cashPct))}%` }}
+                />
+              </div>
+            </Card>
+          </div>
+
+          {/* Monthly Cash vs. ETFs Column Chart */}
+          <Card padding="md">
+            <div className="mb-3">
+              <h2 className="text-sm font-semibold">Cash vs. ETFs Over Time</h2>
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                Monthly net worth split between ETFs and cash &amp; liquidity
+              </p>
+            </div>
+            <PortfolioColumnsChart
+              timeline={timeline}
+              currency={currency}
+              privacyMask={privacyMask}
+            />
+          </Card>
+
+          {/* Breakdowns: Per-ETF + Cash Accounts */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Per-ETF Breakdown Card */}
+            <Card padding="md">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-sage-mint" />
+                  <h2 className="text-sm font-semibold">ETF Holdings Breakdown</h2>
+                </div>
+                {portfolio.etfPositions.length > 0 && (
+                  <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                    {portfolio.etfPositions.length} active
+                  </span>
+                )}
+              </div>
+
+              {portfolio.etfPositions.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-black/[0.08] dark:border-white/[0.1] py-10 px-4 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                  No active ETF holdings yet. Add an ETF in Snapshots to see your allocation breakdown.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {/* Stacked allocation bar */}
+                  <div className="h-2.5 w-full rounded-full overflow-hidden bg-surface-muted-light dark:bg-surface-muted-dark flex">
+                    {portfolio.etfPositions.map((pos, idx) => (
+                      <div
+                        key={pos.holding.id}
+                        title={`${pos.holding.symbol}: ${pos.pctOfEtfs.toFixed(1)}%`}
+                        style={{
+                          width: `${Math.max(0, pos.pctOfEtfs)}%`,
+                          backgroundColor: ETF_SHADES[idx % ETF_SHADES.length],
+                        }}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Ranked ETF rows */}
+                  <div className="space-y-2.5">
+                    {portfolio.etfPositions.map((pos, idx) => {
+                      const shade = ETF_SHADES[idx % ETF_SHADES.length];
+                      return (
+                        <div
+                          key={pos.holding.id}
+                          className="rounded-2xl bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="h-2.5 w-2.5 rounded-sm shrink-0"
+                                  style={{ backgroundColor: shade }}
+                                />
+                                <span className="font-semibold text-sm text-ink-light dark:text-ink-dark">
+                                  {pos.holding.symbol}
+                                </span>
+                                {pos.holding.exchange_label && (
+                                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface-light dark:bg-surface-dark text-ink-muted-light dark:text-ink-muted-dark">
+                                    {pos.holding.exchange_label}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark mt-0.5 tabular-nums truncate">
+                                {pos.shares.toFixed(2)} sh ×{' '}
+                                <TabularAmount
+                                  amount={pos.unitPrice}
+                                  currency={currency}
+                                />
+                                {pos.yearMonth ? ` · ${pos.yearMonth}` : ''}
+                              </p>
+                            </div>
+
+                            <div className="text-right shrink-0">
+                              <TabularAmount
+                                amount={pos.value}
+                                currency={currency}
+                                className="text-sm font-semibold"
+                              />
+                              <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                                {pos.pctOfEtfs.toFixed(1)}% ETFs · {pos.pctOfPortfolio.toFixed(1)}% total
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden mt-2">
+                            <div
+                              className="h-full rounded-full transition-all duration-300"
+                              style={{
+                                width: `${Math.min(100, Math.max(0, pos.pctOfEtfs))}%`,
+                                backgroundColor: shade,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </Card>
+
+            {/* Cash Accounts Breakdown Card */}
+            <Card padding="md">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Landmark className="w-4 h-4 text-lavender" />
+                  <h2 className="text-sm font-semibold">Cash Accounts Breakdown</h2>
+                </div>
+                {portfolio.cashAccounts.length > 0 && (
+                  <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                    {portfolio.cashAccounts.length} active
+                  </span>
+                )}
+              </div>
+
+              {portfolio.cashAccounts.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-black/[0.08] dark:border-white/[0.1] py-10 px-4 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                  No active cash accounts yet. Add an account in Snapshots to track your liquidity.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {portfolio.cashAccounts.map((acc) => (
+                    <div
+                      key={acc.account.id}
+                      className="rounded-2xl bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 p-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-ink-light dark:text-ink-dark truncate">
+                            {acc.account.name}
+                          </p>
+                          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark capitalize">
+                            {acc.account.group_type.replace(/_/g, ' ')}
+                            {acc.account.country_code ? ` · ${acc.account.country_code}` : ''}
+                            {acc.yearMonth ? ` · ${acc.yearMonth}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <TabularAmount
+                            amount={acc.balance}
+                            currency={currency}
+                            className="text-sm font-semibold"
+                          />
+                          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                            {acc.pctOfCash.toFixed(1)}% of cash
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden mt-2">
+                        <div
+                          className="h-full rounded-full bg-lavender transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, acc.pctOfCash))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </Card>

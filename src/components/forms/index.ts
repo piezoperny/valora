@@ -13,3 +13,7 @@ export {
   type AddEtfModalProps,
   type AddEtfPayload,
 } from './AddEtfModal';
+export {
+  ManageCategoriesModal,
+  type ManageCategoriesModalProps,
+} from './ManageCategoriesModal';

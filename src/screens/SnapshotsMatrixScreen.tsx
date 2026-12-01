@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Pencil,
   Plus,
 } from 'lucide-react';
 import {
@@ -385,17 +386,33 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       {/* DESKTOP (>= 1024px): Spreadsheet Year Matrix                         */}
       {/* ===================================================================== */}
       <div className="hidden lg:block space-y-3" data-testid="desktop-year-matrix">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {availableYears.map((yr) => (
-              <FilterChip
-                key={yr}
-                label={String(yr)}
-                selected={selectedYear === yr}
-                onClick={() => setSelectedYear(yr)}
-              />
-            ))}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1.5">
+              {availableYears.map((yr) => (
+                <FilterChip
+                  key={yr}
+                  label={String(yr)}
+                  selected={selectedYear === yr}
+                  onClick={() => setSelectedYear(yr)}
+                />
+              ))}
+            </div>
+
+            <div className="hidden xl:flex items-center gap-3 pl-2 border-l border-black/[0.08] dark:border-white/[0.1] text-[11px] text-ink-muted-light dark:text-ink-muted-dark whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block w-4 h-3 rounded bg-surface-muted-light/60 dark:bg-surface-muted-dark/60" />
+                <span>Auto-calculated</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-4 h-3 rounded border border-black/[0.12] dark:border-white/[0.14] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55">
+                  <Pencil className="w-2 h-2 text-sage-mint" />
+                </span>
+                <span>Editable cell</span>
+              </span>
+            </div>
           </div>
+
           <button
             type="button"
             onClick={() => setDesktopCheckInOpen(true)}
@@ -437,7 +454,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     </th>
                   ))}
                   <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap min-w-[84px] border-l border-black/[0.06] dark:border-white/[0.08]">
-                    AVG
+                    Avg
                   </th>
                 </tr>
               </thead>
@@ -718,14 +735,14 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   </td>
                 </tr>
 
-                <tr>
+                <tr className="border-b-2 border-black/[0.08] dark:border-white/[0.1] cursor-default">
                   <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-1.5 text-ink-muted-light dark:text-ink-muted-dark border-r border-black/[0.06] dark:border-white/[0.08]">
                     Saving %
                   </td>
                   {yearColumns.map((col) => {
                     const p = timelineByYm.get(col.key);
                     return (
-                      <td key={col.key} className="px-2.5 py-1.5 text-right tabular-nums">
+                      <td key={col.key} className="px-2.5 py-1.5 text-right tabular-nums cursor-default">
                         {p && p.income > 0 ? (
                           <span>{p.savingsRatePct.toFixed(0)}%</span>
                         ) : (
@@ -734,7 +751,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                       </td>
                     );
                   })}
-                  <td className="px-3 py-1.5 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08]">
+                  <td className="px-3 py-1.5 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
                     {(() => {
                       const avg = avgForMetric((p) =>
                         p.income > 0 ? p.savingsRatePct : null,
@@ -748,141 +765,189 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 <tr className="bg-surface-muted-light/50 dark:bg-surface-muted-dark/50">
                   <td
                     colSpan={yearColumns.length + 2}
-                    className="px-3 py-1.5 font-semibold text-[11px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark"
+                    className="px-3 py-2 font-semibold text-xs text-ink-muted-light dark:text-ink-muted-dark"
                   >
-                    Stocks / ETFs (Click cell to edit shares &amp; price)
+                    Stocks &amp; ETFs · click any cell to edit shares &amp; price
                   </td>
                 </tr>
 
-                {activeHoldings.map((h) => (
-                  <tr key={h.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
-                    <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
-                      {h.symbol}
-                    </td>
-                    {yearColumns.map((col) => {
-                      const snap = etfSnapMap.get(`${col.key}:${h.id}`);
-                      return (
-                        <td
-                          key={col.key}
-                          onClick={() =>
-                            setEditingEtfCell({
-                              yearMonth: col.key,
-                              holding: h,
-                              shares: String(snap?.shares ?? h.current_shares),
-                              unitPrice: String(
-                                snap?.unit_price ?? h.last_unit_price,
-                              ),
-                            })
-                          }
-                          className="px-2.5 py-2 text-right tabular-nums cursor-pointer hover:bg-sage-mint/10 transition-colors"
-                          title="Click to edit ETF shares & price"
-                        >
-                          {snap ? (
-                            <TabularAmount
-                              amount={snap.total_value}
-                              currency={currency}
-                              decimals={0}
-                            />
-                          ) : (
-                            <span className="opacity-25">+</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                    <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08]">
-                      {(() => {
-                        const vals = monthKeysOnly
-                          .map((ym) => etfSnapMap.get(`${ym}:${h.id}`)?.total_value)
-                          .filter((v): v is number => v !== undefined);
-                        if (vals.length === 0) return '—';
-                        const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-                        return (
-                          <TabularAmount amount={avg} currency={currency} decimals={0} />
-                        );
-                      })()}
+                {activeHoldings.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={yearColumns.length + 2}
+                      className="px-3 py-4 text-center"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setAddEtfOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add your first ETF</span>
+                      </button>
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  activeHoldings.map((h) => (
+                    <tr key={h.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+                      <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
+                        {h.symbol}
+                      </td>
+                      {yearColumns.map((col) => {
+                        const snap = etfSnapMap.get(`${col.key}:${h.id}`);
+                        return (
+                          <td
+                            key={col.key}
+                            onClick={() =>
+                              setEditingEtfCell({
+                                yearMonth: col.key,
+                                holding: h,
+                                shares: String(snap?.shares ?? h.current_shares),
+                                unitPrice: String(
+                                  snap?.unit_price ?? h.last_unit_price,
+                                ),
+                              })
+                            }
+                            className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
+                            title="Click to edit ETF shares & price"
+                          >
+                            <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
+                              <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                              {snap ? (
+                                <TabularAmount
+                                  amount={snap.total_value}
+                                  currency={currency}
+                                  decimals={0}
+                                />
+                              ) : (
+                                <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
+                                  +
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      })}
+                      <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
+                        {(() => {
+                          const vals = monthKeysOnly
+                            .map((ym) => etfSnapMap.get(`${ym}:${h.id}`)?.total_value)
+                            .filter((v): v is number => v !== undefined);
+                          if (vals.length === 0) return '—';
+                          const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+                          return (
+                            <TabularAmount amount={avg} currency={currency} decimals={0} />
+                          );
+                        })()}
+                      </td>
+                    </tr>
+                  ))
+                )}
 
                 {/* Section Header: Cash Accounts */}
                 <tr className="bg-surface-muted-light/50 dark:bg-surface-muted-dark/50">
                   <td
                     colSpan={yearColumns.length + 2}
-                    className="px-3 py-1.5 font-semibold text-[11px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark"
+                    className="px-3 py-2 font-semibold text-xs text-ink-muted-light dark:text-ink-muted-dark"
                   >
-                    Cash &amp; Liquidity Accounts (Click cell to edit balance)
+                    Cash &amp; liquidity accounts · click any cell to edit balance
                   </td>
                 </tr>
 
-                {activeAccounts.map((acc) => (
-                  <tr key={acc.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
-                    <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08] truncate max-w-[180px]">
-                      {acc.name}
-                    </td>
-                    {yearColumns.map((col) => {
-                      const snap = accSnapMap.get(`${col.key}:${acc.id}`);
-                      const isEditing =
-                        editingAccCell?.yearMonth === col.key &&
-                        editingAccCell?.accountId === acc.id;
-                      return (
-                        <td
-                          key={col.key}
-                          onClick={() => {
-                            if (!isEditing) {
-                              setEditingAccCell({
-                                yearMonth: col.key,
-                                accountId: acc.id,
-                                value: String(snap?.balance ?? 0),
-                              });
-                            }
-                          }}
-                          className="px-1.5 py-1 text-right tabular-nums cursor-pointer hover:bg-lavender/10 transition-colors"
-                        >
-                          {isEditing ? (
-                            <input
-                              type="number"
-                              step="any"
-                              autoFocus
-                              value={editingAccCell.value}
-                              onChange={(e) =>
-                                setEditingAccCell({
-                                  ...editingAccCell,
-                                  value: e.target.value,
-                                })
-                              }
-                              onBlur={commitAccCell}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') commitAccCell();
-                                if (e.key === 'Escape') setEditingAccCell(null);
-                              }}
-                              className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
-                            />
-                          ) : snap ? (
-                            <TabularAmount
-                              amount={snap.balance}
-                              currency={currency}
-                              decimals={0}
-                            />
-                          ) : (
-                            <span className="opacity-25">+</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                    <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08]">
-                      {(() => {
-                        const vals = monthKeysOnly
-                          .map((ym) => accSnapMap.get(`${ym}:${acc.id}`)?.balance)
-                          .filter((v): v is number => v !== undefined);
-                        if (vals.length === 0) return '—';
-                        const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-                        return (
-                          <TabularAmount amount={avg} currency={currency} decimals={0} />
-                        );
-                      })()}
+                {activeAccounts.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={yearColumns.length + 2}
+                      className="px-3 py-4 text-center"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setAddAccountOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add your first account</span>
+                      </button>
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  activeAccounts.map((acc) => (
+                    <tr key={acc.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+                      <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08] truncate max-w-[180px]">
+                        {acc.name}
+                      </td>
+                      {yearColumns.map((col) => {
+                        const snap = accSnapMap.get(`${col.key}:${acc.id}`);
+                        const isEditing =
+                          editingAccCell?.yearMonth === col.key &&
+                          editingAccCell?.accountId === acc.id;
+                        return (
+                          <td
+                            key={col.key}
+                            onClick={() => {
+                              if (!isEditing) {
+                                setEditingAccCell({
+                                  yearMonth: col.key,
+                                  accountId: acc.id,
+                                  value: String(snap?.balance ?? 0),
+                                });
+                              }
+                            }}
+                            className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
+                          >
+                            {isEditing ? (
+                              <input
+                                type="number"
+                                step="any"
+                                autoFocus
+                                value={editingAccCell.value}
+                                onChange={(e) =>
+                                  setEditingAccCell({
+                                    ...editingAccCell,
+                                    value: e.target.value,
+                                  })
+                                }
+                                onBlur={commitAccCell}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') commitAccCell();
+                                  if (e.key === 'Escape') setEditingAccCell(null);
+                                }}
+                                className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
+                              />
+                            ) : (
+                              <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
+                                <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                                {snap ? (
+                                  <TabularAmount
+                                    amount={snap.balance}
+                                    currency={currency}
+                                    decimals={0}
+                                  />
+                                ) : (
+                                  <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
+                                    +
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
+                        {(() => {
+                          const vals = monthKeysOnly
+                            .map((ym) => accSnapMap.get(`${ym}:${acc.id}`)?.balance)
+                            .filter((v): v is number => v !== undefined);
+                          if (vals.length === 0) return '—';
+                          const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+                          return (
+                            <TabularAmount amount={avg} currency={currency} decimals={0} />
+                          );
+                        })()}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -969,9 +1034,19 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         <Card padding="md" className="space-y-3">
           <h2 className="text-sm font-semibold">Cash &amp; Liquidity</h2>
           {activeAccounts.length === 0 ? (
-            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-              No accounts yet. Tap &ldquo;+ Add Account&rdquo; above.
-            </p>
+            <div className="space-y-2">
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                No accounts yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => setAddAccountOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add your first account</span>
+              </button>
+            </div>
           ) : (
             <div className="space-y-2.5">
               {activeAccounts.map((acc) => (
@@ -1009,9 +1084,19 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         <Card padding="md" className="space-y-3">
           <h2 className="text-sm font-semibold">Stocks &amp; ETFs</h2>
           {activeHoldings.length === 0 ? (
-            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-              No ETF holdings yet. Tap &ldquo;+ Add ETF&rdquo; above.
-            </p>
+            <div className="space-y-2">
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                No ETF holdings yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => setAddEtfOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add your first ETF</span>
+              </button>
+            </div>
           ) : (
             <div className="space-y-3">
               {activeHoldings.map((h) => {
@@ -1210,7 +1295,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
           {activeHoldings.length > 0 && (
             <div className="space-y-2">
-              <span className="block text-xs font-semibold uppercase tracking-wide text-ink-muted-light dark:text-ink-muted-dark">
+              <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
                 Stocks / ETFs
               </span>
               {activeHoldings.map((h) => {
@@ -1255,7 +1340,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
           {activeAccounts.length > 0 && (
             <div className="space-y-2">
-              <span className="block text-xs font-semibold uppercase tracking-wide text-ink-muted-light dark:text-ink-muted-dark">
+              <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
                 Cash &amp; Liquidity
               </span>
               {activeAccounts.map((acc) => (

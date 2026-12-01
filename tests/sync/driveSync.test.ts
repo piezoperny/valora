@@ -212,4 +212,91 @@ describe('Workstream A: Drive Client, SyncOrchestrator & SetupBundle', () => {
     const decoded = decodeSetupBundle(encoded);
     expect(decoded).toEqual({ v: 1, ...input });
   });
+
+  it('debounces post-mutation sync to 60_000ms while online and visibilitychange fire immediately', async () => {
+    vi.useFakeTimers();
+    try {
+      const windowListeners = new Map<string, Set<() => void>>();
+      const docListeners = new Map<string, Set<() => void>>();
+      const mockDocument = {
+        visibilityState: 'hidden',
+        addEventListener: (type: string, fn: () => void) => {
+          if (!docListeners.has(type)) docListeners.set(type, new Set());
+          docListeners.get(type)!.add(fn);
+        },
+        removeEventListener: (type: string, fn: () => void) => {
+          docListeners.get(type)?.delete(fn);
+        },
+      };
+      const mockWindow = {
+        addEventListener: (type: string, fn: () => void) => {
+          if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+          windowListeners.get(type)!.add(fn);
+        },
+        removeEventListener: (type: string, fn: () => void) => {
+          windowListeners.get(type)?.delete(fn);
+        },
+      };
+      vi.stubGlobal('window', mockWindow);
+      vi.stubGlobal('document', mockDocument);
+
+      const mutateListeners = new Set<() => void>();
+      const baseClient = createMockDbClient({
+        last_synced_drive_file_id: 'file-debounce',
+        last_synced_revision_id: 'rev-1',
+        local_dirty: '0',
+      });
+      const dbClient = {
+        ...baseClient,
+        onMutate: (listener: () => void) => {
+          mutateListeners.add(listener);
+          return () => mutateListeners.delete(listener);
+        },
+      } as unknown as ValoraDbClient;
+
+      vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+      vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue('tok-debounce');
+      vi.spyOn(googleAuth, 'isTokenValid').mockReturnValue(true);
+      const metadataSpy = vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+        id: 'file-debounce',
+        name: 'valora.db',
+        headRevisionId: 'rev-1',
+        modifiedTime: '2026-12-01T16:00:00.000Z',
+        size: '1024',
+      });
+
+      const orchestrator = createSyncOrchestrator({ dbClient });
+      await orchestrator.init();
+
+      // Trigger mutation -> schedules 60_000ms debounce
+      for (const listener of mutateListeners) listener();
+      expect(orchestrator.getSyncState().pendingChanges).toBe(true);
+
+      // Should NOT fire at 5s or 59s
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(metadataSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(54_000);
+      expect(metadataSpy).not.toHaveBeenCalled();
+
+      // SHOULD fire at 60_000ms
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(metadataSpy).toHaveBeenCalledTimes(1);
+
+      // visibilitychange to visible fires immediately
+      mockDocument.visibilityState = 'visible';
+      for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(metadataSpy).toHaveBeenCalledTimes(2);
+
+      // online event fires immediately
+      for (const fn of windowListeners.get('online') ?? []) fn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(metadataSpy).toHaveBeenCalledTimes(3);
+
+      orchestrator.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

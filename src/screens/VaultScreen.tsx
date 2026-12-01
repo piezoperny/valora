@@ -28,6 +28,7 @@ import {
   clearQuoteConfig,
   getQuoteConfig,
   saveQuoteConfig,
+  type BatchQuoteResult,
   type QuoteProvider,
 } from '../market/quoteFetcher';
 import {
@@ -89,7 +90,7 @@ export interface VaultScreenProps {
   onPickDriveFile: (apiKey?: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onOpenConflicts: () => void;
-  onRefreshQuotes: () => Promise<void>;
+  onRefreshQuotes: () => Promise<BatchQuoteResult | void>;
   onLockApp: () => void;
   onDataReload: () => Promise<void>;
 }
@@ -190,6 +191,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     initialQuoteConfig.apiKey,
   );
   const [quoteMsg, setQuoteMsg] = useState<string | null>(null);
+  const [quoteResult, setQuoteResult] = useState<BatchQuoteResult | null>(null);
   const [quoteBusy, setQuoteBusy] = useState(false);
 
   // Importer / Backup state
@@ -747,12 +749,24 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   // -------------------------------------------------------------------------
   const handleSaveQuoteSettings = async (refreshAfter = false) => {
     setQuoteMsg(null);
+    setQuoteResult(null);
     saveQuoteConfig({ provider: quoteProvider, apiKey: quoteApiKey });
     if (refreshAfter) {
       setQuoteBusy(true);
       try {
-        await onRefreshQuotes();
-        setQuoteMsg('Quotes refreshed.');
+        const res = await onRefreshQuotes();
+        if (res && typeof res === 'object' && ('updated' in res || 'errors' in res)) {
+          setQuoteResult(res);
+          if (res.errors.length === 0) {
+            setQuoteMsg('Quotes refreshed.');
+          } else if (res.updated.length > 0) {
+            setQuoteMsg('Quotes partially refreshed.');
+          } else {
+            setQuoteMsg('Quote refresh completed with errors.');
+          }
+        } else {
+          setQuoteMsg('Quotes refreshed.');
+        }
       } catch (err) {
         setQuoteMsg(
           err instanceof Error ? err.message : 'Failed to refresh quotes.',
@@ -1155,7 +1169,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             {/* Metadata & Status Row */}
             <div className="rounded-2xl p-3.5 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 border border-black/[0.06] dark:border-white/[0.08] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                <div className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
                   Linked File
                 </div>
                 <div className="font-semibold truncate">
@@ -1163,7 +1177,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                <div className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
                   Drive Modified
                 </div>
                 <div className="font-medium">
@@ -1173,7 +1187,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                <div className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
                   File Size
                 </div>
                 <div className="font-medium tabular-nums">
@@ -1183,7 +1197,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                <div className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
                   Session Token
                 </div>
                 <div className="font-medium">
@@ -1289,7 +1303,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   onChange={toggleAutoSync}
                   className="accent-sage-mint"
                 />
-                Auto-sync on change
+                Auto-sync (1 min after changes)
               </label>
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
@@ -1603,6 +1617,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               onClick={() => {
                 clearQuoteConfig();
                 setQuoteApiKey('');
+                setQuoteResult(null);
                 setQuoteMsg('Quote API key cleared.');
               }}
               className="rounded-full px-3 py-1.5 text-xs text-ink-muted-light dark:text-ink-muted-dark hover:underline cursor-pointer"
@@ -1614,6 +1629,32 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
               {quoteMsg}
             </p>
+          )}
+          {quoteResult && (
+            <div className="space-y-1.5" data-testid="vault-quote-feedback">
+              {quoteResult.updated.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {quoteResult.updated.map((item) => (
+                    <span
+                      key={item.holdingId}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298] tabular-nums"
+                    >
+                      {item.symbol} {settings.currency_symbol || '€'}
+                      {item.price.toFixed(2)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {quoteResult.errors.length > 0 && (
+                <div className="rounded-xl bg-coral/10 border border-coral/25 px-3 py-2 space-y-1">
+                  {quoteResult.errors.map((e) => (
+                    <p key={e.holdingId} className="text-xs text-coral">
+                      {e.symbol} ({e.ticker}): {e.error}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </Card>
 

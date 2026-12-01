@@ -6,6 +6,7 @@ export interface FilterChipProps
   selected?: boolean;
   icon?: React.ReactNode;
   count?: number;
+  accentColor?: string;
   onRemove?: () => void;
 }
 
@@ -14,19 +15,34 @@ export const FilterChip: React.FC<FilterChipProps> = ({
   selected = false,
   icon,
   count,
+  accentColor,
   onRemove,
   className = '',
+  style,
   type = 'button',
   ...rest
 }) => {
+  const hasAccent = selected && Boolean(accentColor);
+  const mergedStyle = hasAccent
+    ? {
+        borderColor: accentColor,
+        backgroundColor: `${accentColor}1F`,
+        color: accentColor,
+        ...style,
+      }
+    : style;
+
   return (
     <button
       type={type}
       aria-pressed={selected}
+      style={mergedStyle}
       className={[
         'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-150 select-none cursor-pointer border whitespace-nowrap',
         selected
-          ? 'bg-ink-light text-surface-light border-ink-light dark:bg-ink-dark dark:text-canvas-dark dark:border-ink-dark shadow-xs'
+          ? hasAccent
+            ? 'font-semibold shadow-xs'
+            : 'bg-ink-light text-surface-light border-ink-light dark:bg-ink-dark dark:text-canvas-dark dark:border-ink-dark shadow-xs'
           : 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark border-black/[0.08] dark:border-white/[0.1] hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark',
         className,
       ]

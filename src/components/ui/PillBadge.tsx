@@ -15,7 +15,7 @@ export interface PillBadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 const VARIANT_CLASSES: Record<PillBadgeVariant, string> = {
-  mint: 'bg-sage-mint/14 text-[#2C7A56] dark:bg-sage-mint/20 dark:text-[#7CD9AA]',
+  mint: 'bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298]',
   coral: 'bg-coral/14 text-[#B84545] dark:bg-coral/20 dark:text-[#F49A9A]',
   lavender:
     'bg-lavender/15 text-[#4959B8] dark:bg-lavender/20 dark:text-[#B5C0FF]',

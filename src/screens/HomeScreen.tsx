@@ -4,6 +4,7 @@ import {
   Flame,
   Landmark,
   Pencil,
+  Plus,
   RefreshCw,
   TrendingUp,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import type {
   MonthlySnapshot,
   Transaction,
 } from '../types/models';
+import type { BatchQuoteResult } from '../market/quoteFetcher';
 import { Card, PillBadge, TabularAmount } from '../components/ui';
 import { NetWorthScrubChart, type ScrubbedPoint } from '../components/charts';
 import { EditEtfPositionModal } from '../components/forms/EditEtfPositionModal';
@@ -32,9 +34,11 @@ export interface HomeScreenProps {
   accounts: readonly Account[];
   holdings: readonly EtfHolding[];
   settings: Record<string, string>;
-  onRefreshQuotes?: () => Promise<void> | void;
+  onRefreshQuotes?: () => Promise<BatchQuoteResult | void> | BatchQuoteResult | void;
   onDataReload?: () => Promise<void> | void;
   onNavigate?: (tab: 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault') => void;
+  onAddAccount?: () => void;
+  onAddEtf?: () => void;
 }
 
 function formatPct(val: number | null): string {
@@ -53,10 +57,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onRefreshQuotes,
   onDataReload,
   onNavigate,
+  onAddAccount,
+  onAddEtf,
 }) => {
   const [scrubPoint, setScrubPoint] = useState<ScrubbedPoint | null>(null);
   const [refreshingQuotes, setRefreshingQuotes] = useState(false);
-  const [quoteStatus, setQuoteStatus] = useState<string | null>(null);
+  const [quoteResult, setQuoteResult] = useState<BatchQuoteResult | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteNotice, setQuoteNotice] = useState<string | null>(null);
   const [editingHolding, setEditingHolding] = useState<EtfHolding | null>(null);
 
   const parsedSettings = useMemo(
@@ -147,16 +155,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const handleRefreshQuotes = async () => {
     if (!onRefreshQuotes) {
-      setQuoteStatus('Configure a quote API key in Vault to fetch live prices.');
+      setQuoteError('Configure a quote API key in Vault to fetch live prices.');
+      setQuoteResult(null);
+      setQuoteNotice(null);
       return;
     }
     try {
       setRefreshingQuotes(true);
-      setQuoteStatus(null);
-      await onRefreshQuotes();
-      setQuoteStatus('Quotes updated.');
+      setQuoteResult(null);
+      setQuoteError(null);
+      setQuoteNotice(null);
+      const res = await onRefreshQuotes();
+      if (res && typeof res === 'object' && ('updated' in res || 'errors' in res)) {
+        setQuoteResult(res);
+      } else {
+        setQuoteNotice('Quotes updated.');
+      }
     } catch (err) {
-      setQuoteStatus(
+      setQuoteError(
         err instanceof Error ? err.message : 'Unable to refresh quotes.',
       );
     } finally {
@@ -170,7 +186,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <Card padding="lg">
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+            <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
               {scrubPoint
                 ? `${scrubPoint.yearMonth}${scrubPoint.isProjection ? ' · Projected' : ''}`
                 : latestPoint
@@ -396,15 +412,60 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </button>
           </div>
 
-          {quoteStatus && (
-            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark mb-2.5">
-              {quoteStatus}
+          {quoteError && (
+            <div className="mb-2.5 rounded-xl bg-coral/12 border border-coral/25 px-3 py-2 text-xs text-coral">
+              {quoteError}
+            </div>
+          )}
+
+          {quoteNotice && (
+            <p className="text-xs text-[#1F5C42] dark:text-[#66C298] mb-2.5">
+              {quoteNotice}
             </p>
           )}
 
+          {quoteResult && (
+            <div className="mb-3 space-y-1.5" data-testid="home-quote-feedback">
+              {quoteResult.updated.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {quoteResult.updated.map((item) => (
+                    <span
+                      key={item.holdingId}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298] tabular-nums"
+                    >
+                      {item.symbol} {currency}
+                      {item.price.toFixed(2)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {quoteResult.errors.length > 0 && (
+                <div className="rounded-xl bg-coral/10 border border-coral/25 px-3 py-2 space-y-1">
+                  {quoteResult.errors.map((e) => (
+                    <p key={e.holdingId} className="text-xs text-coral">
+                      {e.symbol} ({e.ticker}): {e.error}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {activeHoldings.length === 0 ? (
-            <div className="py-6 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
-              No ETF holdings yet. Add one in Snapshots.
+            <div className="py-6 text-center space-y-2.5">
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                No ETF holdings yet. Add your first ETF to track positions and live quotes.
+              </p>
+              {(onAddEtf || onNavigate) && (
+                <button
+                  type="button"
+                  onClick={() => (onAddEtf ? onAddEtf() : onNavigate?.('snapshots'))}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint text-white hover:bg-[#1F5C42] transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add ETF</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
@@ -501,8 +562,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
 
           {latestAccountBalances.length === 0 ? (
-            <div className="py-6 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
-              No cash accounts yet. Add one in Snapshots.
+            <div className="py-6 text-center space-y-2.5">
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                No cash accounts yet. Add your first account to track balances.
+              </p>
+              {(onAddAccount || onNavigate) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAddAccount ? onAddAccount() : onNavigate?.('snapshots')
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-lavender/20 text-[#4959B8] dark:text-[#B5C0FF] hover:bg-lavender/30 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Account</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">

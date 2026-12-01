@@ -184,7 +184,7 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
                 width={b.barW}
                 height={Math.max(1, b.incomeH)}
                 rx={4}
-                fill="#4CAF82"
+                fill="#2D7A59"
                 fillOpacity={hoveredIdx !== null && !isActive ? 0.55 : 0.9}
               />
               <rect

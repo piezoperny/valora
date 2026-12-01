@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, Trash2, X } from 'lucide-react';
+import { Plus, Search, Tags, Trash2, X } from 'lucide-react';
 import type { Category, Transaction } from '../types/models';
 import {
   Card,
@@ -8,6 +8,7 @@ import {
   SegmentedControl,
   TabularAmount,
 } from '../components/ui';
+import { getCategoryColor, getCategoryIcon } from '../components/ui/CategoryIcon';
 
 export interface LedgerScreenProps {
   transactions: readonly Transaction[];
@@ -17,6 +18,7 @@ export interface LedgerScreenProps {
   onAddTransaction: () => void;
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => Promise<void> | void;
+  onManageCategories?: () => void;
 }
 
 type TypeFilter = 'all' | 'withdrawal' | 'deposit';
@@ -29,6 +31,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   onAddTransaction,
   onEditTransaction,
   onDeleteTransaction,
+  onManageCategories,
 }) => {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -76,14 +79,18 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     return Array.from(seen).sort((a, b) => a.localeCompare(b));
   }, [activeTxs]);
 
-  const categoryColorMap = useMemo(() => {
-    const map = new Map<string, string>();
+  const categoryMetaMap = useMemo(() => {
+    const primaryMap = new Map<string, { color: string; iconKey: string }>();
+    const exactMap = new Map<string, { color: string; iconKey: string }>();
     for (const c of categories) {
-      if (!map.has(c.primary_name)) {
-        map.set(c.primary_name, c.color_hex);
+      const color = getCategoryColor(c.primary_name, c.color_hex);
+      const entry = { color, iconKey: c.icon_key };
+      if (!primaryMap.has(c.primary_name)) {
+        primaryMap.set(c.primary_name, entry);
       }
+      exactMap.set(`${c.primary_name}::${c.secondary_name}`, entry);
     }
-    return map;
+    return { primaryMap, exactMap };
   }, [categories]);
 
   const filtered = useMemo(() => {
@@ -137,14 +144,26 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                   : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onAddTransaction}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 transition-opacity cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Transaction</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {onManageCategories && (
+              <button
+                type="button"
+                onClick={onManageCategories}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <Tags className="w-3.5 h-3.5" />
+                <span>Categories</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onAddTransaction}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Transaction</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 gap-2.5">
@@ -267,23 +286,55 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
               selected={selectedCategory === 'ALL'}
               onClick={() => setSelectedCategory('ALL')}
             />
-            {primaryCategories.map((cat) => (
-              <FilterChip
-                key={cat}
-                label={cat}
-                selected={selectedCategory === cat}
-                onClick={() =>
-                  setSelectedCategory((prev) => (prev === cat ? 'ALL' : cat))
-                }
-              />
-            ))}
+            {primaryCategories.map((cat) => {
+              const meta = categoryMetaMap.primaryMap.get(cat);
+              const color = meta?.color ?? getCategoryColor(cat);
+              const Icon = getCategoryIcon(cat, meta?.iconKey);
+              const isSelected = selectedCategory === cat;
+              return (
+                <FilterChip
+                  key={cat}
+                  label={cat}
+                  selected={isSelected}
+                  accentColor={color}
+                  icon={
+                    <Icon
+                      className="w-3 h-3"
+                      style={{ color: isSelected ? 'currentColor' : color }}
+                    />
+                  }
+                  onClick={() =>
+                    setSelectedCategory((prev) => (prev === cat ? 'ALL' : cat))
+                  }
+                />
+              );
+            })}
           </div>
         </div>
       </Card>
 
       {/* Transactions List */}
       <Card padding="none">
-        {filtered.length === 0 ? (
+        {activeTxs.length === 0 ? (
+          <div className="py-12 px-4 text-center space-y-3">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-ink-light dark:text-ink-dark">
+                No transactions yet
+              </p>
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark max-w-xs mx-auto">
+                Start tracking your spending and income by logging your first transaction.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onAddTransaction}
+              className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-sage-mint text-white shadow-xs hover:opacity-95 active:scale-95 transition-all cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add first transaction</span>
+            </button>
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="py-12 px-4 text-center space-y-2">
             <p className="text-sm font-medium text-ink-light dark:text-ink-dark">
               No matching transactions
@@ -295,7 +346,12 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
         ) : (
           <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
             {filtered.map((tx) => {
-              const color = categoryColorMap.get(tx.primary_category) ?? '#9AA5B1';
+              const meta =
+                categoryMetaMap.exactMap.get(
+                  `${tx.primary_category}::${tx.secondary_category}`,
+                ) ?? categoryMetaMap.primaryMap.get(tx.primary_category);
+              const color = meta?.color ?? getCategoryColor(tx.primary_category);
+              const Icon = getCategoryIcon(tx.primary_category, meta?.iconKey);
               return (
                 <div
                   key={tx.id}
@@ -304,17 +360,28 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: color }}
-                    />
+                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: `${color}1C`,
+                        color,
+                      }}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </span>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-medium text-ink-light dark:text-ink-dark truncate">
                           {tx.primary_category}
                         </span>
                         {tx.secondary_category && (
-                          <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate">
-                            · {tx.secondary_category}
+                          <span
+                            className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium truncate max-w-[160px]"
+                            style={{
+                              backgroundColor: `${color}16`,
+                              color,
+                            }}
+                          >
+                            {tx.secondary_category}
                           </span>
                         )}
                       </div>

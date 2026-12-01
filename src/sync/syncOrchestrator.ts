@@ -49,7 +49,7 @@ export interface SyncOrchestratorOptions {
   onAuthExpired?: () => void;
 }
 
-const DEFAULT_DEBOUNCE_MS = 5000;
+export const DEFAULT_DEBOUNCE_MS = 60_000;
 const MAX_SYNC_LOG_ENTRIES = 20;
 export const CSV_MIRROR_STORAGE_KEY = 'valora_gdrive_csv_mirror';
 
@@ -439,6 +439,10 @@ export class SyncOrchestrator {
   }
 
   async syncNow(): Promise<SyncState> {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
     if (this.syncInFlight) {
       return this.syncInFlight;
     }

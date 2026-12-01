@@ -271,7 +271,7 @@ const RAW_DEFAULT_CATEGORIES: ReadonlyArray<{
   // 7: dining out
   { primary: 'dining out', secondary: 'dining out', type: 'expense', icon: 'utensils', color: '#FFB74D' },
   // 8: food
-  { primary: 'food', secondary: 'groceries', type: 'expense', icon: 'shopping-cart', color: '#4CAF82' },
+  { primary: 'food', secondary: 'groceries', type: 'expense', icon: 'shopping-cart', color: '#2D7A59' },
   // 9-11: gifts
   { primary: 'gifts', secondary: 'family', type: 'expense', icon: 'gift', color: '#F06292' },
   { primary: 'gifts', secondary: 'friends', type: 'expense', icon: 'gift', color: '#F06292' },
@@ -288,9 +288,9 @@ const RAW_DEFAULT_CATEGORIES: ReadonlyArray<{
   { primary: 'homeneeds', secondary: 'appliances', type: 'expense', icon: 'plug', color: '#A1887F' },
   { primary: 'homeneeds', secondary: 'cleaning supplies', type: 'expense', icon: 'spray-can', color: '#A1887F' },
   // 21-23: income
-  { primary: 'income', secondary: 'refunds', type: 'income', icon: 'rotate-ccw', color: '#4CAF82' },
-  { primary: 'income', secondary: 'salary', type: 'income', icon: 'wallet', color: '#4CAF82' },
-  { primary: 'income', secondary: 'side projects', type: 'income', icon: 'briefcase', color: '#4CAF82' },
+  { primary: 'income', secondary: 'refunds', type: 'income', icon: 'rotate-ccw', color: '#2D7A59' },
+  { primary: 'income', secondary: 'salary', type: 'income', icon: 'wallet', color: '#2D7A59' },
+  { primary: 'income', secondary: 'side projects', type: 'income', icon: 'briefcase', color: '#2D7A59' },
   // 24-26: insurance
   { primary: 'insurance', secondary: 'health insurance', type: 'expense', icon: 'shield-plus', color: '#7986CB' },
   { primary: 'insurance', secondary: 'auto insurance', type: 'expense', icon: 'shield-check', color: '#7986CB' },

@@ -7,17 +7,20 @@ import {
   Home,
   LayoutGrid,
   ListOrdered,
-  Lock,
   Monitor,
   Moon,
   Plus,
   RefreshCw,
   Shield,
   Sun,
-  Wallet,
   WifiOff,
 } from 'lucide-react';
-import { getDbClient, OpfsTabLockError, type StorageBackend } from './db';
+import {
+  getDbClient,
+  OpfsTabLockError,
+  type CreateCategoryInput,
+  type StorageBackend,
+} from './db';
 import type {
   Account,
   AccountSnapshot,
@@ -29,9 +32,18 @@ import type {
   RowConflict,
   Transaction,
 } from './types/models';
-import { BottomSheetOrModal, Card, PillBadge } from './components/ui';
+import {
+  BottomSheetOrModal,
+  Card,
+  PillBadge,
+  ValoraLogo,
+  ValoraWordmark,
+} from './components/ui';
 import { PwaUpdateBanner } from './components/ui/PwaUpdateBanner';
 import {
+  AddAccountModal,
+  AddEtfModal,
+  ManageCategoriesModal,
   QuickAddTransactionModal,
   type AddAccountPayload,
   type AddEtfPayload,
@@ -42,7 +54,11 @@ import { LedgerScreen } from './screens/LedgerScreen';
 import { SnapshotsMatrixScreen } from './screens/SnapshotsMatrixScreen';
 import { InsightsScreen } from './screens/InsightsScreen';
 import { VaultScreen } from './screens/VaultScreen';
-import { getQuoteConfig, refreshHoldingsQuotes } from './market/quoteFetcher';
+import {
+  getQuoteConfig,
+  refreshHoldingsQuotes,
+  type BatchQuoteResult,
+} from './market/quoteFetcher';
 import {
   getStoredPinHash,
   isPinEnabled,
@@ -133,12 +149,21 @@ const SyncStatusPill: React.FC<{
     <button
       type="button"
       onClick={onClick}
+      title={
+        dirtyCount > 0 ? 'Auto-syncs 1 minute after your last edit' : undefined
+      }
       className="cursor-pointer"
       data-testid="sync-status-pill"
     >
-      <PillBadge variant="mint" icon={<CheckCircle2 className="w-3 h-3" />}>
-        Synced
-      </PillBadge>
+      {dirtyCount > 0 ? (
+        <PillBadge variant="amber" icon={<CheckCircle2 className="w-3 h-3" />}>
+          Synced · pending
+        </PillBadge>
+      ) : (
+        <PillBadge variant="mint" icon={<CheckCircle2 className="w-3 h-3" />}>
+          Synced
+        </PillBadge>
+      )}
     </button>
   );
 };
@@ -186,9 +211,12 @@ export function App() {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [syncMeta, setSyncMeta] = useState<Record<string, string>>({});
 
-  // Quick-Add / Edit Transaction Modal
+  // Quick-Add / Edit Transaction & Onboarding / Category Modals
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [manageCategoriesOpen, setManageCategoriesOpen] = useState(false);
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [addEtfOpen, setAddEtfOpen] = useState(false);
 
   // Sync Orchestrator & Conflict Resolution Modal
   const [syncState, setSyncState] = useState<SyncState>(() =>
@@ -360,7 +388,7 @@ export function App() {
     return 'synced';
   }, [isOnline, syncState.status]);
 
-  const handleRefreshQuotes = useCallback(async () => {
+  const handleRefreshQuotes = useCallback(async (): Promise<BatchQuoteResult> => {
     const cfg = getQuoteConfig();
     if (!cfg.apiKey) {
       throw new Error(
@@ -375,9 +403,7 @@ export function App() {
         last_price_updated_at: item.updatedAt,
       });
     }
-    if (res.updated.length === 0 && res.errors.length > 0) {
-      throw new Error(res.errors[0].error);
-    }
+    return res;
   }, [holdings]);
 
   const handleUnlockWithPin = async (e: React.FormEvent) => {
@@ -508,6 +534,23 @@ export function App() {
     await client.settings.set(key, value);
   };
 
+  const handleCreateCategory = async (
+    input: CreateCategoryInput,
+  ): Promise<Category> => {
+    const client = getDbClient();
+    const created = await client.categories.create(input);
+    await loadAllData();
+    return created;
+  };
+
+  const handleToggleArchiveCategory = async (cat: Category): Promise<void> => {
+    const client = getDbClient();
+    await client.categories.update(cat.id, {
+      is_archived: cat.is_archived ? 0 : 1,
+    });
+    await loadAllData();
+  };
+
   const cycleTheme = () => {
     setTheme((prev) =>
       prev === 'system' ? 'light' : prev === 'light' ? 'dark' : 'system',
@@ -521,8 +564,10 @@ export function App() {
     return (
       <div className="min-h-screen bg-canvas-light dark:bg-canvas-dark text-ink-light dark:text-ink-dark flex items-center justify-center p-6">
         <Card padding="lg" className="max-w-md w-full text-center space-y-3">
-          <Wallet className="w-8 h-8 text-amber-pastel mx-auto" />
-          <h1 className="text-lg font-semibold">Valora Database Open Elsewhere</h1>
+          <ValoraLogo size={36} className="mx-auto" />
+          <h1 className="text-lg font-semibold">
+            <ValoraWordmark /> database open elsewhere
+          </h1>
           <p className="text-sm text-ink-muted-light dark:text-ink-muted-dark">
             {tabLockError}
           </p>
@@ -544,10 +589,12 @@ export function App() {
       <div className="min-h-screen bg-canvas-light dark:bg-canvas-dark text-ink-light dark:text-ink-dark flex items-center justify-center p-6">
         <Card padding="lg" className="max-w-sm w-full space-y-4 text-center">
           <div className="w-12 h-12 rounded-2xl bg-sage-mint/15 text-sage-mint flex items-center justify-center mx-auto">
-            <Lock className="w-6 h-6" />
+            <ValoraLogo size={28} />
           </div>
           <div>
-            <h1 className="text-lg font-semibold">Unlock Valora</h1>
+            <h1 className="text-lg font-semibold">
+              Unlock <ValoraWordmark />
+            </h1>
             <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark mt-1">
               Enter your device PIN to access your local vault.
             </p>
@@ -594,13 +641,11 @@ export function App() {
         <div className="space-y-6">
           <div className="flex items-center justify-between px-2 pt-1">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-2xl bg-sage-mint/15 text-sage-mint flex items-center justify-center">
-                <Wallet className="w-5 h-5" />
+              <div className="w-9 h-9 rounded-2xl bg-sage-mint/15 flex items-center justify-center">
+                <ValoraLogo size={22} />
               </div>
               <div>
-                <span className="font-semibold tracking-tight text-base block leading-none">
-                  Valora
-                </span>
+                <ValoraWordmark className="text-base block leading-none" />
                 <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
                   {storageBackend ? `SQLite (${storageBackend})` : 'Loading…'}
                 </span>
@@ -638,7 +683,7 @@ export function App() {
                   className={[
                     'w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium transition-colors cursor-pointer',
                     active
-                      ? 'bg-sage-mint/14 text-[#2C7A56] dark:bg-sage-mint/20 dark:text-[#7CD9AA]'
+                      ? 'bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298]'
                       : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-ink-light dark:hover:text-ink-dark',
                   ].join(' ')}
                 >
@@ -654,7 +699,9 @@ export function App() {
           <div className="flex items-center justify-between px-1">
             <SyncStatusPill
               state={syncPillState}
-              dirtyCount={syncMeta.local_dirty === '1' ? 1 : 0}
+              dirtyCount={
+                syncState.pendingChanges || syncMeta.local_dirty === '1' ? 1 : 0
+              }
               onClick={() => setActiveTab('vault')}
             />
             <button
@@ -681,18 +728,18 @@ export function App() {
         {/* Mobile Top Bar (< 1024px) */}
         <header className="lg:hidden sticky top-0 z-30 bg-canvas-light/85 dark:bg-canvas-dark/85 backdrop-blur-md border-b border-black/[0.05] dark:border-white/[0.06] px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-sage-mint/15 text-sage-mint flex items-center justify-center">
-              <Wallet className="w-4 h-4" />
+            <div className="w-8 h-8 rounded-xl bg-sage-mint/15 flex items-center justify-center">
+              <ValoraLogo size={20} />
             </div>
-            <span className="font-semibold tracking-tight text-base">
-              Valora
-            </span>
+            <ValoraWordmark className="text-base" />
           </div>
 
           <div className="flex items-center gap-2">
             <SyncStatusPill
               state={syncPillState}
-              dirtyCount={syncMeta.local_dirty === '1' ? 1 : 0}
+              dirtyCount={
+                syncState.pendingChanges || syncMeta.local_dirty === '1' ? 1 : 0
+              }
               onClick={() => setActiveTab('vault')}
             />
             <button
@@ -724,6 +771,8 @@ export function App() {
                   onRefreshQuotes={handleRefreshQuotes}
                   onDataReload={loadAllData}
                   onNavigate={setActiveTab}
+                  onAddAccount={() => setAddAccountOpen(true)}
+                  onAddEtf={() => setAddEtfOpen(true)}
                 />
               )}
 
@@ -742,6 +791,7 @@ export function App() {
                     setQuickAddOpen(true);
                   }}
                   onDeleteTransaction={handleDeleteTransaction}
+                  onManageCategories={() => setManageCategoriesOpen(true)}
                 />
               )}
 
@@ -768,6 +818,11 @@ export function App() {
                   monthlySnapshots={monthlySnapshots}
                   settings={settings}
                   onSaveSetting={handleSaveSetting}
+                  accounts={accounts}
+                  holdings={holdings}
+                  accountSnapshots={accountSnapshots}
+                  etfSnapshots={etfSnapshots}
+                  privacyMask={settings.privacy_mask === '1'}
                 />
               )}
 
@@ -825,19 +880,19 @@ export function App() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 data-testid={`mobile-nav-${item.id}`}
-                className={[
-                  'flex flex-col items-center justify-center px-3 py-1.5 rounded-full text-[10px] font-medium transition-colors cursor-pointer',
-                  active
-                    ? 'bg-sage-mint/18 text-[#2C7A56] dark:bg-sage-mint/25 dark:text-[#7CD9AA]'
-                    : 'text-ink-muted-light dark:text-ink-muted-dark',
-                ].join(' ')}
-              >
-                {item.icon}
-                <span className="mt-0.5">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+                  className={[
+                    'flex flex-col items-center justify-center px-3 py-1.5 rounded-full text-[10px] font-medium transition-colors cursor-pointer',
+                    active
+                      ? 'bg-sage-mint/18 text-[#1F5C42] dark:bg-sage-mint/25 dark:text-[#66C298]'
+                      : 'text-ink-muted-light dark:text-ink-muted-dark',
+                  ].join(' ')}
+                >
+                  {item.icon}
+                  <span className="mt-0.5">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
 
         <button
           type="button"
@@ -865,6 +920,30 @@ export function App() {
         initialTransaction={editingTx}
         onSubmit={handleSubmitTransaction}
         onDelete={handleDeleteTransaction}
+        onCreateCategory={handleCreateCategory}
+      />
+
+      {/* Category Management Modal */}
+      <ManageCategoriesModal
+        open={manageCategoriesOpen}
+        onClose={() => setManageCategoriesOpen(false)}
+        categories={categories}
+        onCreateCategory={handleCreateCategory}
+        onToggleArchiveCategory={handleToggleArchiveCategory}
+      />
+
+      {/* Home Onboarding Modals */}
+      <AddAccountModal
+        open={addAccountOpen}
+        onClose={() => setAddAccountOpen(false)}
+        defaultCurrency={settings.currency_code || 'EUR'}
+        onSubmit={handleAddAccount}
+      />
+
+      <AddEtfModal
+        open={addEtfOpen}
+        onClose={() => setAddEtfOpen(false)}
+        onSubmit={handleAddEtf}
       />
 
       {/* Smart Row-Level Sync Conflict Resolution Modal */}

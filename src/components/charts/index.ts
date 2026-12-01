@@ -12,3 +12,9 @@ export {
   CashflowBarChart,
   type CashflowBarChartProps,
 } from './CashflowBarChart';
+export {
+  PortfolioColumnsChart,
+  type PortfolioColumnsChartProps,
+  type PortfolioRange,
+  type PortfolioColumnMode,
+} from './PortfolioColumnsChart';
