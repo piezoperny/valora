@@ -297,8 +297,13 @@ export function App() {
     const unsubMutate = client.onMutate(() => {
       void loadAllData();
     });
+    let lastLoadedSyncAt: number | null = null;
     const unsubSync = syncOrchestrator.subscribeSyncState((next) => {
       setSyncState(next);
+      if (next.status === 'SYNCED' && next.lastSyncedAtMs && next.lastSyncedAtMs !== lastLoadedSyncAt) {
+        lastLoadedSyncAt = next.lastSyncedAtMs;
+        void loadAllData();
+      }
       if (next.status === 'CONFLICT' && next.conflicts.length > 0) {
         setConflictModalOpen(true);
       }

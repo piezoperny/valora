@@ -19,6 +19,7 @@ import {
 import { getDbClient } from '../db';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
 import { decodeSetupBundle, encodeSetupBundle } from '../sync/setupBundle';
+import { syncOrchestrator } from '../sync/syncOrchestrator';
 import {
   clearQuoteConfig,
   getQuoteConfig,
@@ -843,8 +844,8 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
           Your canonical <code className="font-mono">valora.db</code> lives in
           your Google Drive (<code className="font-mono">drive.file</code> scope
-          only) and merges row-by-row across devices. OAuth tokens stay strictly
-          in memory.
+          only) and merges row-by-row across devices. Credentials stay strictly
+          on this device and are never stored in <code className="font-mono">valora.db</code>.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -853,7 +854,8 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               Google OAuth Web Client ID
             </label>
             <input
-              type="text"
+              type="password"
+              autoComplete="off"
               value={driveClientId}
               onChange={(e) => setDriveClientId(e.target.value)}
               placeholder="1234567890-xxxx.apps.googleusercontent.com"
@@ -940,14 +942,14 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         )}
 
         {/* KeePass 1-Paste Setup Bundle */}
-        <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
+        <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-semibold">
                 KeePass 1-Paste Setup Bundle
               </p>
               <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                Packs your Client ID, Picker Key, Drive File ID &amp; Quote API key into one string for new devices.
+                Deterministic bundle for new PCs &amp; Android — once restored, keys are masked automatically.
               </p>
             </div>
             <button
@@ -964,12 +966,11 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 try {
                   await navigator.clipboard.writeText(bundle);
                   setDriveStatusMsg(
-                    'Copied Valora Setup Bundle to clipboard — paste it into KeePass!',
+                    'Copied deterministic Valora Setup Bundle to clipboard — save it in KeePass!',
                   );
                 } catch {
-                  setSetupBundleInput(bundle);
                   setDriveStatusMsg(
-                    'Generated Setup Bundle in the box below — copy it into KeePass.',
+                    'Clipboard blocked by browser — please copy from a secure HTTPS context.',
                   );
                 }
               }}
@@ -978,12 +979,30 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               Copy Setup Bundle
             </button>
           </div>
+
+          {/* Live Checklist of Included Fields */}
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            <PillBadge variant={driveClientId.trim() ? 'mint' : 'neutral'}>
+              Client ID {driveClientId.trim() ? '✓' : '—'}
+            </PillBadge>
+            <PillBadge variant={pickerApiKey.trim() ? 'mint' : 'neutral'}>
+              Picker Key {pickerApiKey.trim() ? '✓' : '—'}
+            </PillBadge>
+            <PillBadge variant={syncState.driveFileId ? 'mint' : 'neutral'}>
+              Drive File {syncState.driveFileId ? `✓ (${syncState.driveFileName || 'linked'})` : '—'}
+            </PillBadge>
+            <PillBadge variant={quoteApiKey.trim() ? 'mint' : 'neutral'}>
+              Quotes Key {quoteApiKey.trim() ? '✓' : '—'}
+            </PillBadge>
+          </div>
+
           <div className="flex items-center gap-2">
             <input
-              type="text"
+              type="password"
+              autoComplete="off"
               value={setupBundleInput}
               onChange={(e) => setSetupBundleInput(e.target.value)}
-              placeholder="Paste valora-setup:v1:... from KeePass"
+              placeholder="Paste valora-setup:v1:... from KeePass (hidden once restored)"
               className="flex-1 min-w-0 rounded-xl px-3 py-2 text-xs font-mono bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
             />
             <button
@@ -1000,13 +1019,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     setPickerApiKey(decoded.pickerApiKey);
                     window.localStorage.setItem(GDRIVE_PICKER_KEY, decoded.pickerApiKey);
                   }
-                  if (decoded.driveFileId) {
-                    const client = getDbClient();
-                    await client.syncMeta.set('last_synced_drive_file_id', decoded.driveFileId);
-                    if (decoded.driveFileName) {
-                      await client.syncMeta.set('last_synced_drive_file_name', decoded.driveFileName);
-                    }
-                  }
                   if (decoded.quoteProvider && decoded.quoteApiKey) {
                     setQuoteProvider(decoded.quoteProvider);
                     setQuoteApiKey(decoded.quoteApiKey);
@@ -1015,9 +1027,16 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                       apiKey: decoded.quoteApiKey,
                     });
                   }
+                  if (decoded.driveFileId) {
+                    await syncOrchestrator.linkDriveFileId(
+                      decoded.driveFileId,
+                      decoded.driveFileName,
+                    );
+                  }
+                  // Clear input immediately so bundle is never shown again
                   setSetupBundleInput('');
                   setDriveStatusMsg(
-                    'Restored full Valora setup! Tap "Connect Drive" to start syncing.',
+                    'Restored full Valora setup! Tap "Connect Drive" to pull valora.db immediately.',
                   );
                 } catch (err) {
                   setDriveStatusMsg(

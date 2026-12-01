@@ -68,11 +68,51 @@ declare global {
   }
 }
 
-// Strictly in-memory session token state (never written to DB or web storage).
+// Device-local session token cache (never written to valora.db).
+// Persisted in localStorage with its exact expiry timestamp so Android PWA
+// tab suspends/reloads do not drop the 1-hour OAuth token after 30 seconds.
+const TOKEN_SESSION_STORAGE_KEY = 'valora_gdrive_token_session';
 let currentSession: GoogleAuthSession | null = null;
 let gisLoadPromise: Promise<void> | null = null;
 
 const TOKEN_EXPIRY_BUFFER_MS = 60_000;
+
+function readPersistedSession(): GoogleAuthSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(TOKEN_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GoogleAuthSession>;
+    if (
+      typeof parsed.accessToken === 'string' &&
+      parsed.accessToken.length > 0 &&
+      typeof parsed.expiresAtMs === 'number' &&
+      typeof parsed.scope === 'string'
+    ) {
+      return {
+        accessToken: parsed.accessToken,
+        expiresAtMs: parsed.expiresAtMs,
+        scope: parsed.scope,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writePersistedSession(session: GoogleAuthSession | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (session) {
+      window.localStorage.setItem(TOKEN_SESSION_STORAGE_KEY, JSON.stringify(session));
+    } else {
+      window.localStorage.removeItem(TOKEN_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function isNavigatorOnline(): boolean {
   if (typeof navigator === 'undefined') return true;
@@ -80,8 +120,13 @@ export function isNavigatorOnline(): boolean {
 }
 
 export function getAuthSession(): GoogleAuthSession | null {
+  if (!currentSession) {
+    currentSession = readPersistedSession();
+  }
   if (!currentSession) return null;
   if (Date.now() >= currentSession.expiresAtMs - TOKEN_EXPIRY_BUFFER_MS) {
+    currentSession = null;
+    writePersistedSession(null);
     return null;
   }
   return currentSession;
@@ -97,10 +142,12 @@ export function isTokenValid(): boolean {
 
 export function setInMemorySession(session: GoogleAuthSession | null): void {
   currentSession = session;
+  writePersistedSession(session);
 }
 
 export function invalidateAccessToken(): void {
   currentSession = null;
+  writePersistedSession(null);
 }
 
 export async function loadGisScript(): Promise<void> {
@@ -224,7 +271,7 @@ export async function requestAccessToken(
           expiresAtMs: Date.now() + expiresInSec * 1000,
           scope: resp.scope ?? GOOGLE_DRIVE_FILE_SCOPE,
         };
-        currentSession = session;
+        setInMemorySession(session);
         resolve(session);
       },
       error_callback: (err) => {

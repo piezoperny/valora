@@ -203,16 +203,47 @@ export class SyncOrchestrator {
     }
   }
 
+  async linkDriveFileId(fileId: string, fileName?: string): Promise<void> {
+    const cleanId = fileId.trim();
+    if (!cleanId) return;
+    await this.dbClient.syncMeta.set('last_synced_drive_file_id', cleanId);
+    if (fileName?.trim()) {
+      await this.dbClient.syncMeta.set('last_synced_drive_file_name', fileName.trim());
+    }
+    this.setState({
+      driveFileId: cleanId,
+      driveFileName: fileName?.trim() || this.state.driveFileName,
+      status: !googleAuth.isNavigatorOnline()
+        ? 'OFFLINE'
+        : googleAuth.isTokenValid()
+          ? 'SYNCING'
+          : 'NEEDS_RECONNECT',
+      error: null,
+    });
+    if (googleAuth.isNavigatorOnline() && googleAuth.isTokenValid()) {
+      await this.syncNow();
+    }
+  }
+
   async connectDrive(clientId: string): Promise<void> {
     try {
       await googleAuth.requestAccessToken(clientId);
       const driveFileId =
         this.state.driveFileId ?? (await this.dbClient.syncMeta.get('last_synced_drive_file_id'));
-      this.setState({
-        driveFileId: driveFileId || null,
-        status: driveFileId ? 'SYNCED' : 'UNLINKED',
-        error: null,
-      });
+      if (driveFileId) {
+        this.setState({
+          driveFileId,
+          status: 'SYNCING',
+          error: null,
+        });
+        await this.syncNow();
+      } else {
+        this.setState({
+          driveFileId: null,
+          status: 'UNLINKED',
+          error: null,
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const isOffline =
@@ -361,7 +392,20 @@ export class SyncOrchestrator {
       // Remote changed: download remote bytes
       const remoteBytes = await driveClient.downloadFileBytes(token, driveFileId);
 
-      if (!localDirty) {
+      // If this device has never synced and has no local transactions/snapshots yet,
+      // treat it as a clean initial pull so Drive's valora.db loads immediately.
+      let treatAsCleanPull = !localDirty;
+      if (!treatAsCleanPull && lastSyncedAtMs === 0) {
+        const [localTxs, localSnaps] = await Promise.all([
+          this.dbClient.transactions.list(),
+          this.dbClient.snapshots.listMonthly(),
+        ]);
+        if (localTxs.length === 0 && localSnaps.length === 0) {
+          treatAsCleanPull = true;
+        }
+      }
+
+      if (treatAsCleanPull) {
         // Local clean: replace local DB with validated remote DB
         await this.dbClient.importDatabaseBytes(remoteBytes);
         const now = Date.now();
@@ -376,6 +420,7 @@ export class SyncOrchestrator {
           lastSyncedAtMs: now,
           pendingChanges: false,
           driveFileName: remoteMeta.name,
+          error: null,
         });
         return this.getSyncState();
       }
@@ -400,9 +445,20 @@ export class SyncOrchestrator {
       await this.pushLocalToDrive(token, driveFileId);
       return this.getSyncState();
     } catch (err) {
-      if (err instanceof driveClient.DriveHttpError && err.isAuthError) {
-        this.handleHttpError(err.status);
-        return this.getSyncState();
+      if (err instanceof driveClient.DriveHttpError) {
+        if (err.status === 401) {
+          this.handleHttpError(err.status);
+          return this.getSyncState();
+        }
+        if (err.status === 403 || err.status === 404) {
+          this.setState({
+            status: 'UNLINKED',
+            error:
+              `Google Drive returned HTTP ${err.status} for this File ID. ` +
+              `Tap "Pick valora.db" once to grant access to the file.`,
+          });
+          return this.getSyncState();
+        }
       }
       const message = err instanceof Error ? err.message : String(err);
       this.setState({
