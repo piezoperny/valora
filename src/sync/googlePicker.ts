@@ -15,6 +15,7 @@ export interface PickedDriveItem {
 export interface PickDriveOptions {
   accessToken: string;
   apiKey?: string;
+  clientId?: string;
   mode: 'file' | 'folder';
   title?: string;
 }
@@ -47,6 +48,7 @@ interface PickerBuilder {
   addView: (view: unknown) => PickerBuilder;
   setOAuthToken: (token: string) => PickerBuilder;
   setDeveloperKey: (key: string) => PickerBuilder;
+  setAppId: (appId: string) => PickerBuilder;
   setTitle: (title: string) => PickerBuilder;
   setCallback: (cb: (data: GooglePickerResponse) => void) => PickerBuilder;
   build: () => { setVisible: (visible: boolean) => void };
@@ -173,6 +175,7 @@ export async function openDrivePicker(
             .setIncludeFolders(true)
             .setSelectFolderEnabled(false);
 
+    const appId = options.clientId?.trim().split('-')[0];
     const builder = new pickerNs.PickerBuilder()
       .addView(view)
       .setOAuthToken(options.accessToken)
@@ -181,8 +184,11 @@ export async function openDrivePicker(
           (options.mode === 'folder'
             ? 'Select Valora Backup Folder'
             : 'Select valora.db in Google Drive'),
-      )
-      .setCallback((data: GooglePickerResponse) => {
+      );
+    if (appId && /^\d+$/.test(appId)) {
+      builder.setAppId(appId);
+    }
+    builder.setCallback((data: GooglePickerResponse) => {
         if (data.action === pickerNs.Action.PICKED && data.docs && data.docs.length > 0) {
           const doc = data.docs[0];
           const mimeType = doc.mimeType ?? 'application/octet-stream';

@@ -341,6 +341,7 @@ export class SyncOrchestrator {
 
   async pickDriveFile(options: {
     apiKey?: string;
+    clientId?: string;
     mode?: 'file' | 'folder';
   } = {}): Promise<googlePicker.PickedDriveItem | null> {
     const token = googleAuth.getAccessToken();
@@ -352,9 +353,16 @@ export class SyncOrchestrator {
       );
     }
 
+    const resolvedClientId =
+      options.clientId ||
+      (typeof window !== 'undefined'
+        ? window.localStorage.getItem('valora_gdrive_client_id') || undefined
+        : undefined);
+
     const picked = await googlePicker.openDrivePicker({
       accessToken: token,
       apiKey: options.apiKey,
+      clientId: resolvedClientId,
       mode: options.mode ?? 'file',
     });
 
