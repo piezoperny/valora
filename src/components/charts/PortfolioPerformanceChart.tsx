@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   PortfolioPerformancePoint,
   PortfolioPerformanceRange,
@@ -20,10 +20,37 @@ export interface PortfolioPerformanceChartProps {
   className?: string;
 }
 
-const CHART_WIDTH = 680;
+const DEFAULT_CHART_WIDTH = 680;
 const PAD_X = 16;
 const PAD_TOP = 18;
 const PAD_BOTTOM = 24;
+
+function clientToSvgX(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+  vbWidth: number,
+  vbHeight: number,
+): number {
+  const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
+  if (ctm && typeof svg.createSVGPoint === 'function') {
+    try {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const local = pt.matrixTransform(ctm.inverse());
+      if (Number.isFinite(local.x)) return local.x;
+    } catch {
+      // fall back to manual xMidYMid meet math
+    }
+  }
+  const rect = svg.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return 0;
+  const scale = Math.min(rect.width / vbWidth, rect.height / vbHeight);
+  const renderedW = vbWidth * scale;
+  const offsetX = (rect.width - renderedW) / 2;
+  return (clientX - rect.left - offsetX) / scale;
+}
 
 const RANGES: readonly { value: PortfolioPerformanceRange; label: string }[] = [
   { value: '3M', label: '3M' },
@@ -66,7 +93,22 @@ export const PortfolioPerformanceChart: React.FC<
 }) => {
   const [mode, setMode] = useState<PortfolioChartMode>('value');
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [chartWidth, setChartWidth] = useState<number>(DEFAULT_CHART_WIDTH);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 240) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const firstPoint = series[0] ?? null;
   const lastPoint = series[series.length - 1] ?? null;
@@ -81,9 +123,15 @@ export const PortfolioPerformanceChart: React.FC<
   }, [firstPoint, displayPoint]);
 
   const periodGainPct = useMemo(() => {
-    if (!firstPoint || firstPoint.marketValue <= 0) return 0;
-    return (periodGain / firstPoint.marketValue) * 100;
-  }, [firstPoint, periodGain]);
+    if (!firstPoint || !displayPoint) return 0;
+    if (firstPoint.marketValue > 0) {
+      return (periodGain / firstPoint.marketValue) * 100;
+    }
+    if (displayPoint.netInvested > 0) {
+      return (periodGain / displayPoint.netInvested) * 100;
+    }
+    return 0;
+  }, [firstPoint, displayPoint, periodGain]);
 
   const unrealizedGainPct = useMemo(() => {
     if (!displayPoint || displayPoint.netInvested <= 0) return 0;
@@ -92,7 +140,7 @@ export const PortfolioPerformanceChart: React.FC<
 
   const chartGeometry = useMemo(() => {
     if (series.length === 0) return null;
-    const plotW = CHART_WIDTH - PAD_X * 2;
+    const plotW = chartWidth - PAD_X * 2;
     const plotH = height - PAD_TOP - PAD_BOTTOM;
 
     const values =
@@ -159,16 +207,29 @@ export const PortfolioPerformanceChart: React.FC<
       zeroY: toY(0),
       baselineY,
     };
-  }, [series, mode, height]);
+  }, [series, mode, height, chartWidth]);
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!svgRef.current || series.length === 0) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * CHART_WIDTH;
-    const plotW = CHART_WIDTH - PAD_X * 2;
-    const ratio = Math.max(0, Math.min(1, (relX - PAD_X) / plotW));
-    const idx = Math.round(ratio * (series.length - 1));
-    setActiveIndex(idx);
+    if (!svgRef.current || !chartGeometry || chartGeometry.mainPts.length === 0) {
+      return;
+    }
+    const svgX = clientToSvgX(
+      svgRef.current,
+      e.clientX,
+      e.clientY,
+      chartWidth,
+      height,
+    );
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < chartGeometry.mainPts.length; i++) {
+      const d = Math.abs(chartGeometry.mainPts[i].x - svgX);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    setActiveIndex(bestIdx);
   };
 
   const activePt =
@@ -317,12 +378,13 @@ export const PortfolioPerformanceChart: React.FC<
           No portfolio snapshot history in this range yet.
         </div>
       ) : (
-        <div>
+        <div ref={containerRef} className="w-full">
           <svg
             ref={svgRef}
-            viewBox={`0 0 ${CHART_WIDTH} ${height}`}
+            viewBox={`0 0 ${chartWidth} ${height}`}
             className="w-full overflow-visible touch-none select-none cursor-crosshair"
             style={{ height }}
+            onPointerDown={handlePointerMove}
             onPointerMove={handlePointerMove}
             onPointerLeave={() => setActiveIndex(null)}
             role="img"
@@ -349,7 +411,7 @@ export const PortfolioPerformanceChart: React.FC<
               <line
                 x1={PAD_X}
                 y1={chartGeometry.zeroY}
-                x2={CHART_WIDTH - PAD_X}
+                x2={chartWidth - PAD_X}
                 y2={chartGeometry.zeroY}
                 stroke="currentColor"
                 strokeOpacity="0.2"
@@ -421,7 +483,7 @@ export const PortfolioPerformanceChart: React.FC<
             </text>
             {series.length > 1 && (
               <text
-                x={CHART_WIDTH - PAD_X}
+                x={chartWidth - PAD_X}
                 y={height - 4}
                 textAnchor="end"
                 fontSize="10"

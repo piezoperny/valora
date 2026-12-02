@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   NetWorthTimelinePoint,
   RunwayProjectionPoint,
@@ -28,10 +28,37 @@ export interface NetWorthScrubChartProps {
   className?: string;
 }
 
-const CHART_WIDTH = 640;
+const DEFAULT_CHART_WIDTH = 640;
 const PAD_X = 14;
 const PAD_TOP = 18;
 const PAD_BOTTOM = 22;
+
+function clientToSvgX(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+  vbWidth: number,
+  vbHeight: number,
+): number {
+  const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
+  if (ctm && typeof svg.createSVGPoint === 'function') {
+    try {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const local = pt.matrixTransform(ctm.inverse());
+      if (Number.isFinite(local.x)) return local.x;
+    } catch {
+      // fall back to manual xMidYMid meet math
+    }
+  }
+  const rect = svg.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return 0;
+  const scale = Math.min(rect.width / vbWidth, rect.height / vbHeight);
+  const renderedW = vbWidth * scale;
+  const offsetX = (rect.width - renderedW) / 2;
+  return (clientX - rect.left - offsetX) / scale;
+}
 
 export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
   timeline,
@@ -48,7 +75,22 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
   const [internalTf, setInternalTf] = useState<NetWorthTimeframe>('1Y');
   const [internalRunway, setInternalRunway] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [chartWidth, setChartWidth] = useState<number>(DEFAULT_CHART_WIDTH);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 240) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const timeframe = controlledTimeframe ?? internalTf;
   const showRunway = controlledShowRunway ?? internalRunway;
@@ -114,7 +156,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
       max += pad;
     }
 
-    const innerW = CHART_WIDTH - PAD_X * 2;
+    const innerW = chartWidth - PAD_X * 2;
     const innerH = height - PAD_TOP - PAD_BOTTOM;
     const denom = Math.max(1, combinedPoints.length - 1);
 
@@ -126,7 +168,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
     });
 
     return { minVal: min, maxVal: max, coords: mapped, historyCount: hCount };
-  }, [combinedPoints, visibleHistory.length, height]);
+  }, [combinedPoints, visibleHistory.length, height, chartWidth]);
 
   const historyCoords = coords.slice(0, historyCount);
   const projectionCoords =
@@ -145,11 +187,15 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
       ? `${historyPath} L ${historyCoords[historyCoords.length - 1].x.toFixed(1)} ${(height - PAD_BOTTOM).toFixed(1)} L ${historyCoords[0].x.toFixed(1)} ${(height - PAD_BOTTOM).toFixed(1)} Z`
       : '';
 
-  const handlePointer = (clientX: number) => {
+  const handlePointer = (clientX: number, clientY: number) => {
     if (!svgRef.current || coords.length === 0) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    if (rect.width === 0) return;
-    const relX = ((clientX - rect.left) / rect.width) * CHART_WIDTH;
+    const relX = clientToSvgX(
+      svgRef.current,
+      clientX,
+      clientY,
+      chartWidth,
+      height,
+    );
 
     let bestIdx = 0;
     let bestDist = Infinity;
@@ -261,14 +307,14 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
       </div>
 
       {/* SVG Canvas */}
-      <div className="relative w-full">
+      <div ref={containerRef} className="relative w-full">
         <svg
           ref={svgRef}
-          viewBox={`0 0 ${CHART_WIDTH} ${height}`}
+          viewBox={`0 0 ${chartWidth} ${height}`}
           className="w-full overflow-visible touch-none cursor-crosshair"
           style={{ height }}
-          onPointerDown={(e) => handlePointer(e.clientX)}
-          onPointerMove={(e) => handlePointer(e.clientX)}
+          onPointerDown={(e) => handlePointer(e.clientX, e.clientY)}
+          onPointerMove={(e) => handlePointer(e.clientX, e.clientY)}
           onPointerUp={clearPointer}
           onPointerLeave={clearPointer}
           role="img"
@@ -285,7 +331,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
           <line
             x1={PAD_X}
             y1={height - PAD_BOTTOM}
-            x2={CHART_WIDTH - PAD_X}
+            x2={chartWidth - PAD_X}
             y2={height - PAD_BOTTOM}
             stroke="currentColor"
             strokeOpacity={0.08}
@@ -359,7 +405,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 {coords[0].pt.yearMonth}
               </text>
               <text
-                x={CHART_WIDTH - PAD_X}
+                x={chartWidth - PAD_X}
                 y={height - 4}
                 fontSize={10}
                 textAnchor="end"
@@ -369,7 +415,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 {coords[coords.length - 1].pt.yearMonth}
               </text>
               <text
-                x={CHART_WIDTH - PAD_X}
+                x={chartWidth - PAD_X}
                 y={12}
                 fontSize={10}
                 textAnchor="end"
