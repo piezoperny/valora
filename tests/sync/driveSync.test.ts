@@ -198,9 +198,10 @@ describe('Workstream A: Drive Client, SyncOrchestrator & SetupBundle', () => {
     expect(pullState.syncLog.at(-1)?.bytes).toBe(2);
   });
 
-  it('setupBundle performs deterministic round-trip encode and decode', () => {
+  it('setupBundle performs deterministic round-trip encode and decode including optional clientSecret', () => {
     const input = {
       clientId: '12345.apps.googleusercontent.com',
+      clientSecret: 'GOCSPX-test-secret',
       pickerApiKey: 'AIzaSyTestKey',
       driveFileId: '1AbCdEfGhIjK',
       driveFileName: 'valora.db',
@@ -211,15 +212,16 @@ describe('Workstream A: Drive Client, SyncOrchestrator & SetupBundle', () => {
     expect(encoded.startsWith('valora-setup:v1:')).toBe(true);
     const decoded = decodeSetupBundle(encoded);
     expect(decoded).toEqual({ v: 1, ...input });
+    expect('refreshToken' in decoded).toBe(false);
   });
 
-  it('debounces post-mutation sync to 60_000ms while online and visibilitychange fire immediately', async () => {
+  it('debounces post-mutation sync to 30_000ms, flushes on hide when dirty, and throttles visible checks to 120_000ms', async () => {
     vi.useFakeTimers();
     try {
       const windowListeners = new Map<string, Set<() => void>>();
       const docListeners = new Map<string, Set<() => void>>();
       const mockDocument = {
-        visibilityState: 'hidden',
+        visibilityState: 'visible',
         addEventListener: (type: string, fn: () => void) => {
           if (!docListeners.has(type)) docListeners.set(type, new Set());
           docListeners.get(type)!.add(fn);
@@ -268,35 +270,145 @@ describe('Workstream A: Drive Client, SyncOrchestrator & SetupBundle', () => {
       const orchestrator = createSyncOrchestrator({ dbClient });
       await orchestrator.init();
 
-      // Trigger mutation -> schedules 60_000ms debounce
+      // Trigger mutation -> schedules 30_000ms debounce
       for (const listener of mutateListeners) listener();
       expect(orchestrator.getSyncState().pendingChanges).toBe(true);
 
-      // Should NOT fire at 5s or 59s
+      // Should NOT fire at 5s or 29s
       await vi.advanceTimersByTimeAsync(5_000);
       expect(metadataSpy).not.toHaveBeenCalled();
 
-      await vi.advanceTimersByTimeAsync(54_000);
+      await vi.advanceTimersByTimeAsync(24_000);
       expect(metadataSpy).not.toHaveBeenCalled();
 
-      // SHOULD fire at 60_000ms
+      // SHOULD fire at 30_000ms
       await vi.advanceTimersByTimeAsync(1_000);
       expect(metadataSpy).toHaveBeenCalledTimes(1);
 
-      // visibilitychange to visible fires immediately
+      // visibilitychange to visible within 120s cooldown when clean -> throttled
       mockDocument.visibilityState = 'visible';
+      for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(metadataSpy).toHaveBeenCalledTimes(1);
+
+      // After 120s cooldown, visible triggers sync
+      await vi.advanceTimersByTimeAsync(120_000);
       for (const fn of docListeners.get('visibilitychange') ?? []) fn();
       await vi.advanceTimersByTimeAsync(0);
       expect(metadataSpy).toHaveBeenCalledTimes(2);
 
+      // Mutation + visibilitychange to hidden flushes immediately
+      for (const listener of mutateListeners) listener();
+      mockDocument.visibilityState = 'hidden';
+      for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(metadataSpy).toHaveBeenCalledTimes(3);
+
       // online event fires immediately
       for (const fn of windowListeners.get('online') ?? []) fn();
       await vi.advanceTimersByTimeAsync(0);
-      expect(metadataSpy).toHaveBeenCalledTimes(3);
+      expect(metadataSpy).toHaveBeenCalledTimes(4);
 
       orchestrator.destroy();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('exchanges auth code for refresh token and silently refreshes expired access tokens', async () => {
+    const storage = new Map<string, string>();
+    const mockWindow = {
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, v),
+        removeItem: (k: string) => storage.delete(k),
+      },
+      google: {
+        accounts: {
+          oauth2: {
+            initTokenClient: vi.fn(),
+            initCodeClient: vi.fn((cfg: { callback: (r: { code: string }) => void }) => ({
+              requestCode: () => cfg.callback({ code: 'auth-code-123' }),
+            })),
+          },
+        },
+      },
+    };
+    vi.stubGlobal('window', mockWindow);
+    vi.stubGlobal('document', { querySelector: () => null });
+    vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const bodyStr = String(init?.body ?? '');
+      if (bodyStr.includes('grant_type=authorization_code')) {
+        return new Response(
+          JSON.stringify({
+            access_token: 'access-1',
+            expires_in: 3600,
+            refresh_token: 'refresh-xyz',
+            scope: googleAuth.GOOGLE_DRIVE_FILE_SCOPE,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (bodyStr.includes('grant_type=refresh_token')) {
+        return new Response(
+          JSON.stringify({
+            access_token: 'access-2-refreshed',
+            expires_in: 3600,
+            scope: googleAuth.GOOGLE_DRIVE_FILE_SCOPE,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('Bad request', { status: 400 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const session = await googleAuth.requestAccessToken('client-id-1', {
+      clientSecret: 'client-secret-1',
+    });
+    expect(session.accessToken).toBe('access-1');
+    expect(storage.get(googleAuth.GDRIVE_REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-xyz');
+
+    // Simulate 1-hour access token expiry
+    googleAuth.invalidateAccessToken();
+    expect(googleAuth.getAccessToken()).toBeNull();
+
+    // Silent background refresh
+    storage.set(googleAuth.GDRIVE_CLIENT_ID_STORAGE_KEY, 'client-id-1');
+    storage.set(googleAuth.GDRIVE_CLIENT_SECRET_STORAGE_KEY, 'client-secret-1');
+    const refreshed = await googleAuth.ensureValidAccessToken();
+    expect(refreshed).toBe('access-2-refreshed');
+    expect(googleAuth.getAccessToken()).toBe('access-2-refreshed');
+
+    googleAuth.invalidateAccessToken();
+    googleAuth.setStoredRefreshToken(null);
+  });
+
+  it('invokes onBeforeMutateLocalDb backup hook before importing remote DB on pull', async () => {
+    const dbClient = createMockDbClient({
+      last_synced_drive_file_id: 'file-backup',
+      local_dirty: '0',
+    });
+    vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+    vi.spyOn(googleAuth, 'ensureValidAccessToken').mockResolvedValue('tok-backup');
+    vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+      id: 'file-backup',
+      name: 'valora.db',
+      headRevisionId: 'rev-new',
+      modifiedTime: '2026-12-02T10:00:00.000Z',
+      size: '512',
+    });
+    vi.spyOn(driveClient, 'downloadFileBytes').mockResolvedValue(new Uint8Array([1, 2, 3]));
+
+    const onBeforeMutateLocalDb = vi.fn(async () => {});
+    const orchestrator = createSyncOrchestrator({ dbClient, onBeforeMutateLocalDb });
+    await orchestrator.init();
+    const state = await orchestrator.syncNow();
+
+    expect(state.status).toBe('SYNCED');
+    expect(onBeforeMutateLocalDb).toHaveBeenCalledTimes(1);
+    orchestrator.destroy();
   });
 });

@@ -23,7 +23,8 @@ Your OAuth access token is kept strictly in session memory and is never written 
 3. Fill in the required App name (`Valora`) and your email address.
 4. Under **Scopes**, add:
    - `https://www.googleapis.com/auth/drive.file`
-5. Under **Test users**, add your own Google account email (while the app is in *Testing* mode, only listed test users can sign in without Google verification).
+5. Under **Test users**, add your own Google account email (while the app is in *Testing* mode, only listed test users can sign in without Google verification, and refresh tokens expire after **7 days**).
+6. *(Recommended for seamless multi-month sync)* Once tested, click **Publish App** under **OAuth consent screen** (for personal use with `drive.file` only, you can leave it unverified for your own account or submit) so refresh tokens do not expire every 7 days.
 
 ---
 
@@ -34,7 +35,7 @@ Your OAuth access token is kept strictly in session memory and is never written 
 3. Under **Authorized JavaScript origins**, add:
    - `https://piezoperny.github.io` (for GitHub Pages production)
    - `http://localhost:5173` (for local Vite development)
-4. Click **Create** and copy your **Client ID** (`xxxx.apps.googleusercontent.com`).
+4. Click **Create** and copy your **Client ID** (`xxxx.apps.googleusercontent.com`) and **Client Secret** (`GOCSPX-...`).
 
 *(Optional)* If you want to browse existing Drive folders/files with the **Pick `valora.db`** button:
 1. Create an **API key** under **APIs & Services → Credentials**.
@@ -45,11 +46,11 @@ Your OAuth access token is kept strictly in session memory and is never written 
 ## 4. Connect in Valora
 
 1. Open **Valora → Vault & Settings**.
-2. Paste your **Google OAuth Web Client ID** (and optional Picker API Key).
-   - These settings are stored locally in `localStorage` on your device and are never stored in `valora.db`.
-3. Click **Connect Drive** to authorize `drive.file`, then either:
+2. Paste your **Google OAuth Web Client ID**, optional **OAuth Client Secret** (enables silent background token refresh with zero popups), and optional **Picker API Key**.
+   - These settings and any refresh token are stored strictly in `localStorage` on your device and are never stored in `valora.db`.
+3. Click **Sign in with Google** to authorize `drive.file`, then either:
    - Click **Pick `valora.db`** to link an existing `valora.db` in your Google Drive, or
-   - Click **Sync Now** to create `Valora/valora.db` automatically.
+   - Click **Smart Sync** to create `Valora/valora.db` automatically.
 
 ---
 

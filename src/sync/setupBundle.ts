@@ -3,6 +3,7 @@ import type { QuoteProvider } from '../market/quoteFetcher';
 export interface ValoraSetupBundle {
   v: 1;
   clientId?: string;
+  clientSecret?: string;
   pickerApiKey?: string;
   driveFileId?: string;
   driveFileName?: string;
@@ -16,6 +17,7 @@ export function encodeSetupBundle(bundle: Omit<ValoraSetupBundle, 'v'>): string 
   const payload: ValoraSetupBundle = {
     v: 1,
     ...(bundle.clientId?.trim() ? { clientId: bundle.clientId.trim() } : {}),
+    ...(bundle.clientSecret?.trim() ? { clientSecret: bundle.clientSecret.trim() } : {}),
     ...(bundle.pickerApiKey?.trim() ? { pickerApiKey: bundle.pickerApiKey.trim() } : {}),
     ...(bundle.driveFileId?.trim() ? { driveFileId: bundle.driveFileId.trim() } : {}),
     ...(bundle.driveFileName?.trim() ? { driveFileName: bundle.driveFileName.trim() } : {}),
@@ -52,6 +54,10 @@ export function decodeSetupBundle(raw: string): ValoraSetupBundle {
   return {
     v: 1,
     clientId: typeof parsed.clientId === 'string' ? parsed.clientId.trim() : undefined,
+    clientSecret:
+      typeof parsed.clientSecret === 'string' && parsed.clientSecret.trim()
+        ? parsed.clientSecret.trim()
+        : undefined,
     pickerApiKey: typeof parsed.pickerApiKey === 'string' ? parsed.pickerApiKey.trim() : undefined,
     driveFileId: typeof parsed.driveFileId === 'string' ? parsed.driveFileId.trim() : undefined,
     driveFileName: typeof parsed.driveFileName === 'string' ? parsed.driveFileName.trim() : undefined,

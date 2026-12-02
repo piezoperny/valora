@@ -45,13 +45,18 @@ export type SyncStateListener = (state: SyncState) => void;
 export interface SyncOrchestratorOptions {
   dbClient?: ValoraDbClient;
   debounceMs?: number;
+  visibilityCooldownMs?: number;
   includeCsvMirror?: boolean;
+  autoSync?: boolean;
   onAuthExpired?: () => void;
+  onBeforeMutateLocalDb?: () => Promise<void> | void;
 }
 
-export const DEFAULT_DEBOUNCE_MS = 60_000;
+export const DEFAULT_DEBOUNCE_MS = 30_000;
+export const DEFAULT_VISIBILITY_COOLDOWN_MS = 120_000;
 const MAX_SYNC_LOG_ENTRIES = 20;
 export const CSV_MIRROR_STORAGE_KEY = 'valora_gdrive_csv_mirror';
+export const AUTO_SYNC_STORAGE_KEY = 'valora_auto_sync';
 
 function readCsvMirrorToggle(): boolean {
   if (typeof localStorage === 'undefined') return false;
@@ -59,6 +64,15 @@ function readCsvMirrorToggle(): boolean {
     return localStorage.getItem(CSV_MIRROR_STORAGE_KEY) === 'true';
   } catch {
     return false;
+  }
+}
+
+function readAutoSyncToggle(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    return localStorage.getItem(AUTO_SYNC_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
   }
 }
 
@@ -75,8 +89,11 @@ function parseFileSizeBytes(size?: string, fallbackBytes?: number): number | nul
 export class SyncOrchestrator {
   private readonly dbClient: ValoraDbClient;
   private readonly debounceMs: number;
+  private readonly visibilityCooldownMs: number;
   private readonly includeCsvMirrorOverride?: boolean;
+  private readonly autoSyncOverride?: boolean;
   private readonly onAuthExpired?: () => void;
+  private onBeforeMutateLocalDb?: () => Promise<void> | void;
 
   private state: SyncState;
   private listeners = new Set<SyncStateListener>();
@@ -88,12 +105,16 @@ export class SyncOrchestrator {
   private boundOnlineHandler: (() => void) | null = null;
   private boundOfflineHandler: (() => void) | null = null;
   private boundVisibilityHandler: (() => void) | null = null;
+  private boundPageHideHandler: (() => void) | null = null;
 
   constructor(options: SyncOrchestratorOptions = {}) {
     this.dbClient = options.dbClient ?? getDbClient();
     this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+    this.visibilityCooldownMs = options.visibilityCooldownMs ?? DEFAULT_VISIBILITY_COOLDOWN_MS;
     this.includeCsvMirrorOverride = options.includeCsvMirror;
+    this.autoSyncOverride = options.autoSync;
     this.onAuthExpired = options.onAuthExpired;
+    this.onBeforeMutateLocalDb = options.onBeforeMutateLocalDb;
 
     const online = googleAuth.isNavigatorOnline();
     this.state = {
@@ -110,6 +131,27 @@ export class SyncOrchestrator {
       error: null,
       isOnline: online,
     };
+  }
+
+  setBeforeMutateLocalDbHandler(handler: (() => Promise<void> | void) | undefined): void {
+    this.onBeforeMutateLocalDb = handler;
+  }
+
+  private isAutoSyncEnabled(): boolean {
+    return this.autoSyncOverride ?? readAutoSyncToggle();
+  }
+
+  private hasAuthSessionOrRefresh(): boolean {
+    return googleAuth.isTokenValid() || googleAuth.hasRefreshToken();
+  }
+
+  private async runPreMutateBackup(): Promise<void> {
+    if (!this.onBeforeMutateLocalDb) return;
+    try {
+      await this.onBeforeMutateLocalDb();
+    } catch {
+      // non-fatal safety backup failure should not block sync
+    }
   }
 
   private getIncludeCsvMirror(): boolean {
@@ -177,7 +219,7 @@ export class SyncOrchestrator {
       status = 'OFFLINE';
     } else if (!driveFileId) {
       status = 'UNLINKED';
-    } else if (!googleAuth.isTokenValid()) {
+    } else if (!this.hasAuthSessionOrRefresh()) {
       status = 'NEEDS_RECONNECT';
     } else {
       status = 'SYNCED';
@@ -202,7 +244,7 @@ export class SyncOrchestrator {
       this.boundOnlineHandler = () => {
         this.setState({ isOnline: true });
         if (this.state.driveFileId) {
-          if (googleAuth.isTokenValid()) {
+          if (this.hasAuthSessionOrRefresh()) {
             void this.syncNow();
           } else {
             this.setState({ status: 'NEEDS_RECONNECT' });
@@ -214,20 +256,46 @@ export class SyncOrchestrator {
       this.boundOfflineHandler = () => {
         this.setState({ isOnline: false, status: 'OFFLINE' });
       };
+      this.boundPageHideHandler = () => {
+        if (
+          this.isAutoSyncEnabled() &&
+          googleAuth.isNavigatorOnline() &&
+          this.state.driveFileId &&
+          this.hasAuthSessionOrRefresh() &&
+          this.state.pendingChanges &&
+          this.state.status !== 'CONFLICT'
+        ) {
+          void this.syncNow();
+        }
+      };
       window.addEventListener('online', this.boundOnlineHandler);
       window.addEventListener('offline', this.boundOfflineHandler);
+      window.addEventListener('pagehide', this.boundPageHideHandler);
     }
 
     if (typeof document !== 'undefined') {
       this.boundVisibilityHandler = () => {
         if (
-          document.visibilityState === 'visible' &&
-          googleAuth.isNavigatorOnline() &&
-          this.state.driveFileId &&
-          googleAuth.isTokenValid() &&
-          this.state.status !== 'CONFLICT'
+          !this.isAutoSyncEnabled() ||
+          !googleAuth.isNavigatorOnline() ||
+          !this.state.driveFileId ||
+          !this.hasAuthSessionOrRefresh() ||
+          this.state.status === 'CONFLICT'
         ) {
-          void this.syncNow();
+          return;
+        }
+        if (document.visibilityState === 'hidden') {
+          if (this.state.pendingChanges) {
+            void this.syncNow();
+          }
+          return;
+        }
+        if (document.visibilityState === 'visible') {
+          const lastSync = this.state.lastSyncedAtMs ?? 0;
+          const elapsed = Date.now() - lastSync;
+          if (this.state.pendingChanges || elapsed >= this.visibilityCooldownMs) {
+            void this.syncNow();
+          }
         }
       };
       document.addEventListener('visibilitychange', this.boundVisibilityHandler);
@@ -249,6 +317,9 @@ export class SyncOrchestrator {
       }
       if (this.boundOfflineHandler) {
         window.removeEventListener('offline', this.boundOfflineHandler);
+      }
+      if (this.boundPageHideHandler) {
+        window.removeEventListener('pagehide', this.boundPageHideHandler);
       }
     }
     if (typeof document !== 'undefined' && this.boundVisibilityHandler) {
@@ -282,29 +353,35 @@ export class SyncOrchestrator {
     if (fileName?.trim()) {
       await this.dbClient.syncMeta.set('last_synced_drive_file_name', fileName.trim());
     }
+    const canSync = googleAuth.isNavigatorOnline() && this.hasAuthSessionOrRefresh();
     this.setState({
       driveFileId: cleanId,
       driveFileName: fileName?.trim() || this.state.driveFileName,
       status: !googleAuth.isNavigatorOnline()
         ? 'OFFLINE'
-        : googleAuth.isTokenValid()
+        : canSync
           ? 'SYNCING'
           : 'NEEDS_RECONNECT',
       error: null,
     });
-    if (googleAuth.isNavigatorOnline() && googleAuth.isTokenValid()) {
+    if (canSync) {
       await this.syncNow();
     }
   }
 
-  async connectDrive(clientId: string): Promise<void> {
+  async connectDrive(
+    clientId: string,
+    options: { clientSecret?: string } = {},
+  ): Promise<void> {
     try {
-      await googleAuth.requestAccessToken(clientId);
+      await googleAuth.requestAccessToken(clientId, options);
       this.setState({
         syncLog: this.appendSyncLog({
           action: 'AUTH',
           statusCode: 200,
-          message: 'Signed in to Google Drive',
+          message: googleAuth.hasRefreshToken()
+            ? 'Signed in to Google Drive (silent refresh enabled)'
+            : 'Signed in to Google Drive',
         }),
       });
       const driveFileId =
@@ -339,14 +416,44 @@ export class SyncOrchestrator {
     }
   }
 
+  private async resolveTokenOrTransition(driveFileId: string | null): Promise<string | null> {
+    const existing = googleAuth.getAccessToken();
+    if (existing) {
+      return existing;
+    }
+    try {
+      const token = await googleAuth.ensureValidAccessToken();
+      if (!token) {
+        this.setState({
+          status: 'NEEDS_RECONNECT',
+          ...(driveFileId ? { driveFileId } : {}),
+        });
+        return null;
+      }
+      return token;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.setState({
+        status: 'NEEDS_RECONNECT',
+        ...(driveFileId ? { driveFileId } : {}),
+        error: errMsg,
+        syncLog: this.appendSyncLog({
+          action: 'AUTH',
+          message: errMsg,
+        }),
+      });
+      this.onAuthExpired?.();
+      return null;
+    }
+  }
+
   async pickDriveFile(options: {
     apiKey?: string;
     clientId?: string;
     mode?: 'file' | 'folder';
   } = {}): Promise<googlePicker.PickedDriveItem | null> {
-    const token = googleAuth.getAccessToken();
+    const token = await this.resolveTokenOrTransition(this.state.driveFileId);
     if (!token) {
-      this.setState({ status: 'NEEDS_RECONNECT' });
       throw new googleAuth.GoogleAuthError(
         'TOKEN_EXPIRED',
         'Google Drive access token is missing or expired',
@@ -424,13 +531,18 @@ export class SyncOrchestrator {
   scheduleDebouncedSync(): void {
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    if (!this.isAutoSyncEnabled()) {
+      return;
     }
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       if (
+        this.isAutoSyncEnabled() &&
         googleAuth.isNavigatorOnline() &&
         this.state.driveFileId &&
-        googleAuth.isTokenValid() &&
+        this.hasAuthSessionOrRefresh() &&
         this.state.status !== 'CONFLICT'
       ) {
         void this.syncNow();
@@ -509,9 +621,8 @@ export class SyncOrchestrator {
       return this.getSyncState();
     }
 
-    const token = googleAuth.getAccessToken();
+    const token = await this.resolveTokenOrTransition(driveFileId);
     if (!token) {
-      this.setState({ status: 'NEEDS_RECONNECT', driveFileId });
       return this.getSyncState();
     }
 
@@ -570,6 +681,7 @@ export class SyncOrchestrator {
 
       if (treatAsCleanPull) {
         // Local clean: replace local DB with validated remote DB
+        await this.runPreMutateBackup();
         await this.dbClient.importDatabaseBytes(remoteBytes);
         const now = Date.now();
         await this.dbClient.syncMeta.set('last_synced_drive_file_id', driveFileId);
@@ -601,6 +713,7 @@ export class SyncOrchestrator {
       }
 
       // Both local dirty AND remote changed -> Smart Row-Level Merge
+      await this.runPreMutateBackup();
       const mergeResult = await mergeRemoteDatabase(
         this.dbClient,
         remoteBytes,
@@ -669,15 +782,8 @@ export class SyncOrchestrator {
       return this.getSyncState();
     }
 
-    const token = googleAuth.getAccessToken();
+    const token = await this.resolveTokenOrTransition(driveFileId);
     if (!token) {
-      const errMsg = 'Google Drive session expired. Please reconnect.';
-      this.setState({
-        status: 'NEEDS_RECONNECT',
-        driveFileId,
-        error: errMsg,
-        syncLog: this.appendSyncLog({ action: 'AUTH', message: errMsg }),
-      });
       return this.getSyncState();
     }
 
@@ -715,15 +821,8 @@ export class SyncOrchestrator {
       return this.getSyncState();
     }
 
-    const token = googleAuth.getAccessToken();
+    const token = await this.resolveTokenOrTransition(driveFileId);
     if (!token) {
-      const errMsg = 'Google Drive session expired. Please reconnect.';
-      this.setState({
-        status: 'NEEDS_RECONNECT',
-        driveFileId,
-        error: errMsg,
-        syncLog: this.appendSyncLog({ action: 'AUTH', message: errMsg }),
-      });
       return this.getSyncState();
     }
 
@@ -731,6 +830,7 @@ export class SyncOrchestrator {
     try {
       const remoteMeta = await driveClient.getFileMetadata(token, driveFileId);
       const remoteBytes = await driveClient.downloadFileBytes(token, driveFileId);
+      await this.runPreMutateBackup();
       await this.dbClient.importDatabaseBytes(remoteBytes);
 
       const now = Date.now();
@@ -850,9 +950,11 @@ export class SyncOrchestrator {
     await applyConflictResolutions(this.dbClient, resolutions);
     this.setState({ conflicts: [] });
 
-    const token = googleAuth.getAccessToken();
     const driveFileId =
       this.state.driveFileId ?? (await this.dbClient.syncMeta.get('last_synced_drive_file_id'));
+    const token = googleAuth.isNavigatorOnline()
+      ? await this.resolveTokenOrTransition(driveFileId)
+      : null;
 
     if (token && driveFileId && googleAuth.isNavigatorOnline()) {
       await this.pushLocalToDrive(token, driveFileId);

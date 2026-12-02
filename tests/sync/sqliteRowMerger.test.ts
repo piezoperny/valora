@@ -379,4 +379,47 @@ describe('Smart Row-Level SQLite Merge & Sync Engine (M1 v2)', () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain('/files/drive-csv-456?uploadType=multipart');
     expect(fetchMock.mock.calls[1][1]?.method).toBe('PATCH');
   });
+
+  it('propagates remote hard-deletes for unmodified local rows while preserving new local rows', async () => {
+    const base = createDirectDbClient();
+    await base.init();
+
+    const oldTx = await base.transactions.create({
+      date: '2026-11-15',
+      type: 'withdrawal',
+      amount: -25,
+      category_id: null,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Will be hard-deleted on PC',
+    });
+    const baseBytes = await base.exportDatabaseBytes();
+    const syncTime = Date.now();
+
+    const android = createDirectDbClient();
+    await android.importDatabaseBytes(baseBytes);
+    const pc = createDirectDbClient();
+    await pc.importDatabaseBytes(baseBytes);
+
+    // PC hard-deletes oldTx
+    await pc.transactions.hardDelete(oldTx.id);
+
+    // Android creates a brand new local transaction after syncTime
+    const newLocalTx = await android.transactions.create({
+      date: '2026-12-02',
+      type: 'withdrawal',
+      amount: -4.5,
+      category_id: null,
+      primary_category: 'dining out',
+      secondary_category: 'coffee',
+      notes: 'Keep me',
+    });
+
+    const res = await mergeRemoteDatabase(android, await pc.exportDatabaseBytes(), syncTime);
+    expect(res.conflicts).toHaveLength(0);
+    expect(res.deletedCount).toBe(1);
+
+    const allTxs = await android.transactions.list({ includeDeleted: true });
+    expect(allTxs.map((t) => t.id)).toEqual([newLocalTx.id]);
+  });
 });

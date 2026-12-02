@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Cloud,
   CloudOff,
   CreditCard,
   Eye,
@@ -37,7 +39,13 @@ import { PillBadge, TabularAmount, ValoraLogo, ValoraWordmark } from '../ui';
 
 export type SidebarNavTab = 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault';
 export type SidebarThemeMode = 'light' | 'dark' | 'system';
-export type SidebarSyncPillState = 'synced' | 'offline' | 'syncing' | 'reconnect';
+export type SidebarSyncPillState =
+  | 'synced'
+  | 'offline'
+  | 'syncing'
+  | 'reconnect'
+  | 'conflict'
+  | 'unlinked';
 
 const SIDEBAR_COLLAPSED_KEY = 'valora_sidebar_collapsed_v1';
 
@@ -66,6 +74,8 @@ export interface AppSidebarProps {
   onCycleTheme: () => void;
   syncState: SidebarSyncPillState;
   dirtyCount?: number;
+  lastSyncedAtMs?: number | null;
+  onSyncPillClick?: () => void;
   storageBackend?: string | null;
   children?: React.ReactNode;
 }
@@ -85,9 +95,10 @@ const NAV_ITEMS: ReadonlyArray<{
 const SidebarSyncPill: React.FC<{
   state: SidebarSyncPillState;
   dirtyCount?: number;
+  lastSyncedAtMs?: number | null;
   compact?: boolean;
   onClick?: () => void;
-}> = ({ state, dirtyCount = 0, compact = false, onClick }) => {
+}> = ({ state, dirtyCount = 0, lastSyncedAtMs = null, compact = false, onClick }) => {
   if (state === 'offline') {
     return (
       <button
@@ -95,7 +106,7 @@ const SidebarSyncPill: React.FC<{
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
-        title="Offline"
+        title="Offline — changes are saved locally"
       >
         <PillBadge variant="amber" icon={<WifiOff className="w-3 h-3" />}>
           {compact ? '' : `Offline${dirtyCount > 0 ? ' · unsaved' : ''}`}
@@ -114,6 +125,21 @@ const SidebarSyncPill: React.FC<{
       </PillBadge>
     );
   }
+  if (state === 'conflict') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="cursor-pointer"
+        data-testid="sync-status-pill"
+        title="Resolve sync conflicts"
+      >
+        <PillBadge variant="coral" icon={<AlertTriangle className="w-3 h-3" />}>
+          {compact ? '' : 'Conflicts'}
+        </PillBadge>
+      </button>
+    );
+  }
   if (state === 'reconnect') {
     return (
       <button
@@ -121,7 +147,7 @@ const SidebarSyncPill: React.FC<{
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
-        title="Reconnect Drive"
+        title="Click to reconnect Google Drive"
       >
         <PillBadge variant="coral" icon={<CloudOff className="w-3 h-3" />}>
           {compact ? '' : 'Reconnect'}
@@ -129,11 +155,33 @@ const SidebarSyncPill: React.FC<{
       </button>
     );
   }
+  if (state === 'unlinked') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="cursor-pointer"
+        data-testid="sync-status-pill"
+        title="Link Google Drive in Vault"
+      >
+        <PillBadge variant="neutral" icon={<Cloud className="w-3 h-3" />}>
+          {compact ? '' : 'Not linked'}
+        </PillBadge>
+      </button>
+    );
+  }
+  const lastSyncLabel = lastSyncedAtMs
+    ? `Last synced ${new Date(lastSyncedAtMs).toLocaleTimeString()}`
+    : 'Synced';
+  const titleText =
+    dirtyCount > 0
+      ? 'Pending changes (auto-syncs 30s after last edit) · Click to sync now'
+      : `${lastSyncLabel} · Click to sync now`;
   return (
     <button
       type="button"
       onClick={onClick}
-      title={dirtyCount > 0 ? 'Auto-syncs 1 minute after your last edit' : 'Synced'}
+      title={titleText}
       className="cursor-pointer"
       data-testid="sync-status-pill"
     >
@@ -167,9 +215,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onCycleTheme,
   syncState,
   dirtyCount = 0,
+  lastSyncedAtMs = null,
+  onSyncPillClick,
   storageBackend,
   children,
 }) => {
+  const handleSyncPillClick = onSyncPillClick ?? (() => onSelectTab('vault'));
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsedState);
   const [mobileWealthOpen, setMobileWealthOpen] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
@@ -593,7 +644,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <SidebarSyncPill
                 state={syncState}
                 dirtyCount={dirtyCount}
-                onClick={() => onSelectTab('vault')}
+                lastSyncedAtMs={lastSyncedAtMs}
+                onClick={handleSyncPillClick}
               />
               <div className="flex items-center gap-1">
                 <button
@@ -633,6 +685,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2">
+              <SidebarSyncPill
+                state={syncState}
+                dirtyCount={dirtyCount}
+                lastSyncedAtMs={lastSyncedAtMs}
+                compact
+                onClick={handleSyncPillClick}
+              />
               <button
                 type="button"
                 onClick={onTogglePrivacyMask}
@@ -698,8 +757,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <SidebarSyncPill
               state={syncState}
               dirtyCount={dirtyCount}
+              lastSyncedAtMs={lastSyncedAtMs}
               compact
-              onClick={() => onSelectTab('vault')}
+              onClick={handleSyncPillClick}
             />
 
             <button

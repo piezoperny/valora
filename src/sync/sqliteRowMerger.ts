@@ -21,6 +21,7 @@ export const SYNCABLE_TABLES: readonly SyncableTableName[] = [
 export interface MergeResult {
   insertedCount: number;
   updatedCount: number;
+  deletedCount: number;
   conflicts: RowConflict[];
 }
 
@@ -130,9 +131,11 @@ export async function mergeRemoteDatabase(
   const remoteTables = await localClient.readRemoteTables(remoteBytes, [...SYNCABLE_TABLES]);
 
   const statements: SqlStatement[] = [];
+  const deleteStatementsByTable: SqlStatement[][] = [];
   const conflicts: RowConflict[] = [];
   let insertedCount = 0;
   let updatedCount = 0;
+  let deletedCount = 0;
 
   // 2. Compare each table in FK-safe order
   for (const table of SYNCABLE_TABLES) {
@@ -148,11 +151,13 @@ export async function mergeRemoteDatabase(
       localById.set(String(row[pk]), row);
     }
 
+    const remoteIds = new Set<string>();
     for (const remoteRow of remoteRows) {
       const sharedCols = intersectColumns(localCols, remoteRow);
       if (sharedCols.length === 0) continue;
 
       const rowId = String(remoteRow[pk]);
+      remoteIds.add(rowId);
       const remoteUpdatedAt = Number(remoteRow.updated_at_ms ?? 0);
       const localRow = localById.get(rowId);
 
@@ -192,6 +197,33 @@ export async function mergeRemoteDatabase(
         });
       }
     }
+
+    // Propagate remote hard-deletes for rows that existed at/before lastSyncedAtMs
+    // and were NOT modified locally since lastSyncedAtMs.
+    if (lastSyncedAtMs > 0) {
+      const tableDeletes: SqlStatement[] = [];
+      for (const localRow of localRows) {
+        const rowId = String(localRow[pk]);
+        if (remoteIds.has(rowId)) continue;
+        const localUpdatedAt = Number(localRow.updated_at_ms ?? 0);
+        const localCreatedAt = Number(localRow.created_at_ms ?? localUpdatedAt);
+        if (localUpdatedAt <= lastSyncedAtMs && localCreatedAt <= lastSyncedAtMs) {
+          tableDeletes.push({
+            sql: `DELETE FROM "${table}" WHERE "${pk}" = ?`,
+            bind: [rowId],
+          });
+          deletedCount++;
+        }
+      }
+      if (tableDeletes.length > 0) {
+        deleteStatementsByTable.push(tableDeletes);
+      }
+    }
+  }
+
+  // Delete in reverse FK order before/after upserts
+  for (let i = deleteStatementsByTable.length - 1; i >= 0; i--) {
+    statements.push(...deleteStatementsByTable[i]);
   }
 
   // 3. Apply non-conflicting changes atomically
@@ -202,6 +234,7 @@ export async function mergeRemoteDatabase(
   return {
     insertedCount,
     updatedCount,
+    deletedCount,
     conflicts,
   };
 }

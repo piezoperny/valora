@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Fingerprint } from 'lucide-react';
+import { CloudOff, Fingerprint, X } from 'lucide-react';
 import { createBackupManager } from './backup/backupManager';
 import { createLocalBackupStore } from './backup/localBackupStore';
 import {
@@ -64,7 +64,14 @@ import {
   verifyPin,
 } from './security/pinLock';
 import { getStoredCredentialId, verifyBiometricLock } from './security/webAuthn';
-import { syncOrchestrator, type SyncState } from './sync';
+import {
+  AUTO_SYNC_STORAGE_KEY,
+  getStoredClientId,
+  hasRefreshToken,
+  isTokenValid,
+  syncOrchestrator,
+  type SyncState,
+} from './sync';
 
 export type NavTab = 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault';
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -115,6 +122,84 @@ function createUuid(): string {
     return v.toString(16);
   });
 }
+
+const ConflictRowSummary: React.FC<{
+  table: string;
+  row: Record<string, unknown>;
+  updatedAtMs: number;
+  currency: string;
+}> = ({ table, row, updatedAtMs, currency }) => {
+  const modifiedLabel = updatedAtMs
+    ? new Date(updatedAtMs).toLocaleString()
+    : 'Unknown';
+  const isDeleted = row.deleted_at_ms !== null && row.deleted_at_ms !== undefined;
+
+  const lines: { label: string; value: string }[] = [];
+  if (table === 'transactions') {
+    if (row.date) lines.push({ label: 'Date', value: String(row.date) });
+    if (row.amount !== undefined) {
+      const amt = Number(row.amount);
+      lines.push({
+        label: 'Amount',
+        value: Number.isFinite(amt) ? `${currency}${amt.toFixed(2)}` : String(row.amount),
+      });
+    }
+    const cat = [row.primary_category, row.secondary_category]
+      .filter(Boolean)
+      .join(' · ');
+    if (cat) lines.push({ label: 'Category', value: cat });
+    if (row.notes) lines.push({ label: 'Notes', value: String(row.notes) });
+  } else if (table === 'account_snapshots') {
+    if (row.year_month) lines.push({ label: 'Month', value: String(row.year_month) });
+    if (row.balance !== undefined) {
+      lines.push({ label: 'Balance', value: `${currency}${Number(row.balance).toFixed(2)}` });
+    }
+  } else if (table === 'holding_snapshots') {
+    if (row.year_month) lines.push({ label: 'Month', value: String(row.year_month) });
+    if (row.shares !== undefined) lines.push({ label: 'Shares', value: String(row.shares) });
+    if (row.unit_price !== undefined) {
+      lines.push({ label: 'Price', value: `${currency}${Number(row.unit_price).toFixed(2)}` });
+    }
+  } else if (table === 'accounts' || table === 'holdings') {
+    if (row.name) lines.push({ label: 'Name', value: String(row.name) });
+    if (row.symbol) lines.push({ label: 'Symbol', value: String(row.symbol) });
+    if (row.group_type) lines.push({ label: 'Group', value: String(row.group_type) });
+    if (row.currency) lines.push({ label: 'Currency', value: String(row.currency) });
+  } else {
+    for (const [k, v] of Object.entries(row)) {
+      if (k === 'id' || k === 'updated_at_ms' || k === 'created_at_ms' || k === 'deleted_at_ms') {
+        continue;
+      }
+      if (v !== null && v !== undefined && String(v) !== '') {
+        lines.push({ label: k, value: String(v) });
+      }
+    }
+  }
+
+  return (
+    <div className="space-y-1 text-[11px]">
+      {isDeleted && (
+        <span className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold bg-coral-pastel/15 text-coral-pastel">
+          Deleted
+        </span>
+      )}
+      {lines.slice(0, 6).map((item) => (
+        <div key={item.label} className="flex items-baseline justify-between gap-2">
+          <span className="text-ink-muted-light dark:text-ink-muted-dark shrink-0">
+            {item.label}
+          </span>
+          <span className="font-medium text-right break-words min-w-0">
+            {item.value}
+          </span>
+        </div>
+      ))}
+      <div className="pt-1 border-t border-black/[0.05] dark:border-white/[0.06] flex items-baseline justify-between gap-2 text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
+        <span>Modified</span>
+        <span className="tabular-nums">{modifiedLabel}</span>
+      </div>
+    </div>
+  );
+};
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
@@ -174,6 +259,9 @@ export function App() {
   const [conflictChoices, setConflictChoices] = useState<
     Record<string, ConflictResolutionChoice>
   >({});
+  const [reconnectBannerDismissed, setReconnectBannerDismissed] = useState(false);
+  const [conflictActionBusy, setConflictActionBusy] = useState(false);
+  const startupSyncAttemptedRef = useRef(false);
 
   // PIN / WebAuthn Lock Gate
   const [pinUnlocked, setPinUnlocked] = useState<boolean>(() =>
@@ -340,6 +428,10 @@ export function App() {
     let active = true;
     const client = getDbClient();
 
+    syncOrchestrator.setBeforeMutateLocalDbHandler(async () => {
+      await backupManager.runBackupCycle({ force: true });
+    });
+
     client
       .init()
       .then(async (backend) => {
@@ -369,6 +461,9 @@ export function App() {
     let lastLoadedSyncAt: number | null = null;
     const unsubSync = syncOrchestrator.subscribeSyncState((next) => {
       setSyncState(next);
+      if (next.status !== 'NEEDS_RECONNECT') {
+        setReconnectBannerDismissed(false);
+      }
       if (
         next.status === 'SYNCED' &&
         next.lastSyncedAtMs &&
@@ -386,6 +481,7 @@ export function App() {
       active = false;
       unsubMutate();
       unsubSync();
+      syncOrchestrator.setBeforeMutateLocalDbHandler(undefined);
     };
   }, [loadAllData, reloadChangedTables, backupManager]);
 
@@ -394,6 +490,27 @@ export function App() {
     if (!dbReady) return;
     return backupManager.schedulePostReadyBackup(3000);
   }, [dbReady, backupManager]);
+
+  // Auto-sync once on app open (after DB ready & PIN unlocked)
+  useEffect(() => {
+    if (!dbReady || !pinUnlocked || startupSyncAttemptedRef.current) return;
+    startupSyncAttemptedRef.current = true;
+    let autoSyncEnabled = true;
+    try {
+      autoSyncEnabled = localStorage.getItem(AUTO_SYNC_STORAGE_KEY) !== '0';
+    } catch {
+      autoSyncEnabled = true;
+    }
+    if (!autoSyncEnabled) return;
+    const state = syncOrchestrator.getSyncState();
+    if (
+      state.driveFileId &&
+      navigator.onLine !== false &&
+      (isTokenValid() || hasRefreshToken())
+    ) {
+      void syncOrchestrator.syncNow();
+    }
+  }, [dbReady, pinUnlocked]);
 
   // Desktop keyboard shortcuts: 'N' -> Quick-Add, '/' -> focus Ledger search
   useEffect(() => {
@@ -429,14 +546,40 @@ export function App() {
   const syncPillState: SidebarSyncPillState = useMemo(() => {
     if (!isOnline || syncState.status === 'OFFLINE') return 'offline';
     if (syncState.status === 'SYNCING') return 'syncing';
-    if (
-      syncState.status === 'NEEDS_RECONNECT' ||
-      syncState.status === 'CONFLICT'
-    ) {
-      return 'reconnect';
-    }
+    if (syncState.status === 'CONFLICT') return 'conflict';
+    if (syncState.status === 'NEEDS_RECONNECT') return 'reconnect';
+    if (syncState.status === 'UNLINKED' || !syncState.driveFileId) return 'unlinked';
     return 'synced';
-  }, [isOnline, syncState.status]);
+  }, [isOnline, syncState.status, syncState.driveFileId]);
+
+  const handleSyncPillClick = useCallback(() => {
+    if (syncState.status === 'CONFLICT') {
+      setConflictModalOpen(true);
+      return;
+    }
+    if (syncState.status === 'UNLINKED' || !syncState.driveFileId) {
+      setActiveTab('vault');
+      return;
+    }
+    if (syncState.status === 'NEEDS_RECONNECT') {
+      const clientId = getStoredClientId();
+      if (clientId) {
+        void syncOrchestrator.connectDrive(clientId).catch(() => {
+          // Error state is surfaced via syncState.error
+        });
+      } else {
+        setActiveTab('vault');
+      }
+      return;
+    }
+    if (syncState.status === 'SYNCED') {
+      void syncOrchestrator.syncNow();
+      return;
+    }
+    if (syncState.status === 'OFFLINE') {
+      setActiveTab('vault');
+    }
+  }, [syncState.status, syncState.driveFileId]);
 
   const handleRefreshQuotes = useCallback(async (): Promise<BatchQuoteResult> => {
     const cfg = getQuoteConfig();
@@ -523,8 +666,10 @@ export function App() {
           ],
         },
         {
-          sql: `DELETE FROM transactions WHERE parent_tx_id = ?`,
-          bind: [parentId],
+          sql: `UPDATE transactions
+                SET deleted_at_ms = ?, updated_at_ms = ?
+                WHERE parent_tx_id = ? AND deleted_at_ms IS NULL`,
+          bind: [now, now, parentId],
         },
       ];
 
@@ -937,6 +1082,8 @@ export function App() {
         dirtyCount={
           syncState.pendingChanges || syncMeta.local_dirty === '1' ? 1 : 0
         }
+        lastSyncedAtMs={syncState.lastSyncedAtMs}
+        onSyncPillClick={handleSyncPillClick}
         storageBackend={storageBackend}
       >
         {!dbReady ? (
@@ -945,6 +1092,39 @@ export function App() {
           </div>
         ) : (
           <>
+            {syncState.status === 'NEEDS_RECONNECT' &&
+              (syncState.pendingChanges || syncMeta.local_dirty === '1') &&
+              isOnline &&
+              !reconnectBannerDismissed && (
+                <div
+                  data-testid="reconnect-unsaved-banner"
+                  className="mb-4 rounded-2xl px-4 py-2.5 bg-coral-pastel/12 border border-coral-pastel/30 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CloudOff className="w-4 h-4 text-coral-pastel shrink-0" />
+                    <span className="font-medium">
+                      You have unsaved local changes — reconnect Google Drive to sync.
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleSyncPillClick}
+                      className="rounded-full px-3 py-1 text-[11px] font-semibold bg-coral-pastel text-white hover:opacity-90 cursor-pointer"
+                    >
+                      Reconnect &amp; Sync
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Dismiss reconnect notice"
+                      onClick={() => setReconnectBannerDismissed(true)}
+                      className="p-1 rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             {activeTab === 'home' && (
               <HomeScreen
                 monthlySnapshots={monthlySnapshots}
@@ -1119,7 +1299,8 @@ export function App() {
         <div className="space-y-4">
           <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
             The following records were edited on both this device and Google
-            Drive since your last sync. Choose which version to keep.
+            Drive since your last sync. Choose which version to keep (an
+            automatic local backup was saved before merging).
           </p>
           <div className="max-h-80 overflow-y-auto space-y-3 pr-1">
             {syncState.conflicts.map((conflict) => {
@@ -1131,21 +1312,27 @@ export function App() {
                 >
                   <div className="flex items-center justify-between font-semibold">
                     <span>
-                      {conflict.table} · {conflict.rowId.slice(0, 8)}…
+                      {conflict.table.replace(/_/g, ' ')} · {conflict.rowId.slice(0, 8)}…
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="rounded-lg p-2 bg-surface-light dark:bg-surface-dark border border-black/5 dark:border-white/5">
-                      <div className="font-semibold mb-1">This Device</div>
-                      <pre className="text-[10px] overflow-x-auto whitespace-pre-wrap break-all opacity-80">
-                        {JSON.stringify(conflict.localRow, null, 2)}
-                      </pre>
+                    <div className="rounded-lg p-2.5 bg-surface-light dark:bg-surface-dark border border-black/5 dark:border-white/5">
+                      <div className="font-semibold mb-1.5">This Device</div>
+                      <ConflictRowSummary
+                        table={conflict.table}
+                        row={conflict.localRow}
+                        updatedAtMs={conflict.localUpdatedAtMs}
+                        currency={currency}
+                      />
                     </div>
-                    <div className="rounded-lg p-2 bg-surface-light dark:bg-surface-dark border border-black/5 dark:border-white/5">
-                      <div className="font-semibold mb-1">Google Drive</div>
-                      <pre className="text-[10px] overflow-x-auto whitespace-pre-wrap break-all opacity-80">
-                        {JSON.stringify(conflict.remoteRow, null, 2)}
-                      </pre>
+                    <div className="rounded-lg p-2.5 bg-surface-light dark:bg-surface-dark border border-black/5 dark:border-white/5">
+                      <div className="font-semibold mb-1.5">Google Drive</div>
+                      <ConflictRowSummary
+                        table={conflict.table}
+                        row={conflict.remoteRow}
+                        updatedAtMs={conflict.remoteUpdatedAtMs}
+                        currency={currency}
+                      />
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -1180,21 +1367,62 @@ export function App() {
               );
             })}
           </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setConflictModalOpen(false)}
-              className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
-            >
-              Later
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleResolveAllConflicts()}
-              className="rounded-full px-5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
-            >
-              Apply Resolutions
-            </button>
+          <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={conflictActionBusy}
+                onClick={async () => {
+                  setConflictActionBusy(true);
+                  try {
+                    await syncOrchestrator.forcePullFromDrive();
+                    await loadAllData();
+                    setConflictModalOpen(false);
+                    setConflictChoices({});
+                  } finally {
+                    setConflictActionBusy(false);
+                  }
+                }}
+                className="rounded-full px-3 py-1.5 text-[11px] font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 disabled:opacity-50 cursor-pointer"
+              >
+                Use Drive DB
+              </button>
+              <button
+                type="button"
+                disabled={conflictActionBusy}
+                onClick={async () => {
+                  setConflictActionBusy(true);
+                  try {
+                    await syncOrchestrator.forcePushToDrive();
+                    setConflictModalOpen(false);
+                    setConflictChoices({});
+                  } finally {
+                    setConflictActionBusy(false);
+                  }
+                }}
+                className="rounded-full px-3 py-1.5 text-[11px] font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 disabled:opacity-50 cursor-pointer"
+              >
+                Use This Device DB
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={conflictActionBusy}
+                onClick={() => setConflictModalOpen(false)}
+                className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+              >
+                Later
+              </button>
+              <button
+                type="button"
+                disabled={conflictActionBusy}
+                onClick={() => void handleResolveAllConflicts()}
+                className="rounded-full px-5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark disabled:opacity-50 cursor-pointer"
+              >
+                Apply Resolutions
+              </button>
+            </div>
           </div>
         </div>
       </BottomSheetOrModal>

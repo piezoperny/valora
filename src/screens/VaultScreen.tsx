@@ -28,6 +28,12 @@ import {
 } from '../market/quoteCache';
 import { decodeSetupBundle, encodeSetupBundle } from '../sync/setupBundle';
 import {
+  getStoredClientSecret,
+  hasRefreshToken,
+  saveStoredClientSecret,
+} from '../sync/googleAuth';
+import {
+  AUTO_SYNC_STORAGE_KEY,
   CSV_MIRROR_STORAGE_KEY,
   syncOrchestrator,
 } from '../sync/syncOrchestrator';
@@ -174,6 +180,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       return '';
     }
   });
+  const [driveClientSecret, setDriveClientSecret] = useState<string>(() =>
+    getStoredClientSecret(),
+  );
   const [pickerApiKey, setPickerApiKey] = useState<string>(() => {
     try {
       return localStorage.getItem(GDRIVE_PICKER_KEY) || '';
@@ -375,7 +384,11 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   // -------------------------------------------------------------------------
   // Google Drive handlers
   // -------------------------------------------------------------------------
-  const handleSaveDriveConfig = (clientId: string, apiKey: string) => {
+  const handleSaveDriveConfig = (
+    clientId: string,
+    apiKey: string,
+    clientSecret = driveClientSecret,
+  ) => {
     try {
       if (clientId.trim()) {
         localStorage.setItem(GDRIVE_CLIENT_ID_KEY, clientId.trim());
@@ -387,6 +400,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       } else {
         localStorage.removeItem(GDRIVE_PICKER_KEY);
       }
+      saveStoredClientSecret(clientSecret);
     } catch {
       // ignore
     }
@@ -398,7 +412,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       setDriveActionFeedback('Enter your Google OAuth Web Client ID first.');
       return;
     }
-    handleSaveDriveConfig(driveClientId, pickerApiKey);
+    handleSaveDriveConfig(driveClientId, pickerApiKey, driveClientSecret);
     setDriveBusy(true);
     try {
       await onConnectDrive(driveClientId.trim());
@@ -413,7 +427,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
   const handlePickFile = async () => {
     setDriveActionFeedback(null);
-    handleSaveDriveConfig(driveClientId, pickerApiKey);
+    handleSaveDriveConfig(driveClientId, pickerApiKey, driveClientSecret);
     setDriveBusy(true);
     try {
       await onPickDriveFile(pickerApiKey.trim() || undefined);
@@ -483,6 +497,10 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       if (decoded.clientId) {
         setDriveClientId(decoded.clientId);
         window.localStorage.setItem(GDRIVE_CLIENT_ID_KEY, decoded.clientId);
+      }
+      if (decoded.clientSecret) {
+        setDriveClientSecret(decoded.clientSecret);
+        saveStoredClientSecret(decoded.clientSecret);
       }
       if (decoded.pickerApiKey) {
         setPickerApiKey(decoded.pickerApiKey);
@@ -1234,7 +1252,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-[11px] font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
                       OAuth Client ID
@@ -1245,9 +1263,25 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                       value={driveClientId}
                       onChange={(e) => {
                         setDriveClientId(e.target.value);
-                        handleSaveDriveConfig(e.target.value, pickerApiKey);
+                        handleSaveDriveConfig(e.target.value, pickerApiKey, driveClientSecret);
                       }}
                       placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                      className="w-full rounded-xl px-3 py-2 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
+                      OAuth Client Secret (Silent Refresh)
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={driveClientSecret}
+                      onChange={(e) => {
+                        setDriveClientSecret(e.target.value);
+                        handleSaveDriveConfig(driveClientId, pickerApiKey, e.target.value);
+                      }}
+                      placeholder="GOCSPX-... (optional)"
                       className="w-full rounded-xl px-3 py-2 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
                     />
                   </div>
@@ -1261,7 +1295,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                       value={pickerApiKey}
                       onChange={(e) => {
                         setPickerApiKey(e.target.value);
-                        handleSaveDriveConfig(driveClientId, e.target.value);
+                        handleSaveDriveConfig(driveClientId, e.target.value, driveClientSecret);
                       }}
                       placeholder="AIzaSy..."
                       className="w-full rounded-xl px-3 py-2 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
@@ -1375,7 +1409,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   {syncState.status === 'NEEDS_RECONNECT'
                     ? 'Sign in needed'
                     : syncState.status === 'SYNCED' || syncState.status === 'SYNCING'
-                      ? 'Active'
+                      ? hasRefreshToken()
+                        ? 'Active (silent refresh)'
+                        : 'Active (1h session)'
                       : 'Ready'}
                 </div>
               </div>
@@ -1474,7 +1510,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   onChange={toggleAutoSync}
                   className="accent-sage-mint"
                 />
-                Auto-sync (1 min after changes)
+                Auto-sync (30s after changes &amp; on leave)
               </label>
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
@@ -1487,7 +1523,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               </label>
             </div>
 
-            {/* Copy Setup Bundle + 4-Badge Checklist */}
+            {/* Copy Setup Bundle + Checklist */}
             <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold">Setup Bundle</span>
@@ -1496,6 +1532,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   onClick={async () => {
                     const bundle = encodeSetupBundle({
                       clientId: driveClientId,
+                      clientSecret: driveClientSecret,
                       pickerApiKey,
                       driveFileId: syncState.driveFileId ?? undefined,
                       driveFileName: syncState.driveFileName ?? undefined,
@@ -1521,6 +1558,22 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 <PillBadge variant={driveClientId.trim() ? 'mint' : 'neutral'}>
                   Client ID {driveClientId.trim() ? '✓' : '—'}
+                </PillBadge>
+                <PillBadge
+                  variant={
+                    hasRefreshToken()
+                      ? 'mint'
+                      : driveClientSecret.trim()
+                        ? 'amber'
+                        : 'neutral'
+                  }
+                >
+                  Silent Refresh{' '}
+                  {hasRefreshToken()
+                    ? '✓'
+                    : driveClientSecret.trim()
+                      ? 'Sign in once'
+                      : '—'}
                 </PillBadge>
                 <PillBadge variant={pickerApiKey.trim() ? 'mint' : 'neutral'}>
                   Picker Key {pickerApiKey.trim() ? '✓' : '—'}
