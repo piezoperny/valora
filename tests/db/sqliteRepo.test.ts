@@ -12,12 +12,6 @@ import {
   SqliteEngine,
   type Repositories,
 } from '../../src/db';
-import {
-  clearQuoteCache,
-  getQuoteCache,
-  hydrateQuoteCacheFromLegacyHoldings,
-} from '../../src/market/quoteCache';
-import { refreshHoldingsQuotes } from '../../src/market/quoteFetcher';
 
 const V1_TEST_DDL = `
 PRAGMA foreign_keys = ON;
@@ -83,7 +77,6 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
   let repos: Repositories;
 
   beforeEach(async () => {
-    clearQuoteCache();
     engine = new SqliteEngine({ storageMode: 'memory' });
     const backend = await engine.init();
     expect(backend).toBe('memory');
@@ -97,7 +90,7 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
 
   it('creates all 10 v2 schema tables, pragmas, 44 deterministic categories, and default financial settings', async () => {
     const db = engine.getRawDb();
-    expect(db.selectValue('PRAGMA user_version;')).toBe(2);
+    expect(db.selectValue('PRAGMA user_version;')).toBe(3);
     expect(db.selectValue('PRAGMA foreign_keys;')).toBe(1);
 
     const tables = engine
@@ -275,10 +268,10 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
       v1Db.close();
     }
 
-    // Import v1 bytes into v2 engine -> auto-migrates to v2
+    // Import v1 bytes into v3 engine -> auto-migrates v1 -> v2 -> v3
     await engine.importDatabaseBytes(v1Bytes);
-    expect(detectSchemaVersion(engine.getRawDb())).toBe(2);
-    expect(engine.getRawDb().selectValue('PRAGMA user_version;')).toBe(2);
+    expect(detectSchemaVersion(engine.getRawDb())).toBe(3);
+    expect(engine.getRawDb().selectValue('PRAGMA user_version;')).toBe(3);
 
     // Verify 100% of rows preserved
     const txs = repos.transactions.list();
@@ -301,30 +294,7 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
     expect(holdSnaps[0].shares).toBe(42.5);
     expect(holdSnaps[0].unit_price).toBe(48.75);
 
-    // Hydrate quoteCache from legacy metadata without marking local_dirty
-    const cache = hydrateQuoteCacheFromLegacyHoldings(holdings);
-    expect(cache['etf-1'].price).toBe(48.75);
-    expect(cache['etf-1'].ytdStartPrice).toBe(41.2);
-    expect(repos.syncMeta.isLocalDirty()).toBe(false);
-
-    // Refreshing quotes updates quoteCache and leaves local_dirty = 0
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ price: '51.25' }),
-      }),
-    );
-    const quoteRes = await refreshHoldingsQuotes(holdings, {
-      provider: 'twelvedata',
-      apiKey: 'demo-key',
-    });
-    expect(quoteRes.updated).toHaveLength(1);
-    expect(quoteRes.updated[0].price).toBe(51.25);
-    expect(getQuoteCache()['etf-1'].price).toBe(51.25);
-    expect(repos.syncMeta.isLocalDirty()).toBe(false);
-
-    // Calling migrateV1ToV2 again on v2 DB is a no-op
+    // Calling migrateV1ToV2 again on v3 DB is a no-op
     expect(migrateV1ToV2(engine.getRawDb())).toBe(false);
   });
 
@@ -357,5 +327,76 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
       unsub();
       await client.close();
     }
+  });
+
+  it('migrates v2 database to v3 without data loss and supports HoldingTradesRepo & CategoryBudgetsRepo sort/reorder', async () => {
+    const engine = new SqliteEngine({ storageMode: 'memory' });
+    await engine.init();
+    const rawDb = engine.getRawDb();
+
+    // Simulate a v2 database by dropping holding_trades and setting user_version = 2
+    rawDb.exec('DROP TABLE IF EXISTS holding_trades; PRAGMA user_version = 2;');
+    expect(detectSchemaVersion(rawDb)).toBe(2);
+
+    const { migrateV2ToV3 } = await import('../../src/db/migrations');
+    expect(migrateV2ToV3(rawDb)).toBe(true);
+    expect(detectSchemaVersion(rawDb)).toBe(3);
+    expect(migrateV2ToV3(rawDb)).toBe(false);
+
+    const repos = createRepositories(engine);
+    const holding = repos.holdings.create({ symbol: 'VWCE', name: 'Vanguard FTSE All-World' });
+
+    // HoldingTradesRepo CRUD & validation
+    expect(() =>
+      repos.holdingTrades.create({
+        holding_id: holding.id,
+        date: '2026-10-01',
+        type: 'buy',
+        shares: 0,
+        unit_price: 120,
+      }),
+    ).toThrow();
+
+    const trade = repos.holdingTrades.create({
+      holding_id: holding.id,
+      date: '2026-10-01',
+      type: 'buy',
+      shares: 10,
+      unit_price: 120.5,
+      fees: 1.5,
+      notes: 'Initial buy',
+    });
+    expect(trade.shares).toBe(10);
+    expect(repos.holdingTrades.list({ holdingId: holding.id })).toHaveLength(1);
+
+    const updated = repos.holdingTrades.update(trade.id, { shares: 12, fees: 2 });
+    expect(updated?.shares).toBe(12);
+    expect(updated?.fees).toBe(2);
+
+    expect(repos.holdingTrades.softDelete(trade.id)).toBe(true);
+    expect(repos.holdingTrades.list({ holdingId: holding.id })).toHaveLength(0);
+    expect(repos.holdingTrades.list({ holdingId: holding.id, includeDeleted: true })).toHaveLength(1);
+
+    // CategoryBudgetsRepo sort_order preservation & reorder
+    const b1 = repos.categoryBudgets.upsert({ primary_category: 'Food', is_watchlisted: 1 });
+    const b2 = repos.categoryBudgets.upsert({ primary_category: 'Transport', is_watchlisted: 1 });
+    expect(b1.sort_order).toBe(0);
+    expect(b2.sort_order).toBe(1);
+
+    // Reorder [b2, b1]
+    repos.categoryBudgets.reorder([b2.id, b1.id]);
+    expect(repos.categoryBudgets.getById(b2.id)?.sort_order).toBe(0);
+    expect(repos.categoryBudgets.getById(b1.id)?.sort_order).toBe(1);
+
+    // Upsert without sort_order preserves existing sort_order
+    const b1Updated = repos.categoryBudgets.upsert({
+      primary_category: 'Food',
+      is_watchlisted: 1,
+      monthly_budget: 500,
+    });
+    expect(b1Updated.sort_order).toBe(1);
+    expect(b1Updated.monthly_budget).toBe(500);
+
+    await engine.close();
   });
 });

@@ -1,5 +1,3 @@
-import type { QuoteProvider } from '../market/quoteFetcher';
-
 export interface ValoraSetupBundle {
   v: 1;
   clientId?: string;
@@ -7,8 +5,6 @@ export interface ValoraSetupBundle {
   pickerApiKey?: string;
   driveFileId?: string;
   driveFileName?: string;
-  quoteProvider?: QuoteProvider;
-  quoteApiKey?: string;
 }
 
 const PREFIX = 'valora-setup:v1:';
@@ -21,8 +17,6 @@ export function encodeSetupBundle(bundle: Omit<ValoraSetupBundle, 'v'>): string 
     ...(bundle.pickerApiKey?.trim() ? { pickerApiKey: bundle.pickerApiKey.trim() } : {}),
     ...(bundle.driveFileId?.trim() ? { driveFileId: bundle.driveFileId.trim() } : {}),
     ...(bundle.driveFileName?.trim() ? { driveFileName: bundle.driveFileName.trim() } : {}),
-    ...(bundle.quoteProvider ? { quoteProvider: bundle.quoteProvider } : {}),
-    ...(bundle.quoteApiKey?.trim() ? { quoteApiKey: bundle.quoteApiKey.trim() } : {}),
   };
   const json = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(json);
@@ -61,10 +55,5 @@ export function decodeSetupBundle(raw: string): ValoraSetupBundle {
     pickerApiKey: typeof parsed.pickerApiKey === 'string' ? parsed.pickerApiKey.trim() : undefined,
     driveFileId: typeof parsed.driveFileId === 'string' ? parsed.driveFileId.trim() : undefined,
     driveFileName: typeof parsed.driveFileName === 'string' ? parsed.driveFileName.trim() : undefined,
-    quoteProvider:
-      parsed.quoteProvider === 'twelvedata' || parsed.quoteProvider === 'finnhub'
-        ? parsed.quoteProvider
-        : undefined,
-    quoteApiKey: typeof parsed.quoteApiKey === 'string' ? parsed.quoteApiKey.trim() : undefined,
   };
 }

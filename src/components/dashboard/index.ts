@@ -35,8 +35,10 @@ export {
 export {
   DASHBOARD_LAYOUT_STORAGE_KEY,
   DEFAULT_DASHBOARD_LAYOUT,
+  parseDashboardLayout,
   readDashboardLayout,
   saveDashboardLayout,
+  serializeDashboardLayout,
   formatPctDelta,
   type DashboardPeriod,
   type DashboardPeriodMode,

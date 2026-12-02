@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { getHoldingQuote } from '../../market/quoteCache';
 import type { Holding, HoldingSnapshot } from '../../types/models';
 import { BottomSheetOrModal, SegmentedControl, TabularAmount } from '../ui';
 
@@ -37,9 +36,7 @@ export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const baseShares = initialShares ?? latestSnapshot?.shares ?? 0;
-  const cachedQuotePrice = holding ? getHoldingQuote(holding.id)?.price : undefined;
-  const basePrice =
-    initialUnitPrice ?? cachedQuotePrice ?? latestSnapshot?.unit_price ?? 0;
+  const basePrice = initialUnitPrice ?? latestSnapshot?.unit_price ?? 0;
 
   useEffect(() => {
     if (!open || !holding) return;

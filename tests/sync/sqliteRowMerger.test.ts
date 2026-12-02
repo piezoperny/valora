@@ -422,4 +422,54 @@ describe('Smart Row-Level SQLite Merge & Sync Engine (M1 v2)', () => {
     const allTxs = await android.transactions.list({ includeDeleted: true });
     expect(allTxs.map((t) => t.id)).toEqual([newLocalTx.id]);
   });
+
+  it('merges holding_trades and supports "both" conflict resolution', async () => {
+    const base = createDirectDbClient();
+    await base.init();
+
+    const holding = await base.holdings.create({ symbol: 'VWCE', name: 'Vanguard FTSE All-World' });
+    const trade = await base.holdingTrades.create({
+      holding_id: holding.id,
+      date: '2026-10-01',
+      type: 'buy',
+      shares: 5,
+      unit_price: 120,
+      fees: 1,
+      notes: 'Base trade',
+    });
+    const baseBytes = await base.exportDatabaseBytes();
+    const syncTime = Date.now();
+
+    const devA = createDirectDbClient();
+    await devA.importDatabaseBytes(baseBytes);
+    const devB = createDirectDbClient();
+    await devB.importDatabaseBytes(baseBytes);
+
+    // Concurrent edit to same trade + new trade on devB
+    await devA.holdingTrades.update(trade.id, { shares: 6, notes: 'DevA edit' });
+    await devB.holdingTrades.update(trade.id, { shares: 7, notes: 'DevB edit' });
+    const extraTrade = await devB.holdingTrades.create({
+      holding_id: holding.id,
+      date: '2026-10-15',
+      type: 'buy',
+      shares: 3,
+      unit_price: 122,
+    });
+
+    const mergeRes = await mergeRemoteDatabase(devA, await devB.exportDatabaseBytes(), syncTime);
+    expect(mergeRes.conflicts).toHaveLength(1);
+    expect(mergeRes.conflicts[0].table).toBe('holding_trades');
+    expect(mergeRes.conflicts[0].rowId).toBe(trade.id);
+
+    // Resolve with 'both'
+    await applyConflictResolutions(devA, [
+      { ...mergeRes.conflicts[0], resolution: 'both' },
+    ]);
+
+    const allTrades = await devA.holdingTrades.list({ holdingId: holding.id });
+    expect(allTrades).toHaveLength(3);
+    expect(allTrades.some((t) => t.id === extraTrade.id)).toBe(true);
+    expect(allTrades.some((t) => t.shares === 6)).toBe(true);
+    expect(allTrades.some((t) => t.shares === 7)).toBe(true);
+  });
 });

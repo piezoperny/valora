@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowDownUp,
@@ -37,7 +37,6 @@ import {
 import { computePortfolioBreakdown } from '../domain/portfolio';
 import { computeWealthSnapshot } from '../domain/wealth';
 import { exportTableToCsv } from '../importers/csvExporter';
-import type { QuoteCacheMap } from '../market/quoteCache';
 import type {
   Account,
   AccountSnapshot,
@@ -74,7 +73,6 @@ export interface InsightsScreenProps {
   holdingSnapshots?: readonly HoldingSnapshot[];
   /** Backward-compatible alias for `holdingSnapshots` until M4 wires App.tsx */
   etfSnapshots?: readonly HoldingSnapshot[];
-  quoteCache?: QuoteCacheMap;
   privacyMask?: boolean;
 }
 
@@ -100,24 +98,13 @@ interface SavedPivotView {
   showDelta: boolean;
 }
 
-const PIVOT_VIEWS_KEY = 'valora_pivot_views_v1';
-
-function loadSavedPivotViews(): SavedPivotView[] {
+function parseSavedPivotViews(raw: string | undefined): SavedPivotView[] {
+  if (!raw) return [];
   try {
-    const raw = localStorage.getItem(PIVOT_VIEWS_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed) ? (parsed as SavedPivotView[]) : [];
   } catch {
     return [];
-  }
-}
-
-function savePivotViewsToStorage(views: SavedPivotView[]): void {
-  try {
-    localStorage.setItem(PIVOT_VIEWS_KEY, JSON.stringify(views));
-  } catch {
-    // ignore quota errors
   }
 }
 
@@ -162,7 +149,6 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   accountSnapshots = [],
   holdingSnapshots,
   etfSnapshots = [],
-  quoteCache,
   privacyMask = false,
 }) => {
   const resolvedHoldingSnapshots = holdingSnapshots ?? etfSnapshots;
@@ -188,7 +174,6 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         holdings,
         accountSnapshots,
         holdingSnapshots: resolvedHoldingSnapshots,
-        quoteCache,
       }),
     [
       monthlySnapshots,
@@ -197,7 +182,6 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       holdings,
       accountSnapshots,
       resolvedHoldingSnapshots,
-      quoteCache,
     ],
   );
 
@@ -208,9 +192,8 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         holdings,
         accountSnapshots,
         holdingSnapshots: resolvedHoldingSnapshots,
-        quoteCache,
       }),
-    [accounts, holdings, accountSnapshots, resolvedHoldingSnapshots, quoteCache],
+    [accounts, holdings, accountSnapshots, resolvedHoldingSnapshots],
   );
 
   const availableMonths = useMemo(() => {
@@ -379,7 +362,6 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         accountSnapshots,
         holdingSnapshots: resolvedHoldingSnapshots,
         yearMonth: ms.year_month,
-        quoteCache,
       });
       return {
         yearMonth: ms.year_month,
@@ -397,7 +379,6 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
     holdings,
     accountSnapshots,
     resolvedHoldingSnapshots,
-    quoteCache,
   ]);
 
   // --------------------------------------------------------------------------
@@ -411,8 +392,11 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   const [pivotCats, setPivotCats] = useState<string[]>([]);
   const [pivotShowDelta, setPivotShowDelta] = useState<boolean>(false);
   const [savedPivotViews, setSavedPivotViews] = useState<SavedPivotView[]>(() =>
-    loadSavedPivotViews(),
+    parseSavedPivotViews(settings.pivot_saved_views_json),
   );
+  useEffect(() => {
+    setSavedPivotViews(parseSavedPivotViews(settings.pivot_saved_views_json));
+  }, [settings.pivot_saved_views_json]);
   const [pivotViewName, setPivotViewName] = useState<string>('');
   const [pivotViewsOpen, setPivotViewsOpen] = useState<boolean>(false);
 
@@ -498,7 +482,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
     };
     const updated = [next, ...savedPivotViews];
     setSavedPivotViews(updated);
-    savePivotViewsToStorage(updated);
+    void onSaveSetting?.('pivot_saved_views_json', JSON.stringify(updated));
     setPivotViewName('');
     setPivotViewsOpen(false);
   };
@@ -1308,7 +1292,10 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                                 onClick={() => {
                                   const next = savedPivotViews.filter((x) => x.id !== v.id);
                                   setSavedPivotViews(next);
-                                  savePivotViewsToStorage(next);
+                                  void onSaveSetting?.(
+                                    'pivot_saved_views_json',
+                                    JSON.stringify(next),
+                                  );
                                 }}
                                 className="text-ink-muted-light hover:text-coral cursor-pointer"
                               >

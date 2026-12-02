@@ -7,6 +7,7 @@ import type {
   FinancialSetting,
   Holding,
   HoldingSnapshot,
+  HoldingTrade,
   MonthlySnapshot,
   SyncMetaKey,
   Transaction,
@@ -16,12 +17,14 @@ import {
   type CreateAccountInput,
   type CreateCategoryInput,
   type CreateHoldingInput,
+  type CreateHoldingTradeInput,
   type CreateTransactionInput,
   type Repositories,
   type TransactionFilter,
   type UpdateAccountInput,
   type UpdateCategoryInput,
   type UpdateHoldingInput,
+  type UpdateHoldingTradeInput,
   type UpdateTransactionInput,
   type UpsertCategoryBudgetInput,
   type UpsertMonthlySnapshotInput,
@@ -68,6 +71,8 @@ function getChangedTablesForRepoCall(repo: RepoName, method: string): string[] {
       return ['accounts'];
     case 'holdings':
       return ['holdings'];
+    case 'holdingTrades':
+      return ['holding_trades'];
     case 'snapshots':
       if (method.includes('AccountSnapshot')) {
         return ['monthly_snapshots', 'account_snapshots'];
@@ -396,6 +401,8 @@ export class ValoraDbClient {
       ]),
     upsert: (input: UpsertCategoryBudgetInput) =>
       this.callRepo<CategoryBudget>('categoryBudgets', 'upsert', [input]),
+    reorder: (orderedIds: readonly string[]) =>
+      this.callRepo<void>('categoryBudgets', 'reorder', [orderedIds]),
     softDelete: (id: string) =>
       this.callRepo<boolean>('categoryBudgets', 'softDelete', [id]),
   };
@@ -432,6 +439,21 @@ export class ValoraDbClient {
     update: (id: string, patch: UpdateHoldingInput) =>
       this.callRepo<Holding | null>('holdings', 'update', [id, patch]),
     softDelete: (id: string) => this.callRepo<boolean>('holdings', 'softDelete', [id]),
+  };
+
+  readonly holdingTrades = {
+    list: (filter?: { holdingId?: string; includeDeleted?: boolean }) =>
+      this.callRepo<HoldingTrade[]>('holdingTrades', 'list', [filter]),
+    getById: (id: string) =>
+      this.callRepo<HoldingTrade | null>('holdingTrades', 'getById', [id]),
+    create: (input: CreateHoldingTradeInput) =>
+      this.callRepo<HoldingTrade>('holdingTrades', 'create', [input]),
+    update: (id: string, patch: UpdateHoldingTradeInput) =>
+      this.callRepo<HoldingTrade | null>('holdingTrades', 'update', [id, patch]),
+    softDelete: (id: string) =>
+      this.callRepo<boolean>('holdingTrades', 'softDelete', [id]),
+    hardDelete: (id: string) =>
+      this.callRepo<boolean>('holdingTrades', 'hardDelete', [id]),
   };
 
   readonly snapshots = {

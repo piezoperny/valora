@@ -35,16 +35,23 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
   }, [categories]);
 
   const recent = useMemo(() => {
+    const now = new Date();
+    const currentLocalYear = String(now.getFullYear());
+    const currentLocalYm = `${currentLocalYear}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const includeAll =
+      period.mode === 'all' ||
+      (period.mode === 'month' && period.yearMonth >= currentLocalYm) ||
+      (period.mode === 'year' && period.year >= currentLocalYear);
+    const cutoffEndOfPeriod =
+      period.mode === 'month'
+        ? `${period.yearMonth}-31`
+        : `${period.year}-12-31`;
+
     const active = transactions.filter((t) => {
       if (t.deleted_at_ms !== null) return false;
       if (t.parent_tx_id !== null) return false; // show split parent rather than duplicate child lines
-      if (period.mode === 'month') {
-        return t.date.startsWith(`${period.yearMonth}-`);
-      }
-      if (period.mode === 'year') {
-        return t.date.startsWith(`${period.year}-`);
-      }
-      return true;
+      if (includeAll) return true;
+      return t.date <= cutoffEndOfPeriod;
     });
     return active
       .slice()
@@ -52,7 +59,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
         (a, b) =>
           b.date.localeCompare(a.date) || b.created_at_ms - a.created_at_ms,
       )
-      .slice(0, 7);
+      .slice(0, 50);
   }, [transactions, period]);
 
   return (
@@ -100,7 +107,10 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
           No transactions in this period yet.
         </div>
       ) : (
-        <div className="divide-y divide-black/[0.04] dark:divide-white/[0.05]">
+        <div
+          className="max-h-[360px] overflow-y-auto pr-1 divide-y divide-black/[0.04] dark:divide-white/[0.05]"
+          data-testid="latest-transactions-scroll"
+        >
           {recent.map((tx) => {
             const cat = categoryMap.get(tx.primary_category.trim().toLowerCase());
             const color = getCategoryColor(tx.primary_category, cat?.color_hex);

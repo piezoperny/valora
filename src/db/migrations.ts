@@ -30,8 +30,12 @@ export function detectSchemaVersion(db: Database, schemaName = 'main'): number {
     return 1;
   }
 
+  if (tables.has('holding_trades')) {
+    return rawVersion >= 3 ? rawVersion : 3;
+  }
+
   if (tables.has('holdings') && tables.has('holding_snapshots') && tables.has('category_budgets')) {
-    return rawVersion >= 2 ? rawVersion : 2;
+    return 2;
   }
 
   if (tables.has('categories') && tables.has('transactions') && tables.has('accounts')) {
@@ -259,6 +263,54 @@ export function migrateV1ToV2(db: Database, schemaName = 'main'): boolean {
 
     // 9. Bump schema version
     db.exec(`PRAGMA "${s}".user_version = 2;`);
+    db.exec('COMMIT;');
+    return true;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // ignore rollback errors
+    }
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
+/**
+ * Non-destructively migrates a v2 Valora SQLite database to Schema v3.
+ * Adds `holding_trades` table and `idx_hold_trades_holding_date` index.
+ */
+export function migrateV2ToV3(db: Database, schemaName = 'main'): boolean {
+  const version = detectSchemaVersion(db, schemaName);
+  if (version < 2 || version >= 3) {
+    return false;
+  }
+
+  const s = schemaName.replace(/"/g, '""');
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS "${s}".holding_trades (
+          id TEXT PRIMARY KEY,
+          holding_id TEXT NOT NULL REFERENCES holdings(id) ON DELETE CASCADE,
+          date TEXT NOT NULL,
+          type TEXT NOT NULL DEFAULT 'buy',
+          shares REAL NOT NULL,
+          unit_price REAL NOT NULL,
+          fees REAL NOT NULL DEFAULT 0.0,
+          notes TEXT NOT NULL DEFAULT '',
+          created_at_ms INTEGER NOT NULL,
+          updated_at_ms INTEGER NOT NULL,
+          deleted_at_ms INTEGER DEFAULT NULL
+      );
+      CREATE INDEX IF NOT EXISTS "${s}".idx_hold_trades_holding_date
+          ON holding_trades(holding_id, date) WHERE deleted_at_ms IS NULL;
+    `);
+
+    db.exec(`PRAGMA "${s}".user_version = 3;`);
     db.exec('COMMIT;');
     return true;
   } catch (err) {

@@ -1,21 +1,23 @@
 /**
  * Pure TypeScript Portfolio Breakdown (`src/domain/portfolio.ts`).
  *
- * Upgraded to Valora v2 `Holding` / `HoldingSnapshot` (zero derived `total_value`,
- * `current_shares`, or `last_unit_price` columns), delegating multi-asset, liability,
- * and `quoteCache` math to `src/domain/wealth.ts`.
+ * Upgraded to Valora v3 `Holding` / `HoldingSnapshot` / `HoldingTrade` (zero derived
+ * `total_value`, `current_shares`, or `last_unit_price` columns), delegating
+ * multi-asset, liability, and metadata price fallback math to `src/domain/wealth.ts`.
  */
 
-import type { QuoteCacheMap } from '../market/quoteCache';
 import type {
   Account,
   AccountSnapshot,
   Holding,
   HoldingSnapshot,
+  HoldingTrade,
 } from '../types/models';
 import {
   computeCreditUtilization,
   computeWealthSnapshot,
+  isEntityActiveInMonth,
+  parseHoldingMetadata,
   type AssetClassTotal,
   type CreditUtilizationSummary,
   type PortfolioGroupTotal,
@@ -28,8 +30,8 @@ export interface ComputePortfolioInput {
   holdingSnapshots?: readonly HoldingSnapshot[];
   /** Backward-compatible alias for `holdingSnapshots`. */
   etfSnapshots?: readonly HoldingSnapshot[];
-  quoteCache?: QuoteCacheMap;
-  useQuoteCacheFallback?: boolean;
+  activeAtYearMonth?: string;
+  includeRetired?: boolean;
 }
 
 export interface EtfPositionSummary {
@@ -38,7 +40,7 @@ export interface EtfPositionSummary {
   shares: number;
   unitPrice: number;
   yearMonth: string | null;
-  usedQuoteCache: boolean;
+  usedMetadataPriceFallback: boolean;
   pctOfEtfs: number;
   pctOfPortfolio: number;
 }
@@ -75,8 +77,8 @@ export function computePortfolioBreakdown({
   accountSnapshots,
   holdingSnapshots,
   etfSnapshots,
-  quoteCache,
-  useQuoteCacheFallback = false,
+  activeAtYearMonth,
+  includeRetired = false,
 }: ComputePortfolioInput): PortfolioBreakdown {
   const resolvedHoldingSnapshots = holdingSnapshots ?? etfSnapshots ?? [];
 
@@ -85,8 +87,8 @@ export function computePortfolioBreakdown({
     holdings,
     accountSnapshots,
     holdingSnapshots: resolvedHoldingSnapshots,
-    quoteCache,
-    useQuoteCacheFallback,
+    activeAtYearMonth,
+    includeRetired,
   });
 
   const creditUtilization = computeCreditUtilization(accounts, accountSnapshots);
@@ -113,7 +115,7 @@ export function computePortfolioBreakdown({
     shares: item.shares,
     unitPrice: item.unitPrice,
     yearMonth: item.yearMonth,
-    usedQuoteCache: item.usedQuoteCache,
+    usedMetadataPriceFallback: item.usedMetadataPriceFallback,
     pctOfEtfs: totalEtfs > 0 ? (item.value / totalEtfs) * 100 : 0,
     pctOfPortfolio: totalPortfolio > 0 ? (item.value / totalPortfolio) * 100 : 0,
   }));
@@ -154,5 +156,491 @@ export function computePortfolioBreakdown({
     byPortfolioGroup: wealth.byPortfolioGroup,
     byAssetClass: wealth.byAssetClass,
     creditUtilization,
+  };
+}
+
+// ============================================================================
+// Valora v3 — Hybrid Average-Cost, TWR Performance & Snapshot Sync Engine
+// ============================================================================
+
+export interface ComputeHoldingPositionsInput {
+  holdings: readonly Holding[];
+  holdingSnapshots: readonly HoldingSnapshot[];
+  holdingTrades: readonly HoldingTrade[];
+  activeAtYearMonth?: string;
+  includeRetired?: boolean;
+  includeArchived?: boolean;
+}
+
+export interface HoldingPositionSummary {
+  holding: Holding;
+  shares: number;
+  unitPrice: number;
+  marketValue: number;
+  netInvested: number;
+  avgBuyPrice: number;
+  unrealizedGain: number;
+  unrealizedGainPct: number;
+  weightPct: number;
+  yearMonth: string | null;
+  isRetired: boolean;
+}
+
+export function computeHoldingPositions(
+  input: ComputeHoldingPositionsInput,
+): HoldingPositionSummary[] {
+  const {
+    holdings,
+    holdingSnapshots,
+    holdingTrades,
+    activeAtYearMonth,
+    includeRetired = false,
+    includeArchived = false,
+  } = input;
+
+  const activeHoldings = holdings.filter(
+    (h) => h.deleted_at_ms === null && (includeArchived || h.is_archived === 0),
+  );
+
+  const rawPositions: Omit<HoldingPositionSummary, 'weightPct'>[] = [];
+
+  for (const holding of activeHoldings) {
+    const isRetired = activeAtYearMonth
+      ? !isEntityActiveInMonth(holding.metadata_json, activeAtYearMonth)
+      : false;
+
+    if (activeAtYearMonth && !includeRetired && isRetired) {
+      continue;
+    }
+
+    const meta = parseHoldingMetadata(holding.metadata_json);
+
+    const snaps = holdingSnapshots
+      .filter((s) => s.deleted_at_ms === null && s.holding_id === holding.id)
+      .slice()
+      .sort((a, b) => a.year_month.localeCompare(b.year_month));
+
+    const trades = holdingTrades
+      .filter((t) => t.deleted_at_ms === null && t.holding_id === holding.id)
+      .slice()
+      .sort(
+        (a, b) =>
+          a.date.localeCompare(b.date) || a.created_at_ms - b.created_at_ms,
+      );
+
+    const latestSnap = snaps.length > 0 ? snaps[snaps.length - 1] : null;
+    const shares = latestSnap ? latestSnap.shares : 0;
+    const fallbackPrice =
+      meta.manualUnitPrice ?? meta.legacyLastUnitPrice ?? 0;
+    const unitPrice =
+      latestSnap && latestSnap.unit_price > 0
+        ? latestSnap.unit_price
+        : Number.isFinite(fallbackPrice) && fallbackPrice > 0
+          ? fallbackPrice
+          : 0;
+    const marketValue = shares * unitPrice;
+
+    let netInvested = 0;
+
+    if (
+      trades.length === 0 &&
+      meta.initialAvgCost !== undefined &&
+      Number.isFinite(meta.initialAvgCost) &&
+      meta.initialAvgCost >= 0
+    ) {
+      netInvested = shares * meta.initialAvgCost;
+    } else {
+      const snapByMonth = new Map<string, HoldingSnapshot>();
+      for (const s of snaps) {
+        snapByMonth.set(s.year_month, s);
+      }
+
+      const tradesByMonth = new Map<string, HoldingTrade[]>();
+      for (const t of trades) {
+        const ym = t.date.slice(0, 7);
+        const list = tradesByMonth.get(ym) ?? [];
+        list.push(t);
+        tradesByMonth.set(ym, list);
+      }
+
+      const allMonths = Array.from(
+        new Set([...snapByMonth.keys(), ...tradesByMonth.keys()]),
+      ).sort((a, b) => a.localeCompare(b));
+
+      let runningShares = 0;
+      let costBasis = 0;
+
+      for (const ym of allMonths) {
+        const monthTrades = tradesByMonth.get(ym);
+        const snap = snapByMonth.get(ym);
+
+        if (monthTrades && monthTrades.length > 0) {
+          for (const t of monthTrades) {
+            if (t.type === 'buy') {
+              costBasis += t.shares * t.unit_price + t.fees;
+              runningShares += t.shares;
+            } else {
+              const avgCost = runningShares > 0 ? costBasis / runningShares : 0;
+              const soldShares = Math.min(t.shares, runningShares);
+              costBasis = Math.max(0, costBasis - soldShares * avgCost);
+              runningShares = Math.max(0, runningShares - t.shares);
+            }
+          }
+          if (snap) {
+            runningShares = snap.shares;
+          }
+        } else if (snap) {
+          const deltaShares = snap.shares - runningShares;
+          if (deltaShares > 0) {
+            const price = snap.unit_price > 0 ? snap.unit_price : unitPrice;
+            costBasis += deltaShares * price;
+          } else if (deltaShares < 0) {
+            const avgCost = runningShares > 0 ? costBasis / runningShares : 0;
+            const soldShares = Math.min(Math.abs(deltaShares), runningShares);
+            costBasis = Math.max(0, costBasis - soldShares * avgCost);
+          }
+          runningShares = snap.shares;
+        }
+      }
+
+      netInvested = costBasis;
+    }
+
+    const avgBuyPrice = shares > 0 ? netInvested / shares : 0;
+    const unrealizedGain = marketValue - netInvested;
+    const unrealizedGainPct =
+      netInvested > 0 ? (unrealizedGain / netInvested) * 100 : 0;
+
+    rawPositions.push({
+      holding,
+      shares,
+      unitPrice,
+      marketValue,
+      netInvested,
+      avgBuyPrice,
+      unrealizedGain,
+      unrealizedGainPct,
+      yearMonth: latestSnap ? latestSnap.year_month : null,
+      isRetired,
+    });
+  }
+
+  const totalMarketValue = rawPositions.reduce(
+    (sum, p) => sum + p.marketValue,
+    0,
+  );
+
+  return rawPositions
+    .map((p) => ({
+      ...p,
+      weightPct:
+        totalMarketValue > 0 ? (p.marketValue / totalMarketValue) * 100 : 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.marketValue - a.marketValue ||
+        a.holding.sort_order - b.holding.sort_order ||
+        a.holding.symbol.localeCompare(b.holding.symbol),
+    );
+}
+
+export type PortfolioPerformanceRange = '3M' | '6M' | 'YTD' | '1Y' | 'ALL';
+
+export interface BuildPortfolioPerformanceInput {
+  holdings: readonly Holding[];
+  holdingSnapshots: readonly HoldingSnapshot[];
+  holdingTrades: readonly HoldingTrade[];
+  portfolioGroup?: string;
+  range?: PortfolioPerformanceRange;
+  includeRetired?: boolean;
+  includeArchived?: boolean;
+}
+
+export interface PortfolioPerformancePoint {
+  period: string; // 'YYYY-MM'
+  marketValue: number;
+  netInvested: number;
+  periodNetFlow: number;
+  unrealizedGain: number;
+  twrPct: number;
+}
+
+export function buildPortfolioPerformanceSeries(
+  input: BuildPortfolioPerformanceInput,
+): PortfolioPerformancePoint[] {
+  const {
+    holdings,
+    holdingSnapshots,
+    holdingTrades,
+    portfolioGroup,
+    range = 'ALL',
+    includeArchived = false,
+  } = input;
+
+  const filteredHoldings = holdings.filter((h) => {
+    if (h.deleted_at_ms !== null) return false;
+    if (!includeArchived && h.is_archived !== 0) return false;
+    if (portfolioGroup && portfolioGroup !== 'ALL') {
+      const group = h.portfolio_group?.trim() || 'Core Portfolio';
+      if (group !== portfolioGroup) return false;
+    }
+    return true;
+  });
+
+  if (filteredHoldings.length === 0) return [];
+
+  const holdingIds = new Set(filteredHoldings.map((h) => h.id));
+
+  const activeSnaps = holdingSnapshots.filter(
+    (s) => s.deleted_at_ms === null && holdingIds.has(s.holding_id),
+  );
+  const activeTrades = holdingTrades
+    .filter((t) => t.deleted_at_ms === null && holdingIds.has(t.holding_id))
+    .slice()
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) || a.created_at_ms - b.created_at_ms,
+    );
+
+  const allPeriods = Array.from(
+    new Set([
+      ...activeSnaps.map((s) => s.year_month),
+      ...activeTrades.map((t) => t.date.slice(0, 7)),
+    ]),
+  ).sort((a, b) => a.localeCompare(b));
+
+  if (allPeriods.length === 0) return [];
+
+  // Index snapshots and trades by holdingId -> period
+  const snapMap = new Map<string, Map<string, HoldingSnapshot>>();
+  for (const s of activeSnaps) {
+    let m = snapMap.get(s.holding_id);
+    if (!m) {
+      m = new Map();
+      snapMap.set(s.holding_id, m);
+    }
+    m.set(s.year_month, s);
+  }
+
+  const tradeMap = new Map<string, Map<string, HoldingTrade[]>>();
+  for (const t of activeTrades) {
+    const ym = t.date.slice(0, 7);
+    let m = tradeMap.get(t.holding_id);
+    if (!m) {
+      m = new Map();
+      tradeMap.set(t.holding_id, m);
+    }
+    const list = m.get(ym) ?? [];
+    list.push(t);
+    m.set(ym, list);
+  }
+
+  // Track per-holding running state across all periods
+  const runningShares = new Map<string, number>();
+  const costBasis = new Map<string, number>();
+  const lastPrice = new Map<string, number>();
+
+  for (const h of filteredHoldings) {
+    runningShares.set(h.id, 0);
+    costBasis.set(h.id, 0);
+    const meta = parseHoldingMetadata(h.metadata_json);
+    const fallback = meta.manualUnitPrice ?? meta.legacyLastUnitPrice ?? 0;
+    lastPrice.set(h.id, Number.isFinite(fallback) && fallback > 0 ? fallback : 0);
+  }
+
+  const fullSeries: Omit<PortfolioPerformancePoint, 'twrPct'>[] = [];
+
+  for (const ym of allPeriods) {
+    let marketValue = 0;
+    let totalCostBasis = 0;
+    let periodNetFlow = 0;
+
+    for (const h of filteredHoldings) {
+      const snap = snapMap.get(h.id)?.get(ym);
+      const monthTrades = tradeMap.get(h.id)?.get(ym);
+
+      let shares = runningShares.get(h.id) ?? 0;
+      let basis = costBasis.get(h.id) ?? 0;
+      let price = lastPrice.get(h.id) ?? 0;
+
+      if (snap && snap.unit_price > 0) {
+        price = snap.unit_price;
+        lastPrice.set(h.id, price);
+      }
+
+      if (monthTrades && monthTrades.length > 0) {
+        for (const t of monthTrades) {
+          if (t.type === 'buy') {
+            const inflow = t.shares * t.unit_price + t.fees;
+            basis += inflow;
+            shares += t.shares;
+            periodNetFlow += inflow;
+          } else {
+            const avgCost = shares > 0 ? basis / shares : 0;
+            const soldShares = Math.min(t.shares, shares);
+            basis = Math.max(0, basis - soldShares * avgCost);
+            shares = Math.max(0, shares - t.shares);
+            periodNetFlow -= t.shares * t.unit_price;
+          }
+        }
+        if (snap) {
+          shares = snap.shares;
+        }
+      } else if (snap) {
+        const deltaShares = snap.shares - shares;
+        if (deltaShares > 0) {
+          const flow = deltaShares * price;
+          basis += flow;
+          periodNetFlow += flow;
+        } else if (deltaShares < 0) {
+          const avgCost = shares > 0 ? basis / shares : 0;
+          const soldShares = Math.min(Math.abs(deltaShares), shares);
+          basis = Math.max(0, basis - soldShares * avgCost);
+          periodNetFlow -= Math.abs(deltaShares) * price;
+        }
+        shares = snap.shares;
+      }
+
+      runningShares.set(h.id, shares);
+      costBasis.set(h.id, basis);
+
+      if (snap) {
+        marketValue += snap.shares * price;
+      } else {
+        marketValue += shares * price;
+      }
+      totalCostBasis += basis;
+    }
+
+    fullSeries.push({
+      period: ym,
+      marketValue,
+      netInvested: totalCostBasis,
+      periodNetFlow,
+      unrealizedGain: marketValue - totalCostBasis,
+    });
+  }
+
+  let sliced = fullSeries;
+  if (range === '3M') {
+    sliced = fullSeries.slice(-3);
+  } else if (range === '6M') {
+    sliced = fullSeries.slice(-6);
+  } else if (range === '1Y') {
+    sliced = fullSeries.slice(-12);
+  } else if (range === 'YTD' && fullSeries.length > 0) {
+    const latestYear = fullSeries[fullSeries.length - 1].period.slice(0, 4);
+    sliced = fullSeries.filter((p) => p.period.startsWith(latestYear));
+  }
+
+  // Compute chained Time-Weighted Return (TWR) over the selected range
+  let cumTwr = 1;
+  return sliced.map((pt, idx) => {
+    if (idx === 0) {
+      return { ...pt, twrPct: 0 };
+    }
+    const prevValue = sliced[idx - 1].marketValue;
+    if (prevValue > 0) {
+      const subPeriodReturn =
+        (pt.marketValue - pt.periodNetFlow - prevValue) / prevValue;
+      cumTwr *= 1 + subPeriodReturn;
+    }
+    return {
+      ...pt,
+      twrPct: (cumTwr - 1) * 100,
+    };
+  });
+}
+
+export interface ComputeSnapshotAfterTradeInput {
+  holdingId: string;
+  yearMonth: string;
+  existingSnapshots: readonly HoldingSnapshot[];
+  tradesInMonth: readonly HoldingTrade[];
+  overrideUnitPrice?: number;
+  fallbackUnitPrice?: number;
+}
+
+export interface HoldingSnapshotUpsertPayload {
+  holding_id: string;
+  year_month: string;
+  shares: number;
+  unit_price: number;
+}
+
+export function computeSnapshotAfterTrade(
+  input: ComputeSnapshotAfterTradeInput,
+): HoldingSnapshotUpsertPayload {
+  const {
+    holdingId,
+    yearMonth,
+    existingSnapshots,
+    tradesInMonth,
+    overrideUnitPrice,
+    fallbackUnitPrice,
+  } = input;
+
+  const activeSnaps = existingSnapshots
+    .filter((s) => s.deleted_at_ms === null && s.holding_id === holdingId)
+    .slice()
+    .sort((a, b) => a.year_month.localeCompare(b.year_month));
+
+  const existingSnap = activeSnaps.find((s) => s.year_month === yearMonth);
+  const prevSnaps = activeSnaps.filter((s) => s.year_month < yearMonth);
+  const prevSnap =
+    prevSnaps.length > 0 ? prevSnaps[prevSnaps.length - 1] : null;
+
+  let shares = prevSnap ? prevSnap.shares : 0;
+
+  const sortedTrades = tradesInMonth
+    .filter(
+      (t) =>
+        t.deleted_at_ms === null &&
+        t.holding_id === holdingId &&
+        t.date.slice(0, 7) === yearMonth,
+    )
+    .slice()
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) || a.created_at_ms - b.created_at_ms,
+    );
+
+  for (const t of sortedTrades) {
+    if (t.type === 'buy') {
+      shares += t.shares;
+    } else {
+      shares = Math.max(0, shares - t.shares);
+    }
+  }
+
+  let unitPrice = 0;
+  if (
+    overrideUnitPrice !== undefined &&
+    Number.isFinite(overrideUnitPrice) &&
+    overrideUnitPrice > 0
+  ) {
+    unitPrice = overrideUnitPrice;
+  } else {
+    const lastTradeWithPrice = [...sortedTrades]
+      .reverse()
+      .find((t) => Number.isFinite(t.unit_price) && t.unit_price > 0);
+    if (lastTradeWithPrice) {
+      unitPrice = lastTradeWithPrice.unit_price;
+    } else if (existingSnap && existingSnap.unit_price > 0) {
+      unitPrice = existingSnap.unit_price;
+    } else if (
+      fallbackUnitPrice !== undefined &&
+      Number.isFinite(fallbackUnitPrice) &&
+      fallbackUnitPrice > 0
+    ) {
+      unitPrice = fallbackUnitPrice;
+    }
+  }
+
+  return {
+    holding_id: holdingId,
+    year_month: yearMonth,
+    shares,
+    unit_price: unitPrice,
   };
 }

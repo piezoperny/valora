@@ -205,8 +205,6 @@ describe('Workstream A: Drive Client, SyncOrchestrator & SetupBundle', () => {
       pickerApiKey: 'AIzaSyTestKey',
       driveFileId: '1AbCdEfGhIjK',
       driveFileName: 'valora.db',
-      quoteProvider: 'finnhub' as const,
-      quoteApiKey: 'fh_secret_key',
     };
     const encoded = encodeSetupBundle(input);
     expect(encoded.startsWith('valora-setup:v1:')).toBe(true);

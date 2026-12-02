@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import { TrendingDown, TrendingUp } from 'lucide-react';
 import type { NetWorthTimelinePoint, RunwayProjectionPoint } from '../../domain/analytics';
 import { computeWealthSnapshot } from '../../domain/wealth';
-import { getQuoteCache } from '../../market/quoteCache';
 import type {
   Account,
   AccountSnapshot,
@@ -88,7 +87,6 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
   }, [timeline, period]);
 
   const series = useMemo<SeriesPoint[]>(() => {
-    const quoteCache = getQuoteCache();
     const base: SeriesPoint[] = periodTimeline.map((pt) => {
       if (filter === 'net_worth') {
         return { yearMonth: pt.yearMonth, value: pt.totalNetWorth, isProjection: false };
@@ -112,8 +110,6 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
         accountSnapshots,
         holdingSnapshots,
         yearMonth: pt.yearMonth,
-        quoteCache,
-        useQuoteCacheFallback: true,
       });
       const pg = w.byPortfolioGroup.find((g) => g.portfolioGroup === targetGroup);
       return {

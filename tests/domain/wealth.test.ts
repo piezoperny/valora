@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   computeCreditUtilization,
   computeWealthSnapshot,
+  isEntityActiveInMonth,
+  isEntityActiveInYear,
+  parseLifecycleMeta,
+  withUpdatedLifecycleMeta,
 } from '../../src/domain/wealth';
-import type { QuoteCacheMap } from '../../src/market/quoteCache';
 import type {
   Account,
   AccountSnapshot,
@@ -147,40 +150,105 @@ describe('wealth.ts — Multi-Asset, Liabilities & Credit Utilization', () => {
     expect(util.aggregateUtilizationPct).toBeCloseTo(25, 6);
   });
 
-  it('preserves non-zero historical unit_price and only applies quoteCache fallback when snapshot is missing or unit_price <= 0', () => {
+  it('preserves non-zero historical unit_price and falls back to manualUnitPrice/legacyLastUnitPrice when unit_price <= 0', () => {
     const holdings = [
-      makeHolding('h1', 'VWCE'),
-      makeHolding('h2', 'IWDA'),
-      makeHolding('h3', 'EIMI'),
+      makeHolding('h1', 'VWCE', {
+        metadata_json: JSON.stringify({ manualUnitPrice: 115 }),
+      }),
+      makeHolding('h2', 'IWDA', {
+        metadata_json: JSON.stringify({ manualUnitPrice: 80 }),
+      }),
+      makeHolding('h3', 'EIMI', {
+        metadata_json: JSON.stringify({ legacyLastUnitPrice: 30 }),
+      }),
     ];
     const holdingSnapshots: HoldingSnapshot[] = [
       // Historical snapshot with non-zero unit_price -> must NOT be overwritten
       { id: '2024-01:h1', year_month: '2024-01', holding_id: 'h1', shares: 10, unit_price: 100, updated_at_ms: 1, deleted_at_ms: null },
-      // Snapshot with unit_price: 0 -> falls back to quoteCache
+      // Snapshot with unit_price: 0 -> falls back to manualUnitPrice
       { id: '2024-01:h2', year_month: '2024-01', holding_id: 'h2', shares: 5, unit_price: 0, updated_at_ms: 1, deleted_at_ms: null },
-      // h3 has no snapshot (0 shares) -> falls back to quoteCache for unitPrice, value remains 0
+      // h3 has no snapshot (0 shares) -> falls back to legacyLastUnitPrice for unitPrice, value remains 0
     ];
-    const quoteCache: QuoteCacheMap = {
-      h1: { price: 115, updatedAt: '2026-11-20', symbol: 'VWCE' },
-      h2: { price: 80, updatedAt: '2026-11-20', symbol: 'IWDA' },
-      h3: { price: 30, updatedAt: '2026-11-20', symbol: 'EIMI' },
-    };
 
-    const withCache = computeWealthSnapshot({
+    const summary = computeWealthSnapshot({
       accounts: [],
       holdings,
       accountSnapshots: [],
       holdingSnapshots,
       yearMonth: '2024-01',
-      quoteCache,
-      useQuoteCacheFallback: true,
     });
-    expect(withCache.holdingItems[0].unitPrice).toBe(100);
-    expect(withCache.holdingItems[0].usedQuoteCache).toBe(false);
-    expect(withCache.holdingItems[1].unitPrice).toBe(80);
-    expect(withCache.holdingItems[1].usedQuoteCache).toBe(true);
-    expect(withCache.holdingItems[2].unitPrice).toBe(30);
-    expect(withCache.holdingItems[2].usedQuoteCache).toBe(true);
-    expect(withCache.totalHoldings).toBe(10 * 100 + 5 * 80);
+    expect(summary.holdingItems[0].unitPrice).toBe(100);
+    expect(summary.holdingItems[0].usedMetadataPriceFallback).toBe(false);
+    expect(summary.holdingItems[1].unitPrice).toBe(80);
+    expect(summary.holdingItems[1].usedMetadataPriceFallback).toBe(true);
+    expect(summary.holdingItems[2].unitPrice).toBe(30);
+    expect(summary.holdingItems[2].usedMetadataPriceFallback).toBe(true);
+    expect(summary.totalHoldings).toBe(10 * 100 + 5 * 80);
+  });
+
+  it('parses, updates, and evaluates lifecycle metadata (activeFromYm / retiredAfterYm)', () => {
+    expect(parseLifecycleMeta('{}')).toEqual({
+      activeFromYm: null,
+      retiredAfterYm: null,
+    });
+
+    const updated = withUpdatedLifecycleMeta(
+      JSON.stringify({ creditLimit: 5000 }),
+      { activeFromYm: '2025-03', retiredAfterYm: '2026-12' },
+    );
+    expect(JSON.parse(updated)).toEqual({
+      creditLimit: 5000,
+      activeFromYm: '2025-03',
+      retiredAfterYm: '2026-12',
+    });
+
+    expect(isEntityActiveInMonth(updated, '2025-02')).toBe(false);
+    expect(isEntityActiveInMonth(updated, '2025-03')).toBe(true);
+    expect(isEntityActiveInMonth(updated, '2026-12')).toBe(true);
+    expect(isEntityActiveInMonth(updated, '2027-01')).toBe(false);
+
+    expect(isEntityActiveInYear(updated, 2024)).toBe(false);
+    expect(isEntityActiveInYear(updated, 2025)).toBe(true);
+    expect(isEntityActiveInYear(updated, 2026)).toBe(true);
+    expect(isEntityActiveInYear(updated, 2027)).toBe(false);
+
+    const reopened = withUpdatedLifecycleMeta(updated, {
+      retiredAfterYm: null,
+    });
+    expect(isEntityActiveInYear(reopened, 2027)).toBe(true);
+  });
+
+  it('filters retired entities when activeAtYearMonth is provided unless includeRetired is true', () => {
+    const accounts = [
+      makeAccount('a1', 'Active Bank', 'cash_liquidity'),
+      makeAccount('a2', 'Retired Bank', 'cash_liquidity', {
+        metadata_json: JSON.stringify({ retiredAfterYm: '2026-12' }),
+      }),
+    ];
+    const accountSnapshots: AccountSnapshot[] = [
+      { id: '2026-12:a1', year_month: '2026-12', account_id: 'a1', balance: 1000, updated_at_ms: 1, deleted_at_ms: null },
+      { id: '2026-12:a2', year_month: '2026-12', account_id: 'a2', balance: 500, updated_at_ms: 1, deleted_at_ms: null },
+    ];
+
+    const live2027 = computeWealthSnapshot({
+      accounts,
+      holdings: [],
+      accountSnapshots,
+      holdingSnapshots: [],
+      activeAtYearMonth: '2027-01',
+    });
+    expect(live2027.totalLiquidity).toBe(1000);
+    expect(live2027.accountItems).toHaveLength(1);
+
+    const live2027WithRetired = computeWealthSnapshot({
+      accounts,
+      holdings: [],
+      accountSnapshots,
+      holdingSnapshots: [],
+      activeAtYearMonth: '2027-01',
+      includeRetired: true,
+    });
+    expect(live2027WithRetired.totalLiquidity).toBe(1500);
+    expect(live2027WithRetired.accountItems).toHaveLength(2);
   });
 });

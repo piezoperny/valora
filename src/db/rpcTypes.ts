@@ -13,6 +13,7 @@ export type RepoName =
   | 'transactions'
   | 'accounts'
   | 'holdings'
+  | 'holdingTrades'
   | 'snapshots'
   | 'settings';
 

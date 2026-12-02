@@ -1,10 +1,14 @@
-import React, { useMemo, useState } from 'react';
-import { BookmarkPlus, Pencil, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, BookmarkPlus, Pencil, X } from 'lucide-react';
 import { computeCategoriesWatchlist } from '../../domain/paceAndWatchlist';
 import { getDbClient } from '../../db';
-import type { Category, CategoryBudget, Transaction } from '../../types/models';
+import type {
+  Category,
+  CategoryBudget,
+  Transaction,
+} from '../../types/models';
 import { Sparkline } from '../charts/Sparkline';
-import { Card, TabularAmount } from '../ui';
+import { Card, SegmentedControl, TabularAmount } from '../ui';
 import type { DashboardPeriod } from './types';
 import { formatPctDelta } from './types';
 
@@ -15,11 +19,15 @@ export interface CategoriesWatchlistWidgetProps {
   period: DashboardPeriod;
   currency?: string;
   privacyMask?: boolean;
+  settings?: Record<string, string>;
+  onSaveSetting?: (key: string, value: string) => Promise<void> | void;
   onUpsertCategoryBudget?: (input: {
     primary_category: string;
     is_watchlisted: number;
     monthly_budget: number | null;
+    sort_order?: number;
   }) => Promise<void> | void;
+  onReorderCategoryBudgets?: (orderedIds: string[]) => Promise<void> | void;
   onDataReload?: () => Promise<void> | void;
 }
 
@@ -33,13 +41,27 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
   period,
   currency = '€',
   privacyMask = false,
+  settings,
+  onSaveSetting,
   onUpsertCategoryBudget,
+  onReorderCategoryBudgets,
   onDataReload,
 }) => {
   const [editorOpen, setEditorOpen] = useState(false);
   const [selectedPrimary, setSelectedPrimary] = useState('');
   const [budgetInput, setBudgetInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [trailingMonths, setTrailingMonths] = useState<6 | 12>(() =>
+    settings?.watchlist_trailing_months === '12' ? 12 : 6,
+  );
+
+  useEffect(() => {
+    if (settings?.watchlist_trailing_months === '12') {
+      setTrailingMonths(12);
+    } else if (settings?.watchlist_trailing_months === '6') {
+      setTrailingMonths(6);
+    }
+  }, [settings?.watchlist_trailing_months]);
 
   const now = new Date();
   const localMonth = String(now.getMonth() + 1).padStart(2, '0');
@@ -56,9 +78,9 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
     () =>
       computeCategoriesWatchlist(transactions, categoryBudgets, {
         activeYearMonth,
-        trailingMonths: 6,
+        trailingMonths,
       }),
-    [transactions, categoryBudgets, activeYearMonth],
+    [transactions, categoryBudgets, activeYearMonth, trailingMonths],
   );
 
   const availablePrimaries = useMemo(() => {
@@ -103,10 +125,17 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
 
     try {
       setSaving(true);
+      const existing = categoryBudgets.find(
+        (b) =>
+          b.deleted_at_ms === null &&
+          b.primary_category.trim().toLowerCase() ===
+            selectedPrimary.trim().toLowerCase(),
+      );
       const payload = {
         primary_category: selectedPrimary.trim(),
         is_watchlisted: 1,
         monthly_budget: parsedBudget,
+        ...(existing ? { sort_order: existing.sort_order } : {}),
       };
       if (onUpsertCategoryBudget) {
         await onUpsertCategoryBudget(payload);
@@ -134,27 +163,59 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
     }
   };
 
+  const handleReorder = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= items.length) return;
+    const orderedIds = items.map((item) => item.budget.id);
+    const [moved] = orderedIds.splice(index, 1);
+    orderedIds.splice(targetIndex, 0, moved);
+    if (onReorderCategoryBudgets) {
+      await onReorderCategoryBudgets(orderedIds);
+    } else {
+      const repo = getDbClient().categoryBudgets as {
+        reorder?: (ids: string[]) => Promise<void>;
+      };
+      await repo.reorder?.(orderedIds);
+      await onDataReload?.();
+    }
+  };
+
   return (
     <Card padding="md" data-testid="widget-categories-watchlist">
-      <div className="flex items-center justify-between gap-2 mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
           <h3 className="text-sm font-semibold text-ink-light dark:text-ink-dark">
             Categories watchlist
           </h3>
           <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-            6-month trend & monthly budget caps ({activeYearMonth})
+            {trailingMonths}-month trend & monthly budget caps ({activeYearMonth})
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openEditorFor()}
-          data-testid="watch-category-btn"
-          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 cursor-pointer"
-        >
-          <BookmarkPlus className="w-3.5 h-3.5" />
-          <span>Watch category</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <SegmentedControl
+            size="sm"
+            value={String(trailingMonths)}
+            onChange={(val) => {
+              const next: 6 | 12 = val === '12' ? 12 : 6;
+              setTrailingMonths(next);
+              void onSaveSetting?.('watchlist_trailing_months', String(next));
+            }}
+            options={[
+              { value: '6', label: '6M' },
+              { value: '12', label: '12M' },
+            ]}
+          />
+          <button
+            type="button"
+            onClick={() => openEditorFor()}
+            data-testid="watch-category-btn"
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 cursor-pointer"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5" />
+            <span>Watch category</span>
+          </button>
+        </div>
       </div>
 
       {editorOpen ? (
@@ -223,7 +284,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
         </div>
       ) : (
         <div className="space-y-3">
-          {items.map((item) => {
+          {items.map((item, idx) => {
             const pct = item.budgetProgressPct ?? 0;
             const overBudget = item.budgetRatio !== null && item.budgetRatio > 1;
             return (
@@ -237,6 +298,24 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
                       <span className="text-xs font-semibold capitalize truncate">
                         {item.primaryCategory}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleReorder(idx, -1)}
+                        disabled={idx === 0}
+                        aria-label={`Move ${item.primaryCategory} up`}
+                        className="p-0.5 rounded hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleReorder(idx, 1)}
+                        disabled={idx === items.length - 1}
+                        aria-label={`Move ${item.primaryCategory} down`}
+                        className="p-0.5 rounded hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={() =>

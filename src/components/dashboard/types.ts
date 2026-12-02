@@ -85,9 +85,8 @@ export const DEFAULT_DASHBOARD_LAYOUT: readonly DashboardWidgetConfig[] = [
   },
 ];
 
-export function readDashboardLayout(): DashboardWidgetConfig[] {
+export function parseDashboardLayout(raw?: string): DashboardWidgetConfig[] {
   try {
-    const raw = localStorage.getItem(DASHBOARD_LAYOUT_STORAGE_KEY);
     if (!raw) return DEFAULT_DASHBOARD_LAYOUT.map((w) => ({ ...w }));
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) {
@@ -126,10 +125,29 @@ export function readDashboardLayout(): DashboardWidgetConfig[] {
   }
 }
 
+export function readDashboardLayout(): DashboardWidgetConfig[] {
+  try {
+    return parseDashboardLayout(
+      localStorage.getItem(DASHBOARD_LAYOUT_STORAGE_KEY) ?? undefined,
+    );
+  } catch {
+    return DEFAULT_DASHBOARD_LAYOUT.map((w) => ({ ...w }));
+  }
+}
+
+export function serializeDashboardLayout(
+  layout: readonly DashboardWidgetConfig[],
+): string {
+  const payload = layout.map((w) => ({ id: w.id, visible: w.visible }));
+  return JSON.stringify(payload);
+}
+
 export function saveDashboardLayout(layout: readonly DashboardWidgetConfig[]): void {
   try {
-    const payload = layout.map((w) => ({ id: w.id, visible: w.visible }));
-    localStorage.setItem(DASHBOARD_LAYOUT_STORAGE_KEY, JSON.stringify(payload));
+    localStorage.setItem(
+      DASHBOARD_LAYOUT_STORAGE_KEY,
+      serializeDashboardLayout(layout),
+    );
   } catch {
     // ignore storage errors
   }

@@ -28,7 +28,6 @@ import {
   X,
 } from 'lucide-react';
 import { computeWealthSnapshot } from '../../domain/wealth';
-import { getQuoteCache } from '../../market/quoteCache';
 import type {
   Account,
   AccountSnapshot,
@@ -37,7 +36,7 @@ import type {
 } from '../../types/models';
 import { PillBadge, TabularAmount, ValoraLogo, ValoraWordmark } from '../ui';
 
-export type SidebarNavTab = 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault';
+export type SidebarNavTab = 'home' | 'ledger' | 'portfolio' | 'snapshots' | 'insights' | 'vault';
 export type SidebarThemeMode = 'light' | 'dark' | 'system';
 export type SidebarSyncPillState =
   | 'synced'
@@ -83,13 +82,15 @@ export interface AppSidebarProps {
 const NAV_ITEMS: ReadonlyArray<{
   id: SidebarNavTab;
   label: string;
+  mobileLabel: string;
   icon: React.ReactNode;
 }> = [
-  { id: 'home', label: 'Dashboard', icon: <Home className="w-4 h-4 shrink-0" /> },
-  { id: 'ledger', label: 'Transactions', icon: <ListOrdered className="w-4 h-4 shrink-0" /> },
-  { id: 'snapshots', label: 'Snapshots', icon: <LayoutGrid className="w-4 h-4 shrink-0" /> },
-  { id: 'insights', label: 'Analytics', icon: <BarChart3 className="w-4 h-4 shrink-0" /> },
-  { id: 'vault', label: 'Vault', icon: <Shield className="w-4 h-4 shrink-0" /> },
+  { id: 'home', label: 'Dashboard', mobileLabel: 'Home', icon: <Home className="w-4 h-4 shrink-0" /> },
+  { id: 'ledger', label: 'Transactions', mobileLabel: 'Txns', icon: <ListOrdered className="w-4 h-4 shrink-0" /> },
+  { id: 'portfolio', label: 'Portfolio', mobileLabel: 'Portfolio', icon: <TrendingUp className="w-4 h-4 shrink-0" /> },
+  { id: 'snapshots', label: 'Snapshots', mobileLabel: 'Snaps', icon: <LayoutGrid className="w-4 h-4 shrink-0" /> },
+  { id: 'insights', label: 'Analytics', mobileLabel: 'Stats', icon: <BarChart3 className="w-4 h-4 shrink-0" /> },
+  { id: 'vault', label: 'Vault', mobileLabel: 'Vault', icon: <Shield className="w-4 h-4 shrink-0" /> },
 ];
 
 const SidebarSyncPill: React.FC<{
@@ -245,14 +246,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   };
 
   const wealth = useMemo(() => {
-    const quoteCache = getQuoteCache();
+    const now = new Date();
+    const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     return computeWealthSnapshot({
       accounts,
       holdings,
       accountSnapshots,
       holdingSnapshots,
-      quoteCache,
-      useQuoteCacheFallback: true,
+      activeAtYearMonth: currentYearMonth,
     });
   }, [accounts, holdings, accountSnapshots, holdingSnapshots]);
 
@@ -805,14 +806,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   onClick={() => onSelectTab(item.id)}
                   data-testid={`mobile-nav-${item.id}`}
                   className={[
-                    'flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[11px] font-medium cursor-pointer transition-colors',
+                    'flex flex-col items-center gap-0.5 px-1.5 py-1 rounded-xl text-[10px] font-medium cursor-pointer transition-colors',
                     active
                       ? 'text-sage-mint'
                       : 'text-ink-muted-light dark:text-ink-muted-dark',
                   ].join(' ')}
                 >
                   {item.icon}
-                  <span>{item.label}</span>
+                  <span>{item.mobileLabel}</span>
                 </button>
               );
             })}

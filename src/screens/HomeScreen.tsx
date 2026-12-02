@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -13,8 +13,6 @@ import {
   formatYearMonthLabel,
   parseAnalyticsSettings,
 } from '../domain/analytics';
-import { getQuoteCache } from '../market/quoteCache';
-import type { BatchQuoteResult } from '../market/quoteFetcher';
 import type {
   Account,
   AccountSnapshot,
@@ -34,8 +32,8 @@ import {
   ExpensesStructureWidget,
   FireProgressWidget,
   LatestTransactionsWidget,
-  readDashboardLayout,
-  saveDashboardLayout,
+  parseDashboardLayout,
+  serializeDashboardLayout,
   SpendingPaceWidget,
   type DashboardPeriod,
   type DashboardPeriodMode,
@@ -55,9 +53,8 @@ export interface HomeScreenProps {
   categoryBudgets?: readonly CategoryBudget[];
   settings: Record<string, string>;
   privacyMask?: boolean;
-  onRefreshQuotes?: () => Promise<BatchQuoteResult | void> | BatchQuoteResult | void;
   onDataReload?: () => Promise<void> | void;
-  onNavigate?: (tab: 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault') => void;
+  onNavigate?: (tab: 'home' | 'ledger' | 'portfolio' | 'snapshots' | 'insights' | 'vault') => void;
   onAddTransaction?: () => void;
   onAddAccount?: () => void;
   onAddEtf?: () => void;
@@ -65,7 +62,10 @@ export interface HomeScreenProps {
     primary_category: string;
     is_watchlisted: number;
     monthly_budget: number | null;
+    sort_order?: number;
   }) => Promise<void> | void;
+  onReorderCategoryBudgets?: (orderedIds: string[]) => Promise<void> | void;
+  onSaveSetting?: (key: string, value: string) => Promise<void> | void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -84,6 +84,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onAddTransaction,
   onAddAccount,
   onUpsertCategoryBudget,
+  onReorderCategoryBudgets,
+  onSaveSetting,
 }) => {
   const privacyMask =
     controlledPrivacyMask !== undefined
@@ -111,23 +113,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     year: defaultYm.slice(0, 4),
   }));
 
-  const [layout, setLayout] = useState<DashboardWidgetConfig[]>(readDashboardLayout);
+  const [layout, setLayout] = useState<DashboardWidgetConfig[]>(() =>
+    parseDashboardLayout(settings.dashboard_layout_json),
+  );
+  useEffect(() => {
+    setLayout(parseDashboardLayout(settings.dashboard_layout_json));
+  }, [settings.dashboard_layout_json]);
   const [customizeOpen, setCustomizeOpen] = useState(false);
 
   const handleLayoutChange = (next: DashboardWidgetConfig[]) => {
     setLayout(next);
-    saveDashboardLayout(next);
+    void onSaveSetting?.(
+      'dashboard_layout_json',
+      serializeDashboardLayout(next),
+    );
   };
 
   const timeline = useMemo(() => {
-    const quoteCache = getQuoteCache();
     return buildNetWorthTimeline(monthlySnapshots, transactions, {
       accounts,
       holdings,
       accountSnapshots,
       holdingSnapshots,
-      quoteCache,
-      useQuoteCacheFallback: true,
     });
   }, [
     monthlySnapshots,
@@ -258,7 +265,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             period={period}
             currency={currency}
             privacyMask={privacyMask}
+            settings={settings}
+            onSaveSetting={onSaveSetting}
             onUpsertCategoryBudget={onUpsertCategoryBudget}
+            onReorderCategoryBudgets={onReorderCategoryBudgets}
             onDataReload={onDataReload}
           />
         );

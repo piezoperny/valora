@@ -1,6 +1,6 @@
 /**
- * Canonical TypeScript data models for Valora (`valora.db`, schema_version = 2).
- * Matches Section 2 of `valora_v2_hydrogen_plan.md` 1:1.
+ * Canonical TypeScript data models for Valora (`valora.db`, schema_version = 3).
+ * Matches Section 2 of `valora_v3_hydrogen_plan.md` 1:1.
  */
 
 export type SyncMetaKey =
@@ -86,6 +86,8 @@ export interface AccountMetadata {
   purchasePrice?: number;
   annualDepreciationPct?: number;
   payoffDate?: string;
+  activeFromYm?: string;
+  retiredAfterYm?: string;
   [key: string]: unknown;
 }
 
@@ -117,6 +119,11 @@ export interface HoldingMetadata {
   legacyCurrentShares?: number;
   legacyLastUnitPrice?: number;
   legacyYtdStartPrice?: number;
+  activeFromYm?: string;
+  retiredAfterYm?: string;
+  manualUnitPrice?: number;
+  manualPriceUpdatedAt?: string;
+  initialAvgCost?: number;
   [key: string]: unknown;
 }
 
@@ -165,6 +172,23 @@ export interface HoldingSnapshot {
   deleted_at_ms: number | null;
 }
 
+export const HOLDING_TRADE_TYPES = ['buy', 'sell'] as const;
+export type HoldingTradeType = (typeof HOLDING_TRADE_TYPES)[number];
+
+export interface HoldingTrade {
+  id: string;
+  holding_id: string;
+  date: string; // ISO 'YYYY-MM-DD'
+  type: HoldingTradeType;
+  shares: number;
+  unit_price: number;
+  fees: number;
+  notes: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+  deleted_at_ms: number | null;
+}
+
 export interface FinancialSetting {
   key: string;
   value: string;
@@ -176,6 +200,7 @@ export type SyncableTableName =
   | 'category_budgets'
   | 'accounts'
   | 'holdings'
+  | 'holding_trades'
   | 'monthly_snapshots'
   | 'account_snapshots'
   | 'holding_snapshots'

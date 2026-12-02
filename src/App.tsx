@@ -43,19 +43,14 @@ import {
 } from './components/forms';
 import { HomeScreen } from './screens/HomeScreen';
 import { LedgerScreen } from './screens/LedgerScreen';
+import { PortfolioScreen } from './screens/PortfolioScreen';
 import { SnapshotsMatrixScreen } from './screens/SnapshotsMatrixScreen';
 import { InsightsScreen } from './screens/InsightsScreen';
 import { VaultScreen } from './screens/VaultScreen';
-import {
-  getQuoteCache,
-  hydrateQuoteCacheFromLegacyHoldings,
-  type QuoteCacheMap,
-} from './market/quoteCache';
-import {
-  getQuoteConfig,
-  refreshHoldingsQuotes,
-  type BatchQuoteResult,
-} from './market/quoteFetcher';
+import { computeSnapshotAfterTrade } from './domain/portfolio';
+import type { HoldingTrade } from './types/models';
+import { RetireEntityModal } from './components/forms';
+import type { LogTradePayload } from './components/forms/LogTradeModal';
 import {
   getStoredPinHash,
   isPinEnabled,
@@ -73,7 +68,7 @@ import {
   type SyncState,
 } from './sync';
 
-export type NavTab = 'home' | 'ledger' | 'snapshots' | 'insights' | 'vault';
+export type NavTab = 'home' | 'ledger' | 'portfolio' | 'snapshots' | 'insights' | 'vault';
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 const THEME_STORAGE_KEY = 'valora_theme';
@@ -229,11 +224,13 @@ export function App() {
   const [holdingSnapshots, setHoldingSnapshots] = useState<HoldingSnapshot[]>(
     [],
   );
+  const [holdingTrades, setHoldingTrades] = useState<HoldingTrade[]>([]);
+  const [retireTarget, setRetireTarget] = useState<{
+    kind: 'account' | 'holding';
+    entity: Account | Holding;
+  } | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [syncMeta, setSyncMeta] = useState<Record<string, string>>({});
-  const [quoteCache, setQuoteCache] = useState<QuoteCacheMap>(() =>
-    getQuoteCache(),
-  );
 
   const backupManager = useMemo(
     () =>
@@ -323,6 +320,7 @@ export function App() {
       mSnaps,
       aSnaps,
       hSnaps,
+      hTrades,
       allSettings,
       allSyncMeta,
     ] = await Promise.all([
@@ -334,6 +332,7 @@ export function App() {
       client.snapshots.listMonthly(),
       client.snapshots.listAccountSnapshots(),
       client.snapshots.listHoldingSnapshots(),
+      client.holdingTrades.list(),
       client.settings.getAll(),
       client.syncMeta.getAll(),
     ]);
@@ -345,9 +344,9 @@ export function App() {
     setMonthlySnapshots(mSnaps);
     setAccountSnapshots(aSnaps);
     setHoldingSnapshots(hSnaps);
+    setHoldingTrades(hTrades);
     setSettings(allSettings);
     setSyncMeta(allSyncMeta);
-    setQuoteCache(hydrateQuoteCacheFromLegacyHoldings(holds));
   }, []);
 
   // Targeted table reload on mutations
@@ -390,13 +389,11 @@ export function App() {
       }
       if (unique.has('holdings')) {
         tasks.push(
-          client.holdings
-            .list({ includeArchived: true })
-            .then((holds) => {
-              setHoldings(holds);
-              setQuoteCache(hydrateQuoteCacheFromLegacyHoldings(holds));
-            }),
+          client.holdings.list({ includeArchived: true }).then(setHoldings),
         );
+      }
+      if (unique.has('holding_trades')) {
+        tasks.push(client.holdingTrades.list().then(setHoldingTrades));
       }
       if (unique.has('monthly_snapshots')) {
         tasks.push(client.snapshots.listMonthly().then(setMonthlySnapshots));
@@ -437,6 +434,65 @@ export function App() {
       .then(async (backend) => {
         if (!active) return;
         setStorageBackend(backend);
+
+        // One-time Local Storage Hydration (Section 2.2.3)
+        try {
+          const rawQuoteCache = localStorage.getItem('valora_quote_cache_v1');
+          if (rawQuoteCache) {
+            const parsed = JSON.parse(rawQuoteCache) as Record<
+              string,
+              { price?: number; updatedAt?: string }
+            >;
+            const currentHoldings = await client.holdings.list({ includeArchived: true });
+            for (const h of currentHoldings) {
+              const cached = parsed[h.symbol];
+              if (cached && typeof cached.price === 'number' && cached.price > 0) {
+                let meta: Record<string, unknown> = {};
+                try {
+                  meta = JSON.parse(h.metadata_json || '{}') as Record<string, unknown>;
+                } catch {
+                  meta = {};
+                }
+                const existingUpdatedAt =
+                  typeof meta.manualPriceUpdatedAt === 'string'
+                    ? meta.manualPriceUpdatedAt
+                    : '';
+                const cachedUpdatedAt = cached.updatedAt ?? '';
+                if (!meta.manualUnitPrice || (cachedUpdatedAt && cachedUpdatedAt > existingUpdatedAt)) {
+                  await client.holdings.update(h.id, {
+                    metadata_json: JSON.stringify({
+                      ...meta,
+                      manualUnitPrice: cached.price,
+                      manualPriceUpdatedAt: cachedUpdatedAt || new Date().toISOString(),
+                    }),
+                  });
+                }
+              }
+            }
+          }
+          localStorage.removeItem('valora_quote_cache_v1');
+          localStorage.removeItem('valora_quote_provider');
+          localStorage.removeItem('valora_quote_api_key');
+
+          const existingSettings = await client.settings.getAll();
+          const legacyMigrations: Array<[string, string]> = [
+            ['valora_dashboard_layout_v1', 'dashboard_layout_json'],
+            ['valora_ledger_saved_views_v1', 'ledger_saved_views_json'],
+            ['valora_pivot_views_v1', 'pivot_saved_views_json'],
+          ];
+          for (const [lsKey, dbKey] of legacyMigrations) {
+            const raw = localStorage.getItem(lsKey);
+            if (raw && !existingSettings[dbKey]) {
+              await client.settings.set(dbKey, raw);
+            }
+            if (raw !== null) {
+              localStorage.removeItem(lsKey);
+            }
+          }
+        } catch {
+          // Ignore hydration errors so DB init never fails
+        }
+
         await loadAllData();
         await syncOrchestrator.init();
         if (active) setDbReady(true);
@@ -580,18 +636,6 @@ export function App() {
       setActiveTab('vault');
     }
   }, [syncState.status, syncState.driveFileId]);
-
-  const handleRefreshQuotes = useCallback(async (): Promise<BatchQuoteResult> => {
-    const cfg = getQuoteConfig();
-    if (!cfg.apiKey) {
-      throw new Error(
-        'No API key configured. Set a TwelveData or Finnhub key in Vault.',
-      );
-    }
-    const res = await refreshHoldingsQuotes(holdings, cfg);
-    setQuoteCache(getQuoteCache());
-    return res;
-  }, [holdings]);
 
   const handleUnlockWithPin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -950,6 +994,148 @@ export function App() {
     await client.settings.set(key, value);
   };
 
+  const handleReorderCategoryBudgets = async (orderedIds: string[]) => {
+    const client = getDbClient();
+    await client.categoryBudgets.reorder(orderedIds);
+  };
+
+  const handleUpdateAccountMetadata = async (
+    accountId: string,
+    metadataJson: string,
+  ) => {
+    const client = getDbClient();
+    await client.accounts.update(accountId, { metadata_json: metadataJson });
+  };
+
+  const handleUpdateHoldingMetadata = async (
+    holdingId: string,
+    metadataJson: string,
+  ) => {
+    const client = getDbClient();
+    await client.holdings.update(holdingId, { metadata_json: metadataJson });
+  };
+
+  const handleLogTrade = async (payload: LogTradePayload) => {
+    const client = getDbClient();
+    if (payload.id) {
+      await client.holdingTrades.update(payload.id, {
+        holding_id: payload.holding_id,
+        date: payload.date,
+        type: payload.type,
+        shares: payload.shares,
+        unit_price: payload.unit_price,
+        fees: payload.fees,
+        notes: payload.notes,
+      });
+    } else {
+      await client.holdingTrades.create({
+        holding_id: payload.holding_id,
+        date: payload.date,
+        type: payload.type,
+        shares: payload.shares,
+        unit_price: payload.unit_price,
+        fees: payload.fees,
+        notes: payload.notes,
+      });
+    }
+    const [freshTrades, freshSnapshots] = await Promise.all([
+      client.holdingTrades.list(),
+      client.snapshots.listHoldingSnapshots(),
+    ]);
+    const ym = payload.date.slice(0, 7);
+    const snapPayload = computeSnapshotAfterTrade({
+      holdingId: payload.holding_id,
+      yearMonth: ym,
+      existingSnapshots: freshSnapshots,
+      tradesInMonth: freshTrades.filter(
+        (t) =>
+          t.holding_id === payload.holding_id &&
+          t.date.startsWith(ym) &&
+          t.deleted_at_ms === null,
+      ),
+      overrideUnitPrice: payload.unit_price,
+    });
+    await client.snapshots.upsertHoldingSnapshot(
+      snapPayload.year_month,
+      snapPayload.holding_id,
+      snapPayload.shares,
+      snapPayload.unit_price,
+    );
+  };
+
+  const handleDeleteTrade = async (tradeId: string) => {
+    const client = getDbClient();
+    const target = holdingTrades.find((t) => t.id === tradeId);
+    await client.holdingTrades.softDelete(tradeId);
+    if (target) {
+      const [freshTrades, freshSnapshots] = await Promise.all([
+        client.holdingTrades.list(),
+        client.snapshots.listHoldingSnapshots(),
+      ]);
+      const ym = target.date.slice(0, 7);
+      const snapPayload = computeSnapshotAfterTrade({
+        holdingId: target.holding_id,
+        yearMonth: ym,
+        existingSnapshots: freshSnapshots,
+        tradesInMonth: freshTrades.filter(
+          (t) =>
+            t.holding_id === target.holding_id &&
+            t.date.startsWith(ym) &&
+            t.deleted_at_ms === null,
+        ),
+      });
+      await client.snapshots.upsertHoldingSnapshot(
+        snapPayload.year_month,
+        snapPayload.holding_id,
+        snapPayload.shares,
+        snapPayload.unit_price,
+      );
+    }
+  };
+
+  const handleUpdateHoldingPrice = async (
+    holdingId: string,
+    yearMonth: string,
+    unitPrice: number,
+  ) => {
+    const client = getDbClient();
+    const existing = holdingSnapshots.find(
+      (s) =>
+        s.holding_id === holdingId &&
+        s.year_month === yearMonth &&
+        s.deleted_at_ms === null,
+    );
+    let shares = existing?.shares ?? 0;
+    if (!existing) {
+      const latest = holdingSnapshots
+        .filter((s) => s.holding_id === holdingId && s.deleted_at_ms === null)
+        .sort((a, b) => b.year_month.localeCompare(a.year_month))[0];
+      shares = latest?.shares ?? 0;
+    }
+    await client.snapshots.upsertHoldingSnapshot(
+      yearMonth,
+      holdingId,
+      shares,
+      unitPrice,
+    );
+    const holding = holdings.find((h) => h.id === holdingId);
+    if (holding) {
+      let meta: Record<string, unknown> = {};
+      try {
+        meta = JSON.parse(holding.metadata_json || '{}') as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+      await client.holdings.update(holdingId, {
+        metadata_json: JSON.stringify({
+          ...meta,
+          manualUnitPrice: unitPrice,
+          manualPriceUpdatedAt: new Date().toISOString(),
+        }),
+      });
+    }
+  };
+
   const handleCreateCategory = async (
     input: CreateCategoryInput,
   ): Promise<Category> => {
@@ -1137,7 +1323,6 @@ export function App() {
                 categoryBudgets={categoryBudgets}
                 settings={settings}
                 privacyMask={privacyMask}
-                onRefreshQuotes={handleRefreshQuotes}
                 onDataReload={loadAllData}
                 onNavigate={setActiveTab}
                 onAddTransaction={() => {
@@ -1147,6 +1332,8 @@ export function App() {
                 onAddAccount={() => setAddAccountOpen(true)}
                 onAddEtf={() => setAddEtfOpen(true)}
                 onUpsertCategoryBudget={handleUpsertCategoryBudget}
+                onReorderCategoryBudgets={handleReorderCategoryBudgets}
+                onSaveSetting={handleSaveSetting}
               />
             )}
 
@@ -1154,6 +1341,8 @@ export function App() {
               <LedgerScreen
                 transactions={transactions}
                 categories={categories}
+                settings={settings}
+                onSaveSetting={handleSaveSetting}
                 currency={currency}
                 privacyMask={privacyMask}
                 searchInputRef={ledgerSearchRef}
@@ -1176,6 +1365,23 @@ export function App() {
               />
             )}
 
+            {activeTab === 'portfolio' && (
+              <PortfolioScreen
+                holdings={holdings}
+                holdingSnapshots={holdingSnapshots}
+                holdingTrades={holdingTrades}
+                currency={currency}
+                privacyMask={privacyMask}
+                onLogTrade={handleLogTrade}
+                onDeleteTrade={handleDeleteTrade}
+                onUpdateHoldingPrice={handleUpdateHoldingPrice}
+                onOpenAddHolding={() => setAddEtfOpen(true)}
+                onRetireHolding={(h) =>
+                  setRetireTarget({ kind: 'holding', entity: h })
+                }
+              />
+            )}
+
             {activeTab === 'snapshots' && (
               <SnapshotsMatrixScreen
                 accounts={accounts}
@@ -1190,6 +1396,8 @@ export function App() {
                 onSaveBatchCheckIn={handleSaveBatchCheckIn}
                 onAddAccount={handleAddAccount}
                 onAddEtf={handleAddEtf}
+                onUpdateAccountMetadata={handleUpdateAccountMetadata}
+                onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
               />
             )}
 
@@ -1204,7 +1412,6 @@ export function App() {
                 holdings={holdings}
                 accountSnapshots={accountSnapshots}
                 holdingSnapshots={holdingSnapshots}
-                quoteCache={quoteCache}
                 privacyMask={privacyMask}
               />
             )}
@@ -1223,7 +1430,6 @@ export function App() {
                 monthlySnapshots={monthlySnapshots}
                 accountSnapshots={accountSnapshots}
                 holdingSnapshots={holdingSnapshots}
-                quoteCache={quoteCache}
                 syncState={syncState}
                 backupManager={backupManager}
                 onConnectDrive={(clientId) =>
@@ -1236,12 +1442,39 @@ export function App() {
                   await syncOrchestrator.syncNow();
                 }}
                 onOpenConflicts={() => setConflictModalOpen(true)}
-                onRefreshQuotes={handleRefreshQuotes}
                 onLockApp={() => {
                   setPinSessionUnlocked(false);
                   setPinUnlocked(false);
                 }}
+                onUpdateAccountMetadata={handleUpdateAccountMetadata}
+                onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
                 onDataReload={loadAllData}
+              />
+            )}
+
+            {retireTarget && (
+              <RetireEntityModal
+                open={true}
+                onClose={() => setRetireTarget(null)}
+                entity={
+                  retireTarget.kind === 'holding'
+                    ? { kind: 'holding', holding: retireTarget.entity as Holding }
+                    : { kind: 'account', account: retireTarget.entity as Account }
+                }
+                onSave={async (nextMetadataJson) => {
+                  if (retireTarget.kind === 'holding') {
+                    await handleUpdateHoldingMetadata(
+                      retireTarget.entity.id,
+                      nextMetadataJson,
+                    );
+                  } else {
+                    await handleUpdateAccountMetadata(
+                      retireTarget.entity.id,
+                      nextMetadataJson,
+                    );
+                  }
+                  setRetireTarget(null);
+                }}
               />
             )}
           </>

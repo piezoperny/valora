@@ -20,12 +20,8 @@ import { getDbClient } from '../db';
 import type { BackupManager } from '../backup/backupManager';
 import type { BackupMetadata, BackupTier } from '../backup/localBackupStore';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
-import {
-  getHoldingQuote,
-  getQuoteCache,
-  setHoldingQuote,
-  type QuoteCacheMap,
-} from '../market/quoteCache';
+import { parseLifecycleMeta } from '../domain/wealth';
+import { RetireEntityModal, type RetireEntityTarget } from '../components/forms';
 import { decodeSetupBundle, encodeSetupBundle } from '../sync/setupBundle';
 import {
   getStoredClientSecret,
@@ -38,13 +34,6 @@ import {
   syncOrchestrator,
 } from '../sync/syncOrchestrator';
 import { forceCheckAndReloadPwa } from '../components/ui/PwaUpdateBanner';
-import {
-  clearQuoteConfig,
-  getQuoteConfig,
-  saveQuoteConfig,
-  type BatchQuoteResult,
-  type QuoteProvider,
-} from '../market/quoteFetcher';
 import {
   decryptBackupJson,
   encryptBackupJson,
@@ -100,20 +89,26 @@ export interface VaultScreenProps {
   monthlySnapshots: readonly MonthlySnapshot[];
   accountSnapshots: readonly AccountSnapshot[];
   holdingSnapshots: readonly HoldingSnapshot[];
-  quoteCache?: QuoteCacheMap;
   syncState: SyncState;
   backupManager?: BackupManager;
   onConnectDrive: (clientId: string) => Promise<void>;
   onPickDriveFile: (apiKey?: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onOpenConflicts: () => void;
-  onRefreshQuotes: () => Promise<BatchQuoteResult | void>;
   onLockApp: () => void;
   onDataReload: () => Promise<void>;
+  onUpdateAccountMetadata?: (
+    accountId: string,
+    metadataJson: string,
+  ) => Promise<void> | void;
+  onUpdateHoldingMetadata?: (
+    holdingId: string,
+    metadataJson: string,
+  ) => Promise<void> | void;
 }
 
 interface BackupBundle {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   exportedAt: string;
   categories: readonly Category[];
   categoryBudgets?: readonly CategoryBudget[];
@@ -130,7 +125,6 @@ interface BackupBundle {
   etfSnapshots?: readonly HoldingSnapshot[];
   transactions: readonly Transaction[];
   settings: Record<string, string>;
-  quoteCache?: QuoteCacheMap;
 }
 
 function triggerDownload(blob: Blob, filename: string): void {
@@ -157,16 +151,16 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   monthlySnapshots,
   accountSnapshots,
   holdingSnapshots,
-  quoteCache,
   syncState,
   backupManager,
   onConnectDrive,
   onPickDriveFile,
   onSyncNow,
   onOpenConflicts,
-  onRefreshQuotes,
   onLockApp,
   onDataReload,
+  onUpdateAccountMetadata,
+  onUpdateHoldingMetadata,
 }) => {
   // Google Drive state (localStorage only)
   const [driveClientId, setDriveClientId] = useState<string>(() => {
@@ -212,17 +206,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const [syncLogOpen, setSyncLogOpen] = useState(false);
   const [confirmForceAction, setConfirmForceAction] = useState<'push' | 'pull' | null>(null);
 
-  // Quotes state (localStorage only)
-  const initialQuoteConfig = useMemo(() => getQuoteConfig(), []);
-  const [quoteProvider, setQuoteProvider] = useState<QuoteProvider>(
-    initialQuoteConfig.provider,
-  );
-  const [quoteApiKey, setQuoteApiKey] = useState<string>(
-    initialQuoteConfig.apiKey,
-  );
-  const [quoteMsg, setQuoteMsg] = useState<string | null>(null);
-  const [quoteResult, setQuoteResult] = useState<BatchQuoteResult | null>(null);
-  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [retireTarget, setRetireTarget] = useState<RetireEntityTarget | null>(null);
 
   // Importer / Backup state
   const [dragActive, setDragActive] = useState(false);
@@ -505,14 +489,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       if (decoded.pickerApiKey) {
         setPickerApiKey(decoded.pickerApiKey);
         window.localStorage.setItem(GDRIVE_PICKER_KEY, decoded.pickerApiKey);
-      }
-      if (decoded.quoteProvider && decoded.quoteApiKey) {
-        setQuoteProvider(decoded.quoteProvider);
-        setQuoteApiKey(decoded.quoteApiKey);
-        saveQuoteConfig({
-          provider: decoded.quoteProvider,
-          apiKey: decoded.quoteApiKey,
-        });
       }
       if (decoded.driveFileId) {
         await syncOrchestrator.linkDriveFileId(
@@ -884,7 +860,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           holdingSnapshots,
           transactions,
           settings,
-          quoteCache: quoteCache ?? getQuoteCache(),
         };
         const envelope = await encryptBackupJson(bundle, backupPassphrase);
         triggerDownload(
@@ -929,41 +904,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       );
     } finally {
       setIoBusy(false);
-    }
-  };
-
-  // -------------------------------------------------------------------------
-  // Quotes config
-  // -------------------------------------------------------------------------
-  const handleSaveQuoteSettings = async (refreshAfter = false) => {
-    setQuoteMsg(null);
-    setQuoteResult(null);
-    saveQuoteConfig({ provider: quoteProvider, apiKey: quoteApiKey });
-    if (refreshAfter) {
-      setQuoteBusy(true);
-      try {
-        const res = await onRefreshQuotes();
-        if (res && typeof res === 'object' && ('updated' in res || 'errors' in res)) {
-          setQuoteResult(res);
-          if (res.errors.length === 0) {
-            setQuoteMsg('Quotes refreshed.');
-          } else if (res.updated.length > 0) {
-            setQuoteMsg('Quotes partially refreshed.');
-          } else {
-            setQuoteMsg('Quote refresh completed with errors.');
-          }
-        } else {
-          setQuoteMsg('Quotes refreshed.');
-        }
-      } catch (err) {
-        setQuoteMsg(
-          err instanceof Error ? err.message : 'Failed to refresh quotes.',
-        );
-      } finally {
-        setQuoteBusy(false);
-      }
-    } else {
-      setQuoteMsg('Quote API settings saved locally.');
     }
   };
 
@@ -1029,11 +969,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     const raw = priceEdits[holding.id];
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || parsed <= 0) return;
-    setHoldingQuote(holding.id, {
-      price: parsed,
-      updatedAt: new Date().toISOString().slice(0, 10),
-      symbol: holding.symbol,
-    });
     setPriceEdits((prev) => {
       const next = { ...prev };
       delete next[holding.id];
@@ -1301,25 +1236,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                       className="w-full rounded-xl px-3 py-2 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1 text-ink-muted-light dark:text-ink-muted-dark">
-                      Quotes API Key
-                    </label>
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      value={quoteApiKey}
-                      onChange={(e) => {
-                        setQuoteApiKey(e.target.value);
-                        saveQuoteConfig({
-                          provider: quoteProvider,
-                          apiKey: e.target.value,
-                        });
-                      }}
-                      placeholder="Quotes key"
-                      className="w-full rounded-xl px-3 py-2 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08]"
-                    />
-                  </div>
                 </div>
               )}
             </div>
@@ -1536,8 +1452,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                       pickerApiKey,
                       driveFileId: syncState.driveFileId ?? undefined,
                       driveFileName: syncState.driveFileName ?? undefined,
-                      quoteProvider,
-                      quoteApiKey,
                     });
                     try {
                       await navigator.clipboard.writeText(bundle);
@@ -1580,9 +1494,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 </PillBadge>
                 <PillBadge variant={syncState.driveFileId ? 'mint' : 'neutral'}>
                   Drive File {syncState.driveFileId ? '✓' : '—'}
-                </PillBadge>
-                <PillBadge variant={quoteApiKey.trim() ? 'mint' : 'neutral'}>
-                  Quotes Key {quoteApiKey.trim() ? '✓' : '—'}
                 </PillBadge>
               </div>
             </div>
@@ -1790,98 +1701,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       {/* 3. LIVE QUOTES & APPEARANCE / CURRENCY                              */}
       {/* =================================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <Card padding="lg" className="space-y-4">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-sage-mint" />
-            <h2 className="text-base font-semibold">Live ETF Quotes API</h2>
-          </div>
-          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-            API keys are stored exclusively in{' '}
-            <code className="font-mono">localStorage</code> and never written to{' '}
-            <code className="font-mono">valora.db</code>.
-          </p>
-
-          <SegmentedControl<QuoteProvider>
-            size="sm"
-            value={quoteProvider}
-            onChange={setQuoteProvider}
-            options={[
-              { value: 'twelvedata', label: 'TwelveData' },
-              { value: 'finnhub', label: 'Finnhub' },
-            ]}
-          />
-
-          <input
-            type="password"
-            value={quoteApiKey}
-            onChange={(e) => setQuoteApiKey(e.target.value)}
-            placeholder={`Enter ${quoteProvider === 'twelvedata' ? 'TwelveData' : 'Finnhub'} API key`}
-            className="w-full rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
-          />
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleSaveQuoteSettings(false)}
-              className="rounded-full px-3.5 py-1.5 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
-            >
-              Save Key
-            </button>
-            <button
-              type="button"
-              disabled={quoteBusy}
-              onClick={() => void handleSaveQuoteSettings(true)}
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium bg-sage-mint/15 text-[#2C7A56] dark:text-[#7CD9AA] cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Refresh Quotes
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clearQuoteConfig();
-                setQuoteApiKey('');
-                setQuoteResult(null);
-                setQuoteMsg('Quote API key cleared.');
-              }}
-              className="rounded-full px-3 py-1.5 text-xs text-ink-muted-light dark:text-ink-muted-dark hover:underline cursor-pointer"
-            >
-              Clear
-            </button>
-          </div>
-          {quoteMsg && (
-            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-              {quoteMsg}
-            </p>
-          )}
-          {quoteResult && (
-            <div className="space-y-1.5" data-testid="vault-quote-feedback">
-              {quoteResult.updated.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {quoteResult.updated.map((item) => (
-                    <span
-                      key={item.holdingId}
-                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298] tabular-nums"
-                    >
-                      {item.symbol} {settings.currency_symbol || '€'}
-                      {item.price.toFixed(2)}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {quoteResult.errors.length > 0 && (
-                <div className="rounded-xl bg-coral/10 border border-coral/25 px-3 py-2 space-y-1">
-                  {quoteResult.errors.map((e) => (
-                    <p key={e.holdingId} className="text-xs text-coral">
-                      {e.symbol} ({e.ticker}): {e.error}
-                    </p>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </Card>
-
         <Card padding="lg" className="space-y-4">
           <h2 className="text-base font-semibold">Appearance &amp; Currency</h2>
 
@@ -2156,24 +1975,28 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               </p>
             ) : (
               holdings.map((h) => {
-                const cachedQuote = quoteCache?.[h.id] ?? getHoldingQuote(h.id);
-                const currentPrice = cachedQuote?.price ?? 0;
+                const { retiredAfterYm } = parseLifecycleMeta(h.metadata_json);
                 return (
                   <div
                     key={h.id}
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-xs"
                   >
-                    <div>
-                      <span className="font-semibold">{h.symbol}</span>{' '}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold">{h.symbol}</span>
                       <span className="text-ink-muted-light dark:text-ink-muted-dark">
                         ({h.quote_ticker || h.asset_class}) · {h.portfolio_group}
                       </span>
+                      {retiredAfterYm && (
+                        <PillBadge variant="neutral">
+                          Retired after {retiredAfterYm}
+                        </PillBadge>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <input
                         type="number"
                         step="0.01"
-                        value={priceEdits[h.id] ?? (currentPrice > 0 ? String(currentPrice) : '')}
+                        value={priceEdits[h.id] ?? ''}
                         placeholder="Price"
                         onChange={(e) =>
                           setPriceEdits((prev) => ({
@@ -2193,6 +2016,13 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                           Save
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setRetireTarget({ kind: 'holding', holding: h })}
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
+                      >
+                        Lifecycle / Retire
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -2215,31 +2045,48 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
         {manageTab === 'accounts' && (
           <div className="space-y-2">
-            {accounts.map((a) => (
-              <div
-                key={a.id}
-                className="flex items-center justify-between rounded-xl px-3 py-2 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-xs"
-              >
-                <div>
-                  <span className="font-semibold">{a.name}</span>{' '}
-                  <span className="text-ink-muted-light dark:text-ink-muted-dark">
-                    ({a.group_type})
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void getDbClient().accounts.update(a.id, {
-                      is_archived: a.is_archived ? 0 : 1,
-                    })
-                  }
-                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
+            {accounts.map((a) => {
+              const { retiredAfterYm } = parseLifecycleMeta(a.metadata_json);
+              return (
+                <div
+                  key={a.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-xs"
                 >
-                  <Archive className="w-3 h-3" />
-                  {a.is_archived ? 'Unarchive' : 'Archive'}
-                </button>
-              </div>
-            ))}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold">{a.name}</span>
+                    <span className="text-ink-muted-light dark:text-ink-muted-dark">
+                      ({a.group_type})
+                    </span>
+                    {retiredAfterYm && (
+                      <PillBadge variant="neutral">
+                        Retired after {retiredAfterYm}
+                      </PillBadge>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRetireTarget({ kind: 'account', account: a })}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
+                    >
+                      Lifecycle / Retire
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void getDbClient().accounts.update(a.id, {
+                          is_archived: a.is_archived ? 0 : 1,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
+                    >
+                      <Archive className="w-3 h-3" />
+                      {a.is_archived ? 'Unarchive' : 'Archive'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -2376,6 +2223,33 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           Check for Update / Force Reload
         </button>
       </Card>
+      <RetireEntityModal
+        open={retireTarget !== null}
+        entity={retireTarget}
+        onClose={() => setRetireTarget(null)}
+        onSave={async (nextMeta) => {
+          if (!retireTarget) return;
+          if (retireTarget.kind === 'account') {
+            if (onUpdateAccountMetadata) {
+              await onUpdateAccountMetadata(retireTarget.account.id, nextMeta);
+            } else {
+              await getDbClient().accounts.update(retireTarget.account.id, {
+                metadata_json: nextMeta,
+              });
+              await onDataReload();
+            }
+          } else {
+            if (onUpdateHoldingMetadata) {
+              await onUpdateHoldingMetadata(retireTarget.holding.id, nextMeta);
+            } else {
+              await getDbClient().holdings.update(retireTarget.holding.id, {
+                metadata_json: nextMeta,
+              });
+              await onDataReload();
+            }
+          }
+        }}
+      />
     </div>
   );
 };

@@ -1,24 +1,23 @@
-# Project: Valora v2 — Hydrogen Implementation Plan
+# Project: Valora v3 — Hydrogen Implementation Plan
 
 ## Architecture & Code Layout
 - **Framework**: React 19 + TypeScript (strict) + Vite 8 + Tailwind CSS v4 + Vitest
-- **Local Persistence**: `@sqlite.org/sqlite-wasm` (`SCHEMA_VERSION = 2`, 10 raw tables, zero derived columns, zero SQL `CHECK` constraints)
-  - `src/types/models.ts` — v2 domain models (`Category`, `CategoryBudget`, `Transaction`, `Account`, `Holding`, `MonthlySnapshot`, `AccountSnapshot`, `HoldingSnapshot`, `FinancialSetting`)
+- **Local Persistence**: `@sqlite.org/sqlite-wasm` (`SCHEMA_VERSION = 3`, 11 raw tables, zero derived columns, zero SQL `CHECK` constraints)
+  - `src/types/models.ts` — v3 domain models (`Category`, `CategoryBudget`, `Transaction`, `Account`, `Holding`, `HoldingTrade`, `MonthlySnapshot`, `AccountSnapshot`, `HoldingSnapshot`, `FinancialSetting`)
   - `src/db/schema.sql.ts`, `src/db/migrations.ts`, `src/db/sqliteEngine.ts`, `src/db/repositories.ts`, `src/db/dbClient.ts`, `src/db/rpcTypes.ts`, `src/db/sqliteWorker.ts`
-- **Cloud Sync**: Google Drive sync (`src/sync/sqliteRowMerger.ts`, `src/sync/driveClient.ts`, `src/sync/syncOrchestrator.ts`) with v1->v2 remote DB auto-migration & dynamic `PRAGMA table_info` column intersection
-- **Market Quotes**: Externalized local cache (`src/market/quoteCache.ts`, `src/market/quoteFetcher.ts`) — quote refreshes never mark `valora.db` dirty
+- **Cloud Sync**: Google Drive sync (`src/sync/sqliteRowMerger.ts`, `src/sync/driveClient.ts`, `src/sync/syncOrchestrator.ts`) with v1->v2->v3 remote DB auto-migration & dynamic `PRAGMA table_info` column intersection
 - **Recursive GFS Backups**: `src/backup/localBackupStore.ts` (OPFS + IDB fallback), `src/backup/backupManager.ts` (30 daily, 24 monthly, unlimited yearly) + Drive mirroring (`Valora/backups/{daily,monthly,yearly}/`)
-- **Pure Domain Engine (`src/domain/*`)**: `ledger.ts`, `wealth.ts`, `drivers.ts`, `paceAndWatchlist.ts`, `pivot.ts`, `analytics.ts`, `portfolio.ts`
+- **Pure Domain Engine (`src/domain/*`)**: `ledger.ts`, `wealth.ts`, `drivers.ts`, `paceAndWatchlist.ts`, `pivot.ts`, `analytics.ts`, `portfolio.ts` (hybrid cost-basis, TWR %, `computeSnapshotAfterTrade`, lifecycle retirement)
 - **Importers & Exporters (`src/importers/*`)**: `csvImporter.ts`, `csvExporter.ts`
 - **UI & Charts**:
   - `src/styles/index.css` — Botanical Pine (`#2D7A59`), warm canvas (`#FAF8F5` / `#111312`), strictly zero `uppercase` classes
-  - `src/components/layout/AppSidebar.tsx` — Collapsible desktop sidebar (`264px`/`68px`) with live wealth tree, privacy eye, theme cycler, `+ Add transaction`
-  - `src/components/dashboard/` — 8 MoneyMatter widgets + `CustomizeDashboardDrawer.tsx`
-  - `src/components/charts/` — `NetWorthScrubChart`, `CashflowBarChart`, `CategoryDonutChart`, `PortfolioColumnsChart`, `CashflowTrendChart`, `SpendingPaceChart`, `FireRingGauge`, `Sparkline`, `NetWorthDriversChart`, `StackedNetWorthChart`, `InvestmentProjectionChart`
-  - `src/components/forms/` — `QuickAddTransactionModal`, `ManageCategoriesModal`, `AddAccountModal`, `AddEtfModal`, `CsvImportModal`
-  - `src/screens/` — `HomeScreen`, `LedgerScreen`, `SnapshotsMatrixScreen`, `InsightsScreen`, `VaultScreen`
-  - `src/App.tsx` — Root state, targeted `onMutate(changedTables)` reloads, `quoteCache` + `backupManager` wiring
-- **Tests**: `tests/db/*`, `tests/sync/*`, `tests/backup/*`, `tests/domain/*`, `tests/importers/*`, `tests/e2e/playwright_pwa_e2e.py`
+  - `src/components/layout/AppSidebar.tsx` — Collapsible desktop sidebar (`264px`/`68px`) with 6 nav tabs (`home`, `ledger`, `portfolio`, `snapshots`, `insights`, `vault`), live wealth tree (filtering retired items), privacy eye, theme cycler, `+ Add transaction`
+  - `src/components/dashboard/` — 8 MoneyMatter widgets (including scrollable Latest 50 transactions & synced watchlist) + `CustomizeDashboardDrawer.tsx`
+  - `src/components/charts/` — `NetWorthScrubChart`, `CashflowBarChart`, `CategoryDonutChart`, `PortfolioColumnsChart`, `PortfolioPerformanceChart`, `CashflowTrendChart`, `SpendingPaceChart`, `FireRingGauge`, `Sparkline`, `NetWorthDriversChart`, `StackedNetWorthChart`, `InvestmentProjectionChart`
+  - `src/components/forms/` — `QuickAddTransactionModal`, `ManageCategoriesModal`, `AddAccountModal`, `AddEtfModal`, `EditEtfPositionModal`, `RetireEntityModal`, `LogTradeModal`, `CsvImportModal`
+  - `src/screens/` — `HomeScreen`, `LedgerScreen`, `PortfolioScreen`, `SnapshotsMatrixScreen`, `InsightsScreen`, `VaultScreen`
+  - `src/App.tsx` — Root state, targeted `onMutate(changedTables)` reloads, one-time `localStorage` hydration, `holdingTrades` + `backupManager` wiring
+- **Tests**: `tests/db/*`, `tests/sync/*`, `tests/backup/*`, `tests/domain/*`, `tests/dashboard/*`, `tests/importers/*`, `tests/e2e/playwright_pwa_e2e.py`
 
 ## Feature Inventory
 Every Hydrogen Plan feature assigned a milestone (none unassigned).

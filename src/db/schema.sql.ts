@@ -1,6 +1,6 @@
 import { DEFAULT_FINANCIAL_SETTINGS, type CategoryType } from '../types/models';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const V1_REQUIRED_TABLES = [
   '_sync_meta',
@@ -14,7 +14,7 @@ export const V1_REQUIRED_TABLES = [
   'financial_settings',
 ] as const;
 
-export const REQUIRED_TABLES = [
+export const V2_REQUIRED_TABLES = [
   '_sync_meta',
   'categories',
   'category_budgets',
@@ -27,15 +27,29 @@ export const REQUIRED_TABLES = [
   'financial_settings',
 ] as const;
 
+export const REQUIRED_TABLES = [
+  '_sync_meta',
+  'categories',
+  'category_budgets',
+  'transactions',
+  'accounts',
+  'holdings',
+  'holding_trades',
+  'monthly_snapshots',
+  'account_snapshots',
+  'holding_snapshots',
+  'financial_settings',
+] as const;
+
 export type RequiredTableName = (typeof REQUIRED_TABLES)[number];
 
 /**
- * Canonical SQLite DDL for Valora (`valora.db`, schema_version = 2).
- * Matches `valora_v2_hydrogen_plan.md` §2.1 1:1.
+ * Canonical SQLite DDL for Valora (`valora.db`, schema_version = 3).
+ * Matches `valora_v3_hydrogen_plan.md` §2.1 1:1.
  */
 export const SCHEMA_DDL = `
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 
 -- 1. Sync & Database Metadata (local state; not row-merged)
 CREATE TABLE IF NOT EXISTS _sync_meta (
@@ -165,6 +179,23 @@ CREATE TABLE IF NOT EXISTS financial_settings (
     value TEXT NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
+
+-- 11. Investment Buy/Sell Trade Ledger (detached from cashflow transactions)
+CREATE TABLE IF NOT EXISTS holding_trades (
+    id TEXT PRIMARY KEY,
+    holding_id TEXT NOT NULL REFERENCES holdings(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'buy',
+    shares REAL NOT NULL,
+    unit_price REAL NOT NULL,
+    fees REAL NOT NULL DEFAULT 0.0,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    deleted_at_ms INTEGER DEFAULT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hold_trades_holding_date
+    ON holding_trades(holding_id, date) WHERE deleted_at_ms IS NULL;
 `.trim();
 
 /**

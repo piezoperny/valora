@@ -11,6 +11,7 @@ export const SYNCABLE_TABLES: readonly SyncableTableName[] = [
   'category_budgets',
   'accounts',
   'holdings',
+  'holding_trades',
   'monthly_snapshots',
   'account_snapshots',
   'holding_snapshots',
@@ -276,13 +277,13 @@ export async function applyConflictResolutions(
     }
 
     if (choice === 'both') {
-      if (conflict.table === 'transactions') {
+      if (conflict.table === 'transactions' || conflict.table === 'holding_trades') {
         const duplicateRemote: Record<string, unknown> = {
           ...conflict.remoteRow,
           id: generateUuidV4(),
           updated_at_ms: Date.now(),
         };
-        statements.push(buildUpsertStatement('transactions', sharedCols, duplicateRemote));
+        statements.push(buildUpsertStatement(conflict.table, sharedCols, duplicateRemote));
       } else {
         // For non-transaction tables with unique constraints, keep local to preserve integrity
         continue;

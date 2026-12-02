@@ -246,9 +246,14 @@ def run_mobile_suite(browser) -> None:
         page.get_by_role("tab", name="Dark").first.click()
         page.wait_for_timeout(200)
         assert page.evaluate("document.documentElement.classList.contains('dark')"), "Mobile Dark mode class missing"
+        page.locator("[data-testid='mobile-nav-portfolio']").click()
+        page.get_by_role("heading", name="Portfolio").wait_for(timeout=5000)
+        overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
+        assert not overflow, "Mobile 390x844 horizontal overflow detected on Portfolio"
+
         page.locator("[data-testid='mobile-nav-home']").click()
         page.wait_for_selector("[data-testid='home-screen']", timeout=5000)
-        print("[PASS] Mobile 6. Vault & Dark mode verified")
+        print("[PASS] Mobile 6. Vault, Dark mode, Portfolio & 6-tab zero-overflow verified")
 
         assert len(page_errors) == 0, f"Mobile uncaught page errors: {page_errors}"
         assert len(console_errors) == 0, f"Mobile console errors: {console_errors}"

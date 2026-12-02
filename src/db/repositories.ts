@@ -2,6 +2,7 @@ import {
   ACCOUNT_GROUP_TYPES,
   ASSET_CLASSES,
   CATEGORY_TYPES,
+  HOLDING_TRADE_TYPES,
   LIABILITY_GROUP_TYPES,
   TRANSACTION_TYPES,
   type Account,
@@ -14,6 +15,8 @@ import {
   type FinancialSetting,
   type Holding,
   type HoldingSnapshot,
+  type HoldingTrade,
+  type HoldingTradeType,
   type MonthlySnapshot,
   type SyncMetaKey,
   type Transaction,
@@ -262,6 +265,22 @@ export class CategoryBudgetsRepo {
     const id = primary.toLowerCase();
     const now = Date.now();
     this.engine.transaction(() => {
+      let sortOrder = input.sort_order;
+      if (sortOrder === undefined) {
+        const existing = this.engine.queryOne<{ sort_order: number }>(
+          `SELECT sort_order FROM category_budgets WHERE id = ?`,
+          [id],
+        );
+        if (existing) {
+          sortOrder = existing.sort_order;
+        } else {
+          const maxRow = this.engine.queryOne<{ next_order: number }>(
+            `SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM category_budgets WHERE deleted_at_ms IS NULL`,
+          );
+          sortOrder = maxRow?.next_order ?? 0;
+        }
+      }
+
       this.engine.execute(
         `INSERT INTO category_budgets
           (id, primary_category, is_watchlisted, monthly_budget, sort_order, updated_at_ms, deleted_at_ms)
@@ -278,13 +297,26 @@ export class CategoryBudgetsRepo {
           primary,
           input.is_watchlisted ?? 0,
           input.monthly_budget ?? null,
-          input.sort_order ?? 0,
+          sortOrder,
           now,
         ],
       );
       markLocalDirty(this.engine);
     });
     return this.getById(id)!;
+  }
+
+  reorder(orderedIds: readonly string[]): void {
+    const now = Date.now();
+    this.engine.transaction(() => {
+      orderedIds.forEach((id, index) => {
+        this.engine.execute(
+          `UPDATE category_budgets SET sort_order = ?, updated_at_ms = ? WHERE id = ? AND deleted_at_ms IS NULL`,
+          [index, now, id],
+        );
+      });
+      markLocalDirty(this.engine);
+    });
   }
 
   softDelete(id: string): boolean {
@@ -1055,6 +1087,181 @@ export class SettingsRepo {
 }
 
 // ---------------------------------------------------------------------------
+// HoldingTradesRepo
+// ---------------------------------------------------------------------------
+
+function assertHoldingTradeType(type: string): HoldingTradeType {
+  if (!(HOLDING_TRADE_TYPES as readonly string[]).includes(type)) {
+    throw new Error(`Invalid holding trade type: "${type}". Must be one of ${HOLDING_TRADE_TYPES.join(', ')}`);
+  }
+  return type as HoldingTradeType;
+}
+
+function assertPositiveFinite(value: number, field: string): number {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`Invalid ${field}: must be a finite number > 0`);
+  }
+  return value;
+}
+
+function assertNonNegativeFinite(value: number, field: string): number {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`Invalid ${field}: must be a finite number >= 0`);
+  }
+  return value;
+}
+
+export interface CreateHoldingTradeInput {
+  id?: string;
+  holding_id: string;
+  date: string;
+  type?: HoldingTradeType;
+  shares: number;
+  unit_price: number;
+  fees?: number;
+  notes?: string;
+}
+
+export interface UpdateHoldingTradeInput {
+  holding_id?: string;
+  date?: string;
+  type?: HoldingTradeType;
+  shares?: number;
+  unit_price?: number;
+  fees?: number;
+  notes?: string;
+}
+
+export class HoldingTradesRepo {
+  constructor(private readonly engine: SqliteEngine) {}
+
+  list(filter: { holdingId?: string; includeDeleted?: boolean } = {}): HoldingTrade[] {
+    const clauses: string[] = [];
+    const params: (string | number)[] = [];
+    if (!filter.includeDeleted) {
+      clauses.push('deleted_at_ms IS NULL');
+    }
+    if (filter.holdingId) {
+      clauses.push('holding_id = ?');
+      params.push(filter.holdingId);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    return this.engine.query(
+      `SELECT * FROM holding_trades ${where} ORDER BY date DESC, created_at_ms DESC`,
+      params,
+    ) as unknown as HoldingTrade[];
+  }
+
+  getById(id: string): HoldingTrade | null {
+    return this.engine.queryOne(
+      `SELECT * FROM holding_trades WHERE id = ? AND deleted_at_ms IS NULL`,
+      [id],
+    ) as unknown as HoldingTrade | null;
+  }
+
+  create(input: CreateHoldingTradeInput): HoldingTrade {
+    const type = assertHoldingTradeType(input.type ?? 'buy');
+    const shares = assertPositiveFinite(input.shares, 'shares');
+    const unitPrice = assertNonNegativeFinite(input.unit_price, 'unit_price');
+    const fees = assertNonNegativeFinite(input.fees ?? 0, 'fees');
+    const now = Date.now();
+    const id = input.id ?? crypto.randomUUID();
+
+    this.engine.transaction(() => {
+      this.engine.execute(
+        `INSERT INTO holding_trades
+          (id, holding_id, date, type, shares, unit_price, fees, notes, created_at_ms, updated_at_ms, deleted_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        [
+          id,
+          input.holding_id,
+          input.date,
+          type,
+          shares,
+          unitPrice,
+          fees,
+          input.notes ?? '',
+          now,
+          now,
+        ],
+      );
+      markLocalDirty(this.engine);
+    });
+    return this.getById(id)!;
+  }
+
+  update(id: string, patch: UpdateHoldingTradeInput): HoldingTrade | null {
+    const existing = this.getById(id);
+    if (!existing) return null;
+
+    const type =
+      patch.type !== undefined ? assertHoldingTradeType(patch.type) : existing.type;
+    const shares =
+      patch.shares !== undefined
+        ? assertPositiveFinite(patch.shares, 'shares')
+        : existing.shares;
+    const unitPrice =
+      patch.unit_price !== undefined
+        ? assertNonNegativeFinite(patch.unit_price, 'unit_price')
+        : existing.unit_price;
+    const fees =
+      patch.fees !== undefined
+        ? assertNonNegativeFinite(patch.fees, 'fees')
+        : existing.fees;
+    const now = Date.now();
+
+    this.engine.transaction(() => {
+      this.engine.execute(
+        `UPDATE holding_trades
+         SET holding_id = ?, date = ?, type = ?, shares = ?, unit_price = ?, fees = ?, notes = ?, updated_at_ms = ?
+         WHERE id = ? AND deleted_at_ms IS NULL`,
+        [
+          patch.holding_id ?? existing.holding_id,
+          patch.date ?? existing.date,
+          type,
+          shares,
+          unitPrice,
+          fees,
+          patch.notes ?? existing.notes,
+          now,
+          id,
+        ],
+      );
+      markLocalDirty(this.engine);
+    });
+    return this.getById(id);
+  }
+
+  softDelete(id: string): boolean {
+    const now = Date.now();
+    let changes = 0;
+    this.engine.transaction(() => {
+      const res = this.engine.execute(
+        `UPDATE holding_trades SET deleted_at_ms = ?, updated_at_ms = ? WHERE id = ? AND deleted_at_ms IS NULL`,
+        [now, now, id],
+      );
+      changes = res.changes;
+      if (changes > 0) {
+        markLocalDirty(this.engine);
+      }
+    });
+    return changes > 0;
+  }
+
+  hardDelete(id: string): boolean {
+    let changes = 0;
+    this.engine.transaction(() => {
+      const res = this.engine.execute(`DELETE FROM holding_trades WHERE id = ?`, [id]);
+      changes = res.changes;
+      if (changes > 0) {
+        markLocalDirty(this.engine);
+      }
+    });
+    return changes > 0;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Bundle helper
 // ---------------------------------------------------------------------------
 
@@ -1065,6 +1272,7 @@ export interface Repositories {
   transactions: TransactionsRepo;
   accounts: AccountsRepo;
   holdings: HoldingsRepo;
+  holdingTrades: HoldingTradesRepo;
   snapshots: SnapshotsRepo;
   settings: SettingsRepo;
 }
@@ -1077,6 +1285,7 @@ export function createRepositories(engine: SqliteEngine): Repositories {
     transactions: new TransactionsRepo(engine),
     accounts: new AccountsRepo(engine),
     holdings: new HoldingsRepo(engine),
+    holdingTrades: new HoldingTradesRepo(engine),
     snapshots: new SnapshotsRepo(engine),
     settings: new SettingsRepo(engine),
   };

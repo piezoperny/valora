@@ -55,6 +55,8 @@ export interface LedgerScreenProps {
   onBulkMoveToTrash?: (ids: string[]) => Promise<void> | void;
   onRestoreTransaction?: (id: string) => Promise<void> | void;
   onHardDeleteTransaction?: (id: string) => Promise<void> | void;
+  settings?: Record<string, string>;
+  onSaveSetting?: (key: string, value: string) => Promise<void> | void;
 }
 
 type ViewMode = 'list' | 'table';
@@ -79,24 +81,15 @@ interface SavedLedgerView {
   viewMode: ViewMode;
 }
 
-const SAVED_VIEWS_KEY = 'valora_ledger_saved_views_v1';
+const LEDGER_PAGE_STEP = 100;
 
-function loadSavedViews(): SavedLedgerView[] {
+function parseSavedViews(raw: string | undefined): SavedLedgerView[] {
+  if (!raw) return [];
   try {
-    const raw = localStorage.getItem(SAVED_VIEWS_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed) ? (parsed as SavedLedgerView[]) : [];
   } catch {
     return [];
-  }
-}
-
-function saveViewsToStorage(views: SavedLedgerView[]): void {
-  try {
-    localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(views));
-  } catch {
-    // ignore quota errors
   }
 }
 
@@ -116,6 +109,8 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   onBulkMoveToTrash,
   onRestoreTransaction,
   onHardDeleteTransaction,
+  settings,
+  onSaveSetting,
 }) => {
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [search, setSearch] = useState('');
@@ -125,13 +120,29 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [visibleCount, setVisibleCount] = useState<number>(LEDGER_PAGE_STEP);
 
   // Dropdowns & Drawers
   const [catDropdownOpen, setCatDropdownOpen] = useState(false);
   const [viewsDropdownOpen, setViewsDropdownOpen] = useState(false);
   const [savedViews, setSavedViews] = useState<SavedLedgerView[]>(() =>
-    loadSavedViews(),
+    parseSavedViews(settings?.ledger_saved_views_json),
   );
+  useEffect(() => {
+    setSavedViews(parseSavedViews(settings?.ledger_saved_views_json));
+  }, [settings?.ledger_saved_views_json]);
+  useEffect(() => {
+    setVisibleCount(LEDGER_PAGE_STEP);
+  }, [
+    search,
+    typeFilter,
+    selectedYear,
+    selectedMonth,
+    dateFrom,
+    dateTo,
+    selectedCategories,
+    viewMode,
+  ]);
   const [newViewName, setNewViewName] = useState('');
   const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
@@ -295,6 +306,11 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     search,
   ]);
 
+  const displayedTxs = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount],
+  );
+
   // Route summary math through normalizeLedger so split_parent is never double-counted,
   // refund_of_tx_id nets against expenses, and exclude_from_stats === 1 is excluded.
   const fullLedger = useMemo(() => normalizeLedger(activeTxs), [activeTxs]);
@@ -352,7 +368,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     };
     const updated = [nextView, ...savedViews];
     setSavedViews(updated);
-    saveViewsToStorage(updated);
+    onSaveSetting?.('ledger_saved_views_json', JSON.stringify(updated));
     setNewViewName('');
     setViewsDropdownOpen(false);
   };
@@ -372,7 +388,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const handleDeleteSavedView = (id: string) => {
     const updated = savedViews.filter((v) => v.id !== id);
     setSavedViews(updated);
-    saveViewsToStorage(updated);
+    onSaveSetting?.('ledger_saved_views_json', JSON.stringify(updated));
   };
 
   const toggleSelectRow = (id: string) => {
@@ -480,7 +496,9 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           <div>
             <h1 className="text-lg font-semibold tracking-tight">Transactions</h1>
             <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-              {filtered.length} transaction{filtered.length === 1 ? '' : 's'}
+              {filtered.length > visibleCount
+                ? `Showing ${visibleCount} of ${filtered.length} transactions`
+                : `${filtered.length} transaction${filtered.length === 1 ? '' : 's'}`}
               {dateFrom || dateTo
                 ? ` (${dateFrom || '…'} to ${dateTo || '…'})`
                 : selectedMonth !== 'ALL'
@@ -940,7 +958,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-                {filtered.map((tx) => {
+                {displayedTxs.map((tx) => {
                   const meta =
                     categoryMetaMap.exactMap.get(
                       `${tx.primary_category}::${tx.secondary_category}`,
@@ -1037,7 +1055,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-            {filtered.map((tx) => {
+            {displayedTxs.map((tx) => {
               const meta =
                 categoryMetaMap.exactMap.get(
                   `${tx.primary_category}::${tx.secondary_category}`,
@@ -1128,6 +1146,28 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+        {visibleCount < filtered.length && (
+          <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-3 border-t border-black/10 dark:border-white/10">
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleCount((c) =>
+                  Math.min(filtered.length, c + LEDGER_PAGE_STEP),
+                )
+              }
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 transition-colors cursor-pointer"
+            >
+              Load {LEDGER_PAGE_STEP} more
+            </button>
+            <button
+              type="button"
+              onClick={() => setVisibleCount(filtered.length)}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+            >
+              Show all ({filtered.length - visibleCount} left)
+            </button>
           </div>
         )}
       </Card>

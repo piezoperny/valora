@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -13,7 +14,11 @@ import {
   buildNetWorthTimeline,
   type NetWorthTimelinePoint,
 } from '../domain/analytics';
-import { getHoldingQuote } from '../market/quoteCache';
+import {
+  isEntityActiveInMonth,
+  isEntityActiveInYear,
+  parseLifecycleMeta,
+} from '../domain/wealth';
 import {
   LIABILITY_GROUP_TYPES,
   type Account,
@@ -33,8 +38,10 @@ import {
 import {
   AddAccountModal,
   AddEtfModal,
+  RetireEntityModal,
   type AddAccountPayload,
   type AddEtfPayload,
+  type RetireEntityTarget,
 } from '../components/forms';
 
 export interface SnapshotsMatrixScreenProps {
@@ -65,6 +72,14 @@ export interface SnapshotsMatrixScreenProps {
   }) => Promise<void> | void;
   onAddAccount: (payload: AddAccountPayload) => Promise<void> | void;
   onAddEtf: (payload: AddEtfPayload) => Promise<void> | void;
+  onUpdateAccountMetadata?: (
+    accountId: string,
+    metadataJson: string,
+  ) => Promise<void> | void;
+  onUpdateHoldingMetadata?: (
+    holdingId: string,
+    metadataJson: string,
+  ) => Promise<void> | void;
 }
 
 const MONTH_LABELS = [
@@ -108,10 +123,14 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   onSaveBatchCheckIn,
   onAddAccount,
   onAddEtf,
+  onUpdateAccountMetadata,
+  onUpdateHoldingMetadata,
 }) => {
   const resolvedHoldingSnapshots = holdingSnapshots ?? etfSnapshots ?? [];
   const currentYm = getCurrentYearMonth();
   const currentYear = Number(currentYm.slice(0, 4));
+  const [showRetired, setShowRetired] = useState(false);
+  const [retireTarget, setRetireTarget] = useState<RetireEntityTarget | null>(null);
 
   const availableYears = useMemo(() => {
     const set = new Set<number>([2023, 2024, 2025, 2026, 2027, currentYear]);
@@ -167,37 +186,100 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     [holdings],
   );
 
-  const cashSavingsAccounts = useMemo(
+  const nonZeroAccInYearSet = useMemo(() => {
+    const prefix = `${selectedYear}-`;
+    const set = new Set<string>();
+    for (const s of accountSnapshots) {
+      if (s.deleted_at_ms === null && s.year_month.startsWith(prefix) && s.balance !== 0) {
+        set.add(s.account_id);
+      }
+    }
+    return set;
+  }, [accountSnapshots, selectedYear]);
+
+  const nonZeroHoldingInYearSet = useMemo(() => {
+    const prefix = `${selectedYear}-`;
+    const set = new Set<string>();
+    for (const s of resolvedHoldingSnapshots) {
+      if (
+        s.deleted_at_ms === null &&
+        s.year_month.startsWith(prefix) &&
+        s.shares * s.unit_price !== 0
+      ) {
+        set.add(s.holding_id);
+      }
+    }
+    return set;
+  }, [resolvedHoldingSnapshots, selectedYear]);
+
+  const retiredCount = useMemo(() => {
+    let count = 0;
+    for (const a of activeAccounts) {
+      if (!isEntityActiveInYear(a.metadata_json, selectedYear) && !nonZeroAccInYearSet.has(a.id)) {
+        count++;
+      }
+    }
+    for (const h of activeHoldings) {
+      if (!isEntityActiveInYear(h.metadata_json, selectedYear) && !nonZeroHoldingInYearSet.has(h.id)) {
+        count++;
+      }
+    }
+    return count;
+  }, [activeAccounts, activeHoldings, selectedYear, nonZeroAccInYearSet, nonZeroHoldingInYearSet]);
+
+  const visibleDesktopAccounts = useMemo(
     () =>
       activeAccounts.filter(
+        (a) =>
+          showRetired ||
+          isEntityActiveInYear(a.metadata_json, selectedYear) ||
+          nonZeroAccInYearSet.has(a.id),
+      ),
+    [activeAccounts, showRetired, selectedYear, nonZeroAccInYearSet],
+  );
+
+  const visibleDesktopHoldings = useMemo(
+    () =>
+      activeHoldings.filter(
+        (h) =>
+          showRetired ||
+          isEntityActiveInYear(h.metadata_json, selectedYear) ||
+          nonZeroHoldingInYearSet.has(h.id),
+      ),
+    [activeHoldings, showRetired, selectedYear, nonZeroHoldingInYearSet],
+  );
+
+  const cashSavingsAccounts = useMemo(
+    () =>
+      visibleDesktopAccounts.filter(
         (a) => !isLiabilityAccount(a) && CASH_SAVINGS_GROUPS.has(a.group_type),
       ),
-    [activeAccounts],
+    [visibleDesktopAccounts],
   );
 
   const assetAccounts = useMemo(
     () =>
-      activeAccounts.filter(
+      visibleDesktopAccounts.filter(
         (a) => !isLiabilityAccount(a) && OTHER_ASSET_GROUPS.has(a.group_type),
       ),
-    [activeAccounts],
+    [visibleDesktopAccounts],
   );
 
   const liabilityAccounts = useMemo(
-    () => activeAccounts.filter((a) => isLiabilityAccount(a)),
-    [activeAccounts],
+    () => visibleDesktopAccounts.filter((a) => isLiabilityAccount(a)),
+    [visibleDesktopAccounts],
   );
 
   const holdingsByPortfolio = useMemo(() => {
     const groups = new Map<string, Holding[]>();
-    for (const h of activeHoldings) {
+    for (const h of visibleDesktopHoldings) {
       const groupName = h.portfolio_group?.trim() || 'Core Portfolio';
       const list = groups.get(groupName) ?? [];
       list.push(h);
       groups.set(groupName, list);
     }
     return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
-  }, [activeHoldings]);
+  }, [visibleDesktopHoldings]);
 
   const existingPortfolioGroups = useMemo(
     () => holdingsByPortfolio.map(([name]) => name),
@@ -276,13 +358,8 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     for (const h of activeHoldings) {
       const curr = holdingSnapMap.get(`${mobileMonth}:${h.id}`);
       const prev = holdingSnapMap.get(`${prevYm}:${h.id}`);
-      const cachedPrice = getHoldingQuote(h.id)?.price ?? 0;
       const shares = curr ? curr.shares : prev ? prev.shares : 0;
-      const price = curr
-        ? curr.unit_price
-        : prev
-          ? prev.unit_price
-          : cachedPrice;
+      const price = curr ? curr.unit_price : prev ? prev.unit_price : 0;
       nextEtf[h.id] = {
         shares: String(shares),
         unitPrice: String(price),
@@ -304,10 +381,9 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     const nextEtf: Record<string, { shares: string; unitPrice: string }> = {};
     for (const h of activeHoldings) {
       const prev = holdingSnapMap.get(`${prevYm}:${h.id}`);
-      const cachedPrice = getHoldingQuote(h.id)?.price ?? 0;
       nextEtf[h.id] = {
         shares: String(prev ? prev.shares : 0),
-        unitPrice: String(prev ? prev.unit_price : cachedPrice),
+        unitPrice: String(prev ? prev.unit_price : 0),
       };
     }
     setMobileEtfDraft(nextEtf);
@@ -517,17 +593,39 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     list.map((h) => (
       <tr key={h.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
         <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
-          <span className="inline-flex items-center gap-1.5">
-            <span>{h.symbol}</span>
-            <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
-              {h.asset_class}
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <span>{h.symbol}</span>
+              <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
+                {h.asset_class}
+              </span>
             </span>
-          </span>
+            <button
+              type="button"
+              onClick={() => setRetireTarget({ kind: 'holding', holding: h })}
+              title="Lifecycle / Retire"
+              aria-label={`Lifecycle for ${h.symbol}`}
+              className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors"
+            >
+              <Archive className="w-3 h-3" />
+            </button>
+          </div>
         </td>
         {yearColumns.map((col) => {
           const snap = holdingSnapMap.get(`${col.key}:${h.id}`);
           const snapValue = snap ? snap.shares * snap.unit_price : null;
-          const cachedPrice = getHoldingQuote(h.id)?.price ?? 0;
+          const activeInCol = isEntityActiveInMonth(h.metadata_json, col.key);
+          if (!activeInCol && !snap) {
+            return (
+              <td
+                key={col.key}
+                title={`Inactive in ${col.key}`}
+                className="px-1.5 py-1 text-right tabular-nums opacity-40 text-ink-muted-light dark:text-ink-muted-dark select-none cursor-default"
+              >
+                —
+              </td>
+            );
+          }
           return (
             <td
               key={col.key}
@@ -536,7 +634,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   yearMonth: col.key,
                   holding: h,
                   shares: String(snap?.shares ?? 0),
-                  unitPrice: String(snap?.unit_price ?? cachedPrice),
+                  unitPrice: String(snap?.unit_price ?? 0),
                 })
               }
               className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
@@ -659,6 +757,16 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   onClick={() => setSelectedYear(yr)}
                 />
               ))}
+              <FilterChip
+                data-testid="toggle-show-retired"
+                label={
+                  showRetired
+                    ? `Showing retired (${retiredCount})`
+                    : `Retired hidden (${retiredCount})`
+                }
+                selected={showRetired}
+                onClick={() => setShowRetired((v) => !v)}
+              />
             </div>
 
             <div className="hidden xl:flex items-center gap-3 pl-2 border-l border-black/[0.08] dark:border-white/[0.1] text-[11px] text-ink-muted-light dark:text-ink-muted-dark whitespace-nowrap">
@@ -1589,7 +1697,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
               {groupHoldings.map((h) => {
                 const draft = mobileEtfDraft[h.id] ?? {
                   shares: '0',
-                  unitPrice: String(getHoldingQuote(h.id)?.price ?? 0),
+                  unitPrice: '0',
                 };
                 return (
                   <div key={h.id} className="grid grid-cols-3 gap-2 items-center">
@@ -1726,6 +1834,19 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         onClose={() => setAddEtfOpen(false)}
         existingPortfolioGroups={existingPortfolioGroups}
         onSubmit={onAddEtf}
+      />
+      <RetireEntityModal
+        open={retireTarget !== null}
+        entity={retireTarget}
+        onClose={() => setRetireTarget(null)}
+        onSave={async (nextMeta) => {
+          if (!retireTarget) return;
+          if (retireTarget.kind === 'account') {
+            await onUpdateAccountMetadata?.(retireTarget.account.id, nextMeta);
+          } else {
+            await onUpdateHoldingMetadata?.(retireTarget.holding.id, nextMeta);
+          }
+        }}
       />
     </div>
   );

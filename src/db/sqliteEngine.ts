@@ -4,13 +4,14 @@ import sqlite3InitModule, {
   type Sqlite3Static,
   type SqlValue,
 } from '@sqlite.org/sqlite-wasm';
-import { detectSchemaVersion, migrateV1ToV2 } from './migrations';
+import { detectSchemaVersion, migrateV1ToV2, migrateV2ToV3 } from './migrations';
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS_ENTRIES,
   REQUIRED_TABLES,
   SCHEMA_DDL,
   V1_REQUIRED_TABLES,
+  V2_REQUIRED_TABLES,
 } from './schema.sql';
 
 export type StorageBackend = 'opfs-sahpool' | 'idb' | 'memory';
@@ -64,6 +65,7 @@ const IDB_STORE_NAME = 'db_images';
 const IDB_LIVE_KEY = 'valora.db';
 const IDB_BAK_KEY = 'valora.db.bak';
 const IDB_V1_BAK_KEY = 'valora.db.v1.bak';
+const IDB_V2_BAK_KEY = 'valora.db.v2.bak';
 
 function openIdb(dbName: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -305,6 +307,17 @@ export class SqliteEngine {
       migrateV1ToV2(db);
     }
 
+    if (detectSchemaVersion(db) === 2) {
+      const v2Backup = this.exportRawBytesNoVacuum();
+      this.lastBackupBytes = v2Backup;
+      if (this.backend === 'opfs-sahpool' && this.poolUtil) {
+        await this.poolUtil.importDb('/valora.db.v2.bak', v2Backup);
+      } else if (this.backend === 'idb') {
+        await idbPutBytes(this.idbName, IDB_V2_BAK_KEY, v2Backup);
+      }
+      migrateV2ToV3(db);
+    }
+
     db.exec(SCHEMA_DDL);
 
     // Seed _sync_meta defaults
@@ -526,7 +539,12 @@ export class SqliteEngine {
       });
 
       const version = detectSchemaVersion(tempDb);
-      const required = version === 1 ? V1_REQUIRED_TABLES : REQUIRED_TABLES;
+      const required =
+        version === 1
+          ? V1_REQUIRED_TABLES
+          : version === 2
+            ? V2_REQUIRED_TABLES
+            : REQUIRED_TABLES;
       const missing = required.filter((t) => !existingTables.has(t));
       if (missing.length > 0) {
         throw new DatabaseIntegrityError(
@@ -573,7 +591,7 @@ export class SqliteEngine {
         throw new DatabaseIntegrityError(`Post-import quick_check failed: ${String(qc)}`);
       }
 
-      if (detectSchemaVersion(liveDb) === 1) {
+      if (detectSchemaVersion(liveDb) < 3) {
         await this.ensureSchemaAndSeed();
       } else {
         liveDb.exec(SCHEMA_DDL);
@@ -637,6 +655,9 @@ export class SqliteEngine {
         if (detectSchemaVersion(db, safeAlias) === 1) {
           migrateV1ToV2(db, safeAlias);
         }
+        if (detectSchemaVersion(db, safeAlias) === 2) {
+          migrateV2ToV3(db, safeAlias);
+        }
         return await fn(db, sqlite3);
       } finally {
         try {
@@ -656,6 +677,9 @@ export class SqliteEngine {
         this.deserializeIntoDb(db, safeAlias, remoteBytes);
         if (detectSchemaVersion(db, safeAlias) === 1) {
           migrateV1ToV2(db, safeAlias);
+        }
+        if (detectSchemaVersion(db, safeAlias) === 2) {
+          migrateV2ToV3(db, safeAlias);
         }
         const result = await fn(db, sqlite3);
         if (this.backend === 'idb') {

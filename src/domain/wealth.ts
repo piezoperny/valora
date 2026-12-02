@@ -4,13 +4,12 @@
  * Implements Hydrogen Plan §4.2:
  * - Aggregates `account_snapshots` into Cash & Bank, Savings, Real Estate, Vehicles,
  *   Ventures, Pension, and Liabilities (`is_liability === 1`).
- * - Aggregates `holding_snapshots` (`shares * unit_price`, optional `quoteCache` fallback),
+ * - Aggregates `holding_snapshots` (`shares * unit_price`, optional metadata price fallback),
  *   grouped by `portfolio_group` and `asset_class`.
  * - Computes `TotalNetWorth = TotalAssets - TotalLiabilities`.
  * - Computes per-card and aggregate Credit Utilization for `credit_card` accounts.
  */
 
-import type { QuoteCacheMap } from '../market/quoteCache';
 import {
   LIABILITY_GROUP_TYPES,
   type Account,
@@ -19,6 +18,7 @@ import {
   type AccountSnapshot,
   type AssetClass,
   type Holding,
+  type HoldingMetadata,
   type HoldingSnapshot,
 } from '../types/models';
 
@@ -37,8 +37,8 @@ export interface WealthComputeInput {
   accountSnapshots: readonly AccountSnapshot[];
   holdingSnapshots: readonly HoldingSnapshot[];
   yearMonth?: string;
-  quoteCache?: QuoteCacheMap;
-  useQuoteCacheFallback?: boolean;
+  activeAtYearMonth?: string;
+  includeRetired?: boolean;
   includeArchived?: boolean;
 }
 
@@ -56,7 +56,7 @@ export interface HoldingWealthItem {
   unitPrice: number;
   value: number;
   yearMonth: string | null;
-  usedQuoteCache: boolean;
+  usedMetadataPriceFallback: boolean;
 }
 
 export interface PortfolioGroupTotal {
@@ -124,6 +124,105 @@ export function parseAccountMetadata(metadataJson: string): AccountMetadata {
   }
 }
 
+export function parseHoldingMetadata(metadataJson: string): HoldingMetadata {
+  if (!metadataJson || metadataJson === '{}') return {};
+  try {
+    const parsed = JSON.parse(metadataJson) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as HoldingMetadata;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function parseLifecycleMeta(metadataJson: string): {
+  activeFromYm: string | null;
+  retiredAfterYm: string | null;
+} {
+  if (!metadataJson || metadataJson === '{}') {
+    return { activeFromYm: null, retiredAfterYm: null };
+  }
+  try {
+    const parsed = JSON.parse(metadataJson) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { activeFromYm: null, retiredAfterYm: null };
+    }
+    const record = parsed as Record<string, unknown>;
+    const activeFromYm =
+      typeof record.activeFromYm === 'string' && record.activeFromYm.trim() !== ''
+        ? record.activeFromYm.trim()
+        : null;
+    const retiredAfterYm =
+      typeof record.retiredAfterYm === 'string' && record.retiredAfterYm.trim() !== ''
+        ? record.retiredAfterYm.trim()
+        : null;
+    return { activeFromYm, retiredAfterYm };
+  } catch {
+    return { activeFromYm: null, retiredAfterYm: null };
+  }
+}
+
+export function withUpdatedLifecycleMeta(
+  metadataJson: string,
+  patch: { activeFromYm?: string | null; retiredAfterYm?: string | null },
+): string {
+  let obj: Record<string, unknown> = {};
+  if (metadataJson && metadataJson !== '{}') {
+    try {
+      const parsed = JSON.parse(metadataJson) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        obj = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      obj = {};
+    }
+  }
+
+  if (patch.activeFromYm !== undefined) {
+    const val = patch.activeFromYm?.trim();
+    if (!val) {
+      delete obj.activeFromYm;
+    } else {
+      obj.activeFromYm = val;
+    }
+  }
+
+  if (patch.retiredAfterYm !== undefined) {
+    const val = patch.retiredAfterYm?.trim();
+    if (!val) {
+      delete obj.retiredAfterYm;
+    } else {
+      obj.retiredAfterYm = val;
+    }
+  }
+
+  return JSON.stringify(obj);
+}
+
+export function isEntityActiveInMonth(
+  metadataJson: string,
+  yearMonth: string,
+): boolean {
+  const { activeFromYm, retiredAfterYm } = parseLifecycleMeta(metadataJson);
+  if (activeFromYm && yearMonth < activeFromYm) return false;
+  if (retiredAfterYm && yearMonth > retiredAfterYm) return false;
+  return true;
+}
+
+export function isEntityActiveInYear(
+  metadataJson: string,
+  year: number,
+): boolean {
+  const { activeFromYm, retiredAfterYm } = parseLifecycleMeta(metadataJson);
+  const start = activeFromYm ?? '0000-01';
+  const end = retiredAfterYm ?? '9999-12';
+  const yearStart = `${year}-01`;
+  const yearEnd = `${year}-12`;
+  return start <= yearEnd && end >= yearStart;
+}
+
 export function isAccountLiability(account: Account): boolean {
   return account.is_liability === 1 || LIABILITY_GROUP_TYPES.has(account.group_type);
 }
@@ -158,16 +257,26 @@ export function computeWealthSnapshot(
     accountSnapshots,
     holdingSnapshots,
     yearMonth,
-    quoteCache,
-    useQuoteCacheFallback = false,
+    activeAtYearMonth,
+    includeRetired = false,
     includeArchived = false,
   } = input;
 
   const activeAccounts = accounts.filter(
-    (a) => a.deleted_at_ms === null && (includeArchived || a.is_archived === 0),
+    (a) =>
+      a.deleted_at_ms === null &&
+      (includeArchived || a.is_archived === 0) &&
+      (!activeAtYearMonth ||
+        includeRetired ||
+        isEntityActiveInMonth(a.metadata_json, activeAtYearMonth)),
   );
   const activeHoldings = holdings.filter(
-    (h) => h.deleted_at_ms === null && (includeArchived || h.is_archived === 0),
+    (h) =>
+      h.deleted_at_ms === null &&
+      (includeArchived || h.is_archived === 0) &&
+      (!activeAtYearMonth ||
+        includeRetired ||
+        isEntityActiveInMonth(h.metadata_json, activeAtYearMonth)),
   );
 
   const accSnapByAccount = new Map<string, AccountSnapshot>();
@@ -242,16 +351,13 @@ export function computeWealthSnapshot(
     const shares = snap ? snap.shares : 0;
 
     let unitPrice = snap ? snap.unit_price : 0;
-    let usedQuoteCache = false;
-    if (
-      useQuoteCacheFallback &&
-      quoteCache &&
-      (!snap || snap.unit_price <= 0)
-    ) {
-      const cached = quoteCache[holding.id];
-      if (cached && Number.isFinite(cached.price) && cached.price > 0) {
-        unitPrice = cached.price;
-        usedQuoteCache = true;
+    let usedMetadataPriceFallback = false;
+    if (unitPrice <= 0) {
+      const meta = parseHoldingMetadata(holding.metadata_json);
+      const fallback = meta.manualUnitPrice ?? meta.legacyLastUnitPrice ?? 0;
+      if (Number.isFinite(fallback) && fallback > 0) {
+        unitPrice = fallback;
+        usedMetadataPriceFallback = true;
       }
     }
 
@@ -275,7 +381,7 @@ export function computeWealthSnapshot(
       unitPrice,
       value,
       yearMonth: snap ? snap.year_month : null,
-      usedQuoteCache,
+      usedMetadataPriceFallback,
     });
   }
 

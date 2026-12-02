@@ -10,7 +10,6 @@
  *   Next Milestone (10/25/50/75/100%), On Pace vs 12M Ago, and Honest Compound Projection (5/10/20/30y)
  */
 
-import type { QuoteCacheMap } from '../market/quoteCache';
 import type {
   Account,
   AccountSnapshot,
@@ -33,8 +32,6 @@ export interface WealthTimelineInputs {
   holdings: readonly Holding[];
   accountSnapshots: readonly AccountSnapshot[];
   holdingSnapshots: readonly HoldingSnapshot[];
-  quoteCache?: QuoteCacheMap;
-  useQuoteCacheFallback?: boolean;
 }
 
 export interface NetWorthTimelinePoint {
@@ -364,8 +361,6 @@ export function buildNetWorthTimeline(
         accountSnapshots: wealthInputs.accountSnapshots,
         holdingSnapshots: wealthInputs.holdingSnapshots,
         yearMonth: snap.year_month,
-        quoteCache: wealthInputs.quoteCache,
-        useQuoteCacheFallback: wealthInputs.useQuoteCacheFallback,
       });
       totalLiquidity = w.totalLiquidity;
       totalStocks = w.totalHoldings;

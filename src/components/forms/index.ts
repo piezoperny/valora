@@ -23,3 +23,8 @@ export {
   type CsvImportModalProps,
   type CsvImportRowInput,
 } from './CsvImportModal';
+export {
+  RetireEntityModal,
+  type RetireEntityModalProps,
+  type RetireEntityTarget,
+} from './RetireEntityModal';
