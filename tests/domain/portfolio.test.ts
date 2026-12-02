@@ -322,12 +322,12 @@ describe('Valora v3 Portfolio Engine (computeHoldingPositions, buildPortfolioPer
       tradesInMonth,
     });
 
-    // 10 (prev) + 8 (buy) - 3 (sell) = 15 shares, latest trade price = 115
+    // 10 (prev) + 8 (buy) - 3 (sell) = 15 shares, preserving existing month-end price = 110
     expect(payload).toEqual({
       holding_id: 'h1',
       year_month: '2026-02',
       shares: 15,
-      unit_price: 115,
+      unit_price: 110,
     });
 
     // Override price (e.g., 1-click inline price edit)

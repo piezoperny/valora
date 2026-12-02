@@ -352,6 +352,7 @@ export interface BuildPortfolioPerformanceInput {
   holdingTrades: readonly HoldingTrade[];
   portfolioGroup?: string;
   range?: PortfolioPerformanceRange;
+  activeAtYearMonth?: string;
   includeRetired?: boolean;
   includeArchived?: boolean;
 }
@@ -362,6 +363,7 @@ export interface PortfolioPerformancePoint {
   netInvested: number;
   periodNetFlow: number;
   unrealizedGain: number;
+  simpleReturnPct: number;
   twrPct: number;
 }
 
@@ -374,12 +376,17 @@ export function buildPortfolioPerformanceSeries(
     holdingTrades,
     portfolioGroup,
     range = 'ALL',
+    activeAtYearMonth,
+    includeRetired = false,
     includeArchived = false,
   } = input;
 
   const filteredHoldings = holdings.filter((h) => {
     if (h.deleted_at_ms !== null) return false;
     if (!includeArchived && h.is_archived !== 0) return false;
+    if (!includeRetired && activeAtYearMonth && !isEntityActiveInMonth(h.metadata_json, activeAtYearMonth)) {
+      return false;
+    }
     if (portfolioGroup && portfolioGroup !== 'ALL') {
       const group = h.portfolio_group?.trim() || 'Core Portfolio';
       if (group !== portfolioGroup) return false;
@@ -448,7 +455,7 @@ export function buildPortfolioPerformanceSeries(
     lastPrice.set(h.id, Number.isFinite(fallback) && fallback > 0 ? fallback : 0);
   }
 
-  const fullSeries: Omit<PortfolioPerformancePoint, 'twrPct'>[] = [];
+  const fullSeries: Omit<PortfolioPerformancePoint, 'twrPct' | 'simpleReturnPct'>[] = [];
 
   for (const ym of allPeriods) {
     let marketValue = 0;
@@ -533,20 +540,31 @@ export function buildPortfolioPerformanceSeries(
     sliced = fullSeries.filter((p) => p.period.startsWith(latestYear));
   }
 
-  // Compute chained Time-Weighted Return (TWR) over the selected range
+  // Compute chained Time-Weighted Return (TWR) & Simple Return % over the selected range
   let cumTwr = 1;
   return sliced.map((pt, idx) => {
+    const simpleReturnPct =
+      pt.netInvested > 0 ? (pt.unrealizedGain / pt.netInvested) * 100 : 0;
+
     if (idx === 0) {
-      return { ...pt, twrPct: 0 };
+      if (pt.periodNetFlow > 0 && pt.marketValue >= 0) {
+        const firstMonthRet = (pt.marketValue - pt.periodNetFlow) / pt.periodNetFlow;
+        cumTwr = 1 + firstMonthRet;
+      }
+      return { ...pt, simpleReturnPct, twrPct: (cumTwr - 1) * 100 };
     }
     const prevValue = sliced[idx - 1].marketValue;
     if (prevValue > 0) {
       const subPeriodReturn =
         (pt.marketValue - pt.periodNetFlow - prevValue) / prevValue;
       cumTwr *= 1 + subPeriodReturn;
+    } else if (pt.periodNetFlow > 0) {
+      const subPeriodReturn = (pt.marketValue - pt.periodNetFlow) / pt.periodNetFlow;
+      cumTwr *= 1 + subPeriodReturn;
     }
     return {
       ...pt,
+      simpleReturnPct,
       twrPct: (cumTwr - 1) * 100,
     };
   });
@@ -621,19 +639,21 @@ export function computeSnapshotAfterTrade(
   ) {
     unitPrice = overrideUnitPrice;
   } else {
-    const lastTradeWithPrice = [...sortedTrades]
-      .reverse()
-      .find((t) => Number.isFinite(t.unit_price) && t.unit_price > 0);
-    if (lastTradeWithPrice) {
-      unitPrice = lastTradeWithPrice.unit_price;
-    } else if (existingSnap && existingSnap.unit_price > 0) {
+    if (existingSnap && existingSnap.unit_price > 0) {
       unitPrice = existingSnap.unit_price;
-    } else if (
-      fallbackUnitPrice !== undefined &&
-      Number.isFinite(fallbackUnitPrice) &&
-      fallbackUnitPrice > 0
-    ) {
-      unitPrice = fallbackUnitPrice;
+    } else {
+      const lastTradeWithPrice = [...sortedTrades]
+        .reverse()
+        .find((t) => Number.isFinite(t.unit_price) && t.unit_price > 0);
+      if (lastTradeWithPrice) {
+        unitPrice = lastTradeWithPrice.unit_price;
+      } else if (
+        fallbackUnitPrice !== undefined &&
+        Number.isFinite(fallbackUnitPrice) &&
+        fallbackUnitPrice > 0
+      ) {
+        unitPrice = fallbackUnitPrice;
+      }
     }
   }
 

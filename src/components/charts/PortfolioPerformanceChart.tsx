@@ -146,7 +146,7 @@ export const PortfolioPerformanceChart: React.FC<
     const values =
       mode === 'value'
         ? series.flatMap((p) => [p.marketValue, p.netInvested])
-        : [...series.map((p) => p.twrPct), 0];
+        : [...series.map((p) => p.simpleReturnPct), 0];
 
     let minVal = Math.min(...values);
     let maxVal = Math.max(...values);
@@ -168,7 +168,7 @@ export const PortfolioPerformanceChart: React.FC<
 
     const mainPts = series.map((p, i) => ({
       x: toX(i),
-      y: toY(mode === 'value' ? p.marketValue : p.twrPct),
+      y: toY(mode === 'value' ? p.marketValue : p.simpleReturnPct),
       point: p,
     }));
 
@@ -498,7 +498,7 @@ export const PortfolioPerformanceChart: React.FC<
 
           {mode === 'return' ? (
             <p className="mt-1.5 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-              Return excludes buys and sells, so a purchase never shows as a jump.
+              Simple return on net invested capital at each month-end price.
             </p>
           ) : (
             <div className="mt-1.5 flex items-center gap-4 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">

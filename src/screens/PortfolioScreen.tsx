@@ -171,6 +171,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
         holdingTrades,
         portfolioGroup: selectedGroup === 'ALL' ? undefined : selectedGroup,
         range,
+        activeAtYearMonth: currentYm,
         includeRetired: showRetired,
       }),
     [
@@ -179,6 +180,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
       holdingTrades,
       selectedGroup,
       range,
+      currentYm,
       showRetired,
     ],
   );

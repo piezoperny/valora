@@ -1015,6 +1015,55 @@ export function App() {
     await client.holdings.update(holdingId, { metadata_json: metadataJson });
   };
 
+  const syncHoldingSnapshotsFromTrades = async (
+    holdingId: string,
+    fromYearMonth: string,
+  ) => {
+    const client = getDbClient();
+    const [freshTrades, freshSnapshots] = await Promise.all([
+      client.holdingTrades.list(),
+      client.snapshots.listHoldingSnapshots(),
+    ]);
+    const holdingSnaps = freshSnapshots.filter(
+      (s) => s.holding_id === holdingId && s.deleted_at_ms === null,
+    );
+    const affectedMonths = Array.from(
+      new Set([
+        fromYearMonth,
+        ...holdingSnaps
+          .map((s) => s.year_month)
+          .filter((ym) => ym >= fromYearMonth),
+      ]),
+    ).sort((a, b) => a.localeCompare(b));
+
+    let runningSnapshots = freshSnapshots;
+    for (const ym of affectedMonths) {
+      const snapPayload = computeSnapshotAfterTrade({
+        holdingId,
+        yearMonth: ym,
+        existingSnapshots: runningSnapshots,
+        tradesInMonth: freshTrades.filter(
+          (t) =>
+            t.holding_id === holdingId &&
+            t.date.startsWith(ym) &&
+            t.deleted_at_ms === null,
+        ),
+      });
+      const updated = await client.snapshots.upsertHoldingSnapshot(
+        snapPayload.year_month,
+        snapPayload.holding_id,
+        snapPayload.shares,
+        snapPayload.unit_price,
+      );
+      runningSnapshots = [
+        ...runningSnapshots.filter(
+          (s) => !(s.holding_id === holdingId && s.year_month === ym),
+        ),
+        updated,
+      ];
+    }
+  };
+
   const handleLogTrade = async (payload: LogTradePayload) => {
     const client = getDbClient();
     if (payload.id) {
@@ -1038,28 +1087,9 @@ export function App() {
         notes: payload.notes,
       });
     }
-    const [freshTrades, freshSnapshots] = await Promise.all([
-      client.holdingTrades.list(),
-      client.snapshots.listHoldingSnapshots(),
-    ]);
-    const ym = payload.date.slice(0, 7);
-    const snapPayload = computeSnapshotAfterTrade({
-      holdingId: payload.holding_id,
-      yearMonth: ym,
-      existingSnapshots: freshSnapshots,
-      tradesInMonth: freshTrades.filter(
-        (t) =>
-          t.holding_id === payload.holding_id &&
-          t.date.startsWith(ym) &&
-          t.deleted_at_ms === null,
-      ),
-      overrideUnitPrice: payload.unit_price,
-    });
-    await client.snapshots.upsertHoldingSnapshot(
-      snapPayload.year_month,
-      snapPayload.holding_id,
-      snapPayload.shares,
-      snapPayload.unit_price,
+    await syncHoldingSnapshotsFromTrades(
+      payload.holding_id,
+      payload.date.slice(0, 7),
     );
   };
 
@@ -1068,27 +1098,9 @@ export function App() {
     const target = holdingTrades.find((t) => t.id === tradeId);
     await client.holdingTrades.softDelete(tradeId);
     if (target) {
-      const [freshTrades, freshSnapshots] = await Promise.all([
-        client.holdingTrades.list(),
-        client.snapshots.listHoldingSnapshots(),
-      ]);
-      const ym = target.date.slice(0, 7);
-      const snapPayload = computeSnapshotAfterTrade({
-        holdingId: target.holding_id,
-        yearMonth: ym,
-        existingSnapshots: freshSnapshots,
-        tradesInMonth: freshTrades.filter(
-          (t) =>
-            t.holding_id === target.holding_id &&
-            t.date.startsWith(ym) &&
-            t.deleted_at_ms === null,
-        ),
-      });
-      await client.snapshots.upsertHoldingSnapshot(
-        snapPayload.year_month,
-        snapPayload.holding_id,
-        snapPayload.shares,
-        snapPayload.unit_price,
+      await syncHoldingSnapshotsFromTrades(
+        target.holding_id,
+        target.date.slice(0, 7),
       );
     }
   };
