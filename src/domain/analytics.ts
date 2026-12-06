@@ -295,6 +295,41 @@ export function addMonthsToYearMonth(
   return `${String(newYear).padStart(4, '0')}-${String(newMonth).padStart(2, '0')}`;
 }
 
+export function getCurrentYearMonth(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Caps a timeline at `maxYearMonth` (defaulting to the current local month)
+ * and trims trailing completely-empty snapshot stubs (0 assets, 0 liabilities, 0 NW)
+ * when earlier non-empty snapshots exist.
+ */
+export function filterEffectiveTimeline(
+  timeline: readonly NetWorthTimelinePoint[],
+  maxYearMonth: string = getCurrentYearMonth(),
+): NetWorthTimelinePoint[] {
+  const capped = timeline.filter((pt) => pt.yearMonth <= maxYearMonth);
+  const hasAnyWealth = capped.some(
+    (pt) =>
+      pt.totalAssets !== 0 ||
+      pt.totalLiabilities !== 0 ||
+      pt.totalNetWorth !== 0,
+  );
+  if (!hasAnyWealth) return capped;
+
+  let end = capped.length;
+  while (
+    end > 1 &&
+    capped[end - 1].totalAssets === 0 &&
+    capped[end - 1].totalLiabilities === 0 &&
+    capped[end - 1].totalNetWorth === 0
+  ) {
+    end--;
+  }
+  return capped.slice(0, end);
+}
+
 export function formatYearMonthLabel(yearMonth: string): string {
   const [yStr, mStr] = yearMonth.split('-');
   const m = Number(mStr);
@@ -534,6 +569,79 @@ export function computeRunwayAndProjection(
 }
 
 export const computeRunwayAndBurn = computeRunwayAndProjection;
+
+/**
+ * Projects Net Worth 12 months forward from the latest valid timeline point
+ * using trailing average monthly savings and monthly compounding at `annualRealReturn / 12`.
+ */
+export function computeNetWorthGrowthProjection12m(
+  timeline: readonly NetWorthTimelinePoint[],
+  options?: {
+    asOfYearMonth?: string;
+    annualRealReturn?: number;
+    trailingMonths?: number;
+  },
+): RunwayProjectionPoint[] {
+  if (timeline.length === 0) return [];
+
+  const annualRealReturn = options?.annualRealReturn ?? 0.05;
+  const trailingMonths = Math.max(1, options?.trailingMonths ?? 12);
+
+  let asOfIndex = timeline.length - 1;
+  if (options?.asOfYearMonth) {
+    const idx = timeline.findIndex(
+      (p) => p.yearMonth === options.asOfYearMonth,
+    );
+    if (idx !== -1) {
+      asOfIndex = idx;
+    } else {
+      const fallbackIdx = timeline.reduce(
+        (best, p, i) => (p.yearMonth <= options.asOfYearMonth! ? i : best),
+        -1,
+      );
+      if (fallbackIdx !== -1) {
+        asOfIndex = fallbackIdx;
+      }
+    }
+  }
+
+  const asOfPoint = timeline[asOfIndex];
+  const windowSlice = timeline.slice(
+    Math.max(0, asOfIndex - trailingMonths + 1),
+    asOfIndex + 1,
+  );
+
+  const cashflowMonths = windowSlice.filter(
+    (p) => p.income > 0 || p.expenses > 0,
+  );
+  let avgMonthlySavings = 0;
+  if (cashflowMonths.length > 0) {
+    avgMonthlySavings =
+      cashflowMonths.reduce((acc, p) => acc + p.savings, 0) /
+      cashflowMonths.length;
+  } else {
+    const changes = windowSlice
+      .map((p) => p.momChange)
+      .filter((v): v is number => v !== null);
+    if (changes.length > 0) {
+      avgMonthlySavings =
+        changes.reduce((acc, v) => acc + v, 0) / changes.length;
+    }
+  }
+
+  const monthlyRate = annualRealReturn / 12;
+  let nw = asOfPoint.totalNetWorth;
+  const projection12m: RunwayProjectionPoint[] = [];
+  for (let m = 1; m <= 12; m++) {
+    nw = nw * (1 + monthlyRate) + avgMonthlySavings;
+    projection12m.push({
+      yearMonth: addMonthsToYearMonth(asOfPoint.yearMonth, m),
+      projectedNetWorth: nw,
+    });
+  }
+
+  return projection12m;
+}
 
 // ============================================================================
 // 3. Expenses Breakdown (routed through ledger.ts)
@@ -817,6 +925,38 @@ export function computeCompoundProjection(input: {
   });
 }
 
+function estimateMonthsToTarget(params: {
+  currentNw: number;
+  targetAmount: number;
+  avgMonthlyNwChange: number;
+  avgMonthlySavings: number;
+  annualRealReturn: number;
+}): number | null {
+  const {
+    currentNw,
+    targetAmount,
+    avgMonthlyNwChange,
+    avgMonthlySavings,
+    annualRealReturn,
+  } = params;
+  if (targetAmount <= 0) return null;
+  if (currentNw >= targetAmount) return 0;
+  if (avgMonthlyNwChange > 0) {
+    return Math.ceil((targetAmount - currentNw) / avgMonthlyNwChange);
+  }
+  const monthlyRate = annualRealReturn / 12;
+  if ((currentNw > 0 && monthlyRate > 0) || avgMonthlySavings > 0) {
+    let nw = currentNw;
+    for (let m = 1; m <= 1200; m++) {
+      const next = nw * (1 + monthlyRate) + avgMonthlySavings;
+      if (next >= targetAmount) return m;
+      if (next <= nw && avgMonthlySavings <= 0) return null;
+      nw = next;
+    }
+  }
+  return null;
+}
+
 function buildFireTierSummary(params: {
   tier: 'lean' | 'regular' | 'fat';
   label: string;
@@ -824,20 +964,21 @@ function buildFireTierSummary(params: {
   baseFuNumber: number;
   currentNw: number;
   avgMonthlyNwChange: number;
+  avgMonthlySavings: number;
+  annualRealReturn: number;
   baseYearMonth: string;
 }): FireTierSummary {
   const fuNumber = params.baseFuNumber * params.multiplier;
   const progressPct = fuNumber > 0 ? (params.currentNw / fuNumber) * 100 : 0;
   const remaining = Math.max(0, fuNumber - params.currentNw);
 
-  let monthsLeft: number | null = null;
-  if (fuNumber > 0) {
-    if (params.currentNw >= fuNumber) {
-      monthsLeft = 0;
-    } else if (params.avgMonthlyNwChange > 0) {
-      monthsLeft = Math.ceil(remaining / params.avgMonthlyNwChange);
-    }
-  }
+  const monthsLeft = estimateMonthsToTarget({
+    currentNw: params.currentNw,
+    targetAmount: fuNumber,
+    avgMonthlyNwChange: params.avgMonthlyNwChange,
+    avgMonthlySavings: params.avgMonthlySavings,
+    annualRealReturn: params.annualRealReturn,
+  });
 
   const fireDate =
     monthsLeft !== null
@@ -936,6 +1077,8 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     baseFuNumber: fuNumber,
     currentNw,
     avgMonthlyNwChange,
+    avgMonthlySavings,
+    annualRealReturn,
     baseYearMonth: baseYm,
   });
 
@@ -946,6 +1089,8 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     baseFuNumber: fuNumber,
     currentNw,
     avgMonthlyNwChange,
+    avgMonthlySavings,
+    annualRealReturn,
     baseYearMonth: baseYm,
   });
 
@@ -956,6 +1101,8 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     baseFuNumber: fuNumber,
     currentNw,
     avgMonthlyNwChange,
+    avgMonthlySavings,
+    annualRealReturn,
     baseYearMonth: baseYm,
   });
 
@@ -984,9 +1131,17 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     if (fuNumber > 0) {
       if (isReached) {
         projectedYearMonth = baseYm;
-      } else if (avgMonthlyNwChange > 0) {
-        const m = Math.ceil(remainingAmount / avgMonthlyNwChange);
-        projectedYearMonth = addMonthsToYearMonth(baseYm, m);
+      } else {
+        const m = estimateMonthsToTarget({
+          currentNw,
+          targetAmount,
+          avgMonthlyNwChange,
+          avgMonthlySavings,
+          annualRealReturn,
+        });
+        if (m !== null) {
+          projectedYearMonth = addMonthsToYearMonth(baseYm, m);
+        }
       }
     }
 

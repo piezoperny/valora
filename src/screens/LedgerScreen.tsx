@@ -3,6 +3,7 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  Copy,
   EyeOff,
   GitBranch,
   LayoutList,
@@ -40,6 +41,7 @@ export interface LedgerScreenProps {
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onAddTransaction: () => void;
   onEditTransaction: (tx: Transaction) => void;
+  onDuplicateTransaction?: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => Promise<void> | void;
   onManageCategories?: () => void;
   onImportCsv?: (rows: CsvImportRowInput[]) => Promise<void> | void;
@@ -83,6 +85,48 @@ interface SavedLedgerView {
 
 const LEDGER_PAGE_STEP = 100;
 
+function toLocalIso(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseIsoDateLocal(iso: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return null;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatDayHeaderLabel(iso: string): string {
+  const d = parseIsoDateLocal(iso);
+  if (!d) return iso;
+  const now = new Date();
+  const todayIso = toLocalIso(now);
+  const yest = new Date(now);
+  yest.setDate(now.getDate() - 1);
+  const yesterdayIso = toLocalIso(yest);
+
+  const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d);
+  const day = d.getDate();
+  const month = new Intl.DateTimeFormat('en-US', { month: 'short' }).format(d);
+  if (iso === todayIso) return `Today · ${weekday}, ${day} ${month}`;
+  if (iso === yesterdayIso) return `Yesterday · ${weekday}, ${day} ${month}`;
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${weekday}, ${day} ${month}`;
+  }
+  return `${weekday}, ${day} ${month} ${d.getFullYear()}`;
+}
+
+function formatDatePill(iso: string): string {
+  const d = parseIsoDateLocal(iso);
+  if (!d) return iso;
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = new Intl.DateTimeFormat('en-US', { month: 'short' }).format(d);
+  return `${day} ${month} ${d.getFullYear()}`;
+}
+
 function parseSavedViews(raw: string | undefined): SavedLedgerView[] {
   if (!raw) return [];
   try {
@@ -101,6 +145,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   searchInputRef,
   onAddTransaction,
   onEditTransaction,
+  onDuplicateTransaction,
   onDeleteTransaction,
   onManageCategories,
   onImportCsv,
@@ -391,13 +436,56 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     onSaveSetting?.('ledger_saved_views_json', JSON.stringify(updated));
   };
 
-  const toggleSelectRow = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
+
+  const handleRowSelect = (
+    tx: Transaction,
+    e: React.MouseEvent | React.ChangeEvent,
+    source: 'row' | 'checkbox',
+  ) => {
+    const mouseEvent = e as React.MouseEvent;
+    const isShift = Boolean(mouseEvent.shiftKey);
+    const isCtrlOrMeta = Boolean(mouseEvent.ctrlKey || mouseEvent.metaKey);
+
+    if (isShift) {
+      e.preventDefault?.();
+      const clickedIdx = displayedTxs.findIndex((t) => t.id === tx.id);
+      const anchorIdx = selectionAnchorId
+        ? displayedTxs.findIndex((t) => t.id === selectionAnchorId)
+        : -1;
+      const start = anchorIdx >= 0 ? Math.min(anchorIdx, clickedIdx) : clickedIdx;
+      const end = anchorIdx >= 0 ? Math.max(anchorIdx, clickedIdx) : clickedIdx;
+      if (clickedIdx >= 0) {
+        setSelectedIds((prev) => {
+          const next = isCtrlOrMeta ? new Set(prev) : new Set<string>();
+          for (let i = start; i <= end; i++) {
+            next.add(displayedTxs[i].id);
+          }
+          return next;
+        });
+        if (anchorIdx < 0) setSelectionAnchorId(tx.id);
+      }
+      return;
+    }
+
+    if (source === 'checkbox' || isCtrlOrMeta) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(tx.id)) next.delete(tx.id);
+        else next.add(tx.id);
+        return next;
+      });
+      setSelectionAnchorId(tx.id);
+      return;
+    }
+
+    // Plain row click: open Edit when nothing is selected; otherwise single-select
+    if (selectedIds.size === 0) {
+      onEditTransaction(tx);
+    } else {
+      setSelectedIds(new Set([tx.id]));
+      setSelectionAnchorId(tx.id);
+    }
   };
 
   const allVisibleSelected =
@@ -406,10 +494,68 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const toggleSelectAllVisible = () => {
     if (allVisibleSelected) {
       setSelectedIds(new Set());
+      setSelectionAnchorId(null);
     } else {
       setSelectedIds(new Set(filtered.map((t) => t.id)));
     }
   };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      const isEditable =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        Boolean(target?.isContentEditable);
+      if (isEditable) return;
+
+      if (e.key === 'Escape' && selectedIds.size > 0) {
+        setSelectedIds(new Set());
+        setSelectionAnchorId(null);
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 'a' &&
+        displayedTxs.length > 0
+      ) {
+        e.preventDefault();
+        setSelectedIds(new Set(displayedTxs.map((t) => t.id)));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedIds.size, displayedTxs]);
+
+  const groupedDisplayedTxs = useMemo(() => {
+    const displayedIdSet = new Set(displayedTxs.map((t) => t.id));
+    const leafNetByDate = new Map<string, number>();
+    for (const entry of fullLedger.leafEntries) {
+      if (!displayedIdSet.has(entry.tx.id)) continue;
+      const signed = entry.kind === 'income' ? entry.netAmount : -entry.netAmount;
+      leafNetByDate.set(
+        entry.tx.date,
+        (leafNetByDate.get(entry.tx.date) ?? 0) + signed,
+      );
+    }
+
+    const groups: { date: string; txs: Transaction[]; netTotal: number }[] = [];
+    const map = new Map<string, { date: string; txs: Transaction[]; netTotal: number }>();
+    for (const tx of displayedTxs) {
+      let grp = map.get(tx.date);
+      if (!grp) {
+        grp = {
+          date: tx.date,
+          txs: [],
+          netTotal: leafNetByDate.get(tx.date) ?? 0,
+        };
+        map.set(tx.date, grp);
+        groups.push(grp);
+      }
+      grp.txs.push(tx);
+    }
+    return groups;
+  }, [displayedTxs, fullLedger]);
 
   const handleBulkCategoryApply = async (cat: Category) => {
     if (!onBulkUpdateCategory || selectedIds.size === 0) return;
@@ -970,9 +1116,11 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                   return (
                     <tr
                       key={tx.id}
+                      onClick={(e) => handleRowSelect(tx, e, 'row')}
+                      onDoubleClick={() => onEditTransaction(tx)}
                       className={[
-                        'hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors',
-                        isSelected ? 'bg-sage-mint/[0.06]' : '',
+                        'hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer select-none',
+                        isSelected ? 'bg-sage-mint/[0.08]' : '',
                         tx.exclude_from_stats === 1 ? 'opacity-70' : '',
                       ].join(' ')}
                     >
@@ -981,12 +1129,18 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                           type="checkbox"
                           aria-label={`Select transaction ${tx.notes || tx.primary_category}`}
                           checked={isSelected}
-                          onChange={() => toggleSelectRow(tx.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRowSelect(tx, e, 'checkbox');
+                          }}
+                          onChange={() => {}}
                           className="accent-sage-mint rounded cursor-pointer"
                         />
                       </td>
-                      <td className="py-2.5 px-2.5 tabular-nums whitespace-nowrap text-ink-muted-light dark:text-ink-muted-dark">
-                        {tx.date}
+                      <td className="py-2.5 px-2.5 whitespace-nowrap">
+                        <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-ink-dark border border-black/[0.05] dark:border-white/[0.06]">
+                          {formatDatePill(tx.date)}
+                        </span>
                       </td>
                       <td className="py-2.5 px-2.5 whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5 font-medium text-ink-light dark:text-ink-dark">
@@ -1029,18 +1183,40 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                       </td>
                       <td className="py-2.5 pl-2.5 pr-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
+                          {onDuplicateTransaction && (
+                            <button
+                              type="button"
+                              title="Duplicate"
+                              aria-label={`Duplicate transaction ${tx.notes || tx.primary_category}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDuplicateTransaction(tx);
+                              }}
+                              className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-sage-mint hover:bg-sage-mint/10 transition-colors cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
+                            title="Edit"
                             aria-label={`Edit transaction ${tx.notes || tx.primary_category}`}
-                            onClick={() => onEditTransaction(tx)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditTransaction(tx);
+                            }}
                             className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
+                            title="Delete"
                             aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
-                            onClick={() => onDeleteTransaction(tx.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteTransaction(tx.id);
+                            }}
                             className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-coral hover:bg-coral/10 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1054,98 +1230,151 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             </table>
           </div>
         ) : (
-          <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-            {displayedTxs.map((tx) => {
-              const meta =
-                categoryMetaMap.exactMap.get(
-                  `${tx.primary_category}::${tx.secondary_category}`,
-                ) ?? categoryMetaMap.primaryMap.get(tx.primary_category);
-              const color = meta?.color ?? getCategoryColor(tx.primary_category);
-              const Icon = getCategoryIcon(tx.primary_category, meta?.iconKey);
-              const isSelected = selectedIds.has(tx.id);
-
-              return (
+          <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
+            {groupedDisplayedTxs.map((group) => (
+              <div key={group.date}>
+                {/* Prominent Day Group Header */}
                 <div
-                  key={tx.id}
-                  onClick={() => onEditTransaction(tx)}
-                  className={[
-                    'px-4 py-3 flex items-center justify-between gap-3 hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer',
-                    isSelected ? 'bg-sage-mint/[0.06]' : '',
-                    tx.exclude_from_stats === 1 ? 'opacity-75' : '',
-                  ].join(' ')}
+                  data-testid={`ledger-day-header-${group.date}`}
+                  className="px-4 py-2 bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-3"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select transaction ${tx.notes || tx.primary_category}`}
-                      checked={isSelected}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={() => toggleSelectRow(tx.id)}
-                      className="accent-sage-mint rounded shrink-0 cursor-pointer"
-                    />
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: `${color}1C`,
-                        color,
-                      }}
-                    >
-                      <Icon className="w-4 h-4" />
+                  <span className="text-xs font-semibold tracking-tight text-ink-light dark:text-ink-dark">
+                    {formatDayHeaderLabel(group.date)}
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px] tabular-nums">
+                    <span className="text-ink-muted-light dark:text-ink-muted-dark">
+                      {group.txs.length} {group.txs.length === 1 ? 'item' : 'items'}
                     </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-medium text-ink-light dark:text-ink-dark truncate">
-                          {tx.primary_category}
-                        </span>
-                        {tx.secondary_category && (
-                          <span
-                            className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium truncate max-w-[160px]"
-                            style={{
-                              backgroundColor: `${color}16`,
-                              color,
-                            }}
-                          >
-                            {tx.secondary_category}
-                          </span>
-                        )}
-                        {renderTxBadges(tx)}
-                      </div>
-                      <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate mt-0.5">
-                        <span className="tabular-nums">{tx.date}</span>
-                        {tx.notes ? ` · ${tx.notes}` : ''}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50">·</span>
                     {privacyMask ? (
-                      <span className="text-sm font-semibold tabular-nums">
-                        {currency}••••
-                      </span>
+                      <span className="font-semibold">{currency}••••</span>
                     ) : (
                       <TabularAmount
-                        amount={tx.amount}
+                        amount={group.netTotal}
                         currency={currency}
                         showSign
                         colorize
-                        className="text-sm font-semibold"
+                        className="font-semibold"
                       />
                     )}
-                    <button
-                      type="button"
-                      aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteTransaction(tx.id);
-                      }}
-                      className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-coral hover:bg-coral/10 transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </div>
-              );
-            })}
+
+                <div className="divide-y divide-black/[0.04] dark:divide-white/[0.05]">
+                  {group.txs.map((tx) => {
+                    const meta =
+                      categoryMetaMap.exactMap.get(
+                        `${tx.primary_category}::${tx.secondary_category}`,
+                      ) ?? categoryMetaMap.primaryMap.get(tx.primary_category);
+                    const color = meta?.color ?? getCategoryColor(tx.primary_category);
+                    const Icon = getCategoryIcon(tx.primary_category, meta?.iconKey);
+                    const isSelected = selectedIds.has(tx.id);
+
+                    return (
+                      <div
+                        key={tx.id}
+                        onClick={(e) => handleRowSelect(tx, e, 'row')}
+                        onDoubleClick={() => onEditTransaction(tx)}
+                        className={[
+                          'px-4 py-3 flex items-center justify-between gap-3 hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer select-none',
+                          isSelected ? 'bg-sage-mint/[0.08]' : '',
+                          tx.exclude_from_stats === 1 ? 'opacity-75' : '',
+                        ].join(' ')}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select transaction ${tx.notes || tx.primary_category}`}
+                            checked={isSelected}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRowSelect(tx, e, 'checkbox');
+                            }}
+                            onChange={() => {}}
+                            className="accent-sage-mint rounded shrink-0 cursor-pointer"
+                          />
+                          <span
+                            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: `${color}1C`,
+                              color,
+                            }}
+                          >
+                            <Icon className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-ink-light dark:text-ink-dark truncate">
+                                {tx.primary_category}
+                              </span>
+                              {tx.secondary_category && (
+                                <span
+                                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium truncate max-w-[160px]"
+                                  style={{
+                                    backgroundColor: `${color}16`,
+                                    color,
+                                  }}
+                                >
+                                  {tx.secondary_category}
+                                </span>
+                              )}
+                              {renderTxBadges(tx)}
+                            </div>
+                            {tx.notes ? (
+                              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate mt-0.5">
+                                {tx.notes}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {privacyMask ? (
+                            <span className="text-sm font-semibold tabular-nums mr-1">
+                              {currency}••••
+                            </span>
+                          ) : (
+                            <TabularAmount
+                              amount={tx.amount}
+                              currency={currency}
+                              showSign
+                              colorize
+                              className="text-sm font-semibold mr-1"
+                            />
+                          )}
+                          {onDuplicateTransaction && (
+                            <button
+                              type="button"
+                              title="Duplicate"
+                              aria-label={`Duplicate transaction ${tx.notes || tx.primary_category}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDuplicateTransaction(tx);
+                              }}
+                              className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-sage-mint hover:bg-sage-mint/10 transition-colors cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            title="Delete"
+                            aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteTransaction(tx.id);
+                            }}
+                            className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-coral hover:bg-coral/10 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         )}
         {visibleCount < filtered.length && (

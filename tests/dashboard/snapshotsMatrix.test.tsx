@@ -120,7 +120,7 @@ function makeMonthly(yearMonth: string): MonthlySnapshot {
 }
 
 describe('SnapshotsMatrixScreen M2b overhaul', () => {
-  it('defaults to current half-year (H1/H2) and switches between H1, H2, and Full Year', () => {
+  it('defaults to single current-month column, expands to rolling 6 months, and supports Full Year', () => {
     const acc = makeAccount('acc-1', 'Main Bank');
     render(
       <SnapshotsMatrixScreen
@@ -137,37 +137,29 @@ describe('SnapshotsMatrixScreen M2b overhaul', () => {
     );
 
     const desktopMatrix = screen.getByTestId('desktop-year-matrix');
-    const halfControl = within(desktopMatrix).getByTestId('half-view-control');
-    const expectedDefault = CURRENT_MONTH >= 7 ? 'H2 (Jul–Dec)' : 'H1 (Jan–Jun)';
-    expect(
-      within(halfControl)
-        .getByRole('tab', { name: expectedDefault })
-        .getAttribute('aria-selected'),
-    ).toBe('true');
-
-    // Switch to H1
-    fireEvent.click(within(halfControl).getByRole('tab', { name: 'H1 (Jan–Jun)' }));
     const table = within(desktopMatrix).getByRole('table');
+    // Starts with 1 month column (current month)
+    expect(within(desktopMatrix).getByTestId('snapshots-expand-6m-btn').textContent).toContain(
+      'Expand last 6 months',
+    );
+    expect(within(table).getAllByTestId(new RegExp(`^acc-cell-${acc.id}-`))).toHaveLength(1);
+
+    // Click Expand last 6 months -> 6 rolling columns
+    fireEvent.click(within(desktopMatrix).getByTestId('snapshots-expand-6m-btn'));
+    expect(within(desktopMatrix).getByTestId('snapshots-expand-6m-btn').textContent).toContain(
+      'Collapse to current month',
+    );
+    expect(within(table).getAllByTestId(new RegExp(`^acc-cell-${acc.id}-`))).toHaveLength(6);
+
+    // Switch to Full Year: Jan..Dec (plus prior Dec = 13 columns)
+    fireEvent.click(within(desktopMatrix).getByTestId('snapshots-full-year-btn'));
     expect(within(table).getByText('Jan')).toBeTruthy();
-    expect(within(table).queryByText('Jul')).toBeNull();
-
-    // Switch to H2: Jun prior column + Jul..Dec
-    fireEvent.click(within(halfControl).getByRole('tab', { name: 'H2 (Jul–Dec)' }));
-    expect(within(table).getByText('Jun')).toBeTruthy();
-    expect(within(table).getByText('Dec')).toBeTruthy();
-    expect(within(table).queryByText('Jan')).toBeNull();
-
-    // Switch to Full Year: Jan..Dec
-    fireEvent.click(within(halfControl).getByRole('tab', { name: 'Full Year' }));
-    expect(within(table).getByText('Jan')).toBeTruthy();
     expect(within(table).getByText('Dec')).toBeTruthy();
 
-    // Switching to a past year auto-selects FULL
+    // Switching to a past year auto-selects FULL_YEAR
     fireEvent.click(within(desktopMatrix).getByRole('button', { name: String(CURRENT_YEAR - 1) }));
     expect(
-      within(halfControl)
-        .getByRole('tab', { name: 'Full Year' })
-        .getAttribute('aria-selected'),
+      within(desktopMatrix).getByTestId('snapshots-full-year-btn').getAttribute('aria-pressed'),
     ).toBe('true');
   });
 
@@ -192,6 +184,9 @@ describe('SnapshotsMatrixScreen M2b overhaul', () => {
         onAddEtf={vi.fn()}
       />,
     );
+
+    // Expand to Full Year so both existingYm and emptyYm are visible
+    fireEvent.click(screen.getByTestId('snapshots-full-year-btn'));
 
     // Click empty + cell: input is '' with placeholder="0", blurring does NOT save
     const emptyCell = screen.getByTestId(`acc-cell-${acc.id}-${emptyYm}`);
@@ -293,6 +288,9 @@ describe('SnapshotsMatrixScreen M2b overhaul', () => {
     const mobileSection = screen.getByTestId('mobile-monthly-checkin');
     expect(within(mobileSection).getByText('Auto from Portfolio trades')).toBeTruthy();
 
+    // Expand to Full Year so targetYm is visible in the desktop matrix
+    fireEvent.click(screen.getByTestId('snapshots-full-year-btn'));
+
     // Desktop holding cell modal shows trade-derived shares (15) as disabled and allows editing Unit Price
     const cell = screen.getByTestId(`holding-cell-${holding.id}-${targetYm}`);
     fireEvent.click(cell);
@@ -309,5 +307,30 @@ describe('SnapshotsMatrixScreen M2b overhaul', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save Position' }));
 
     expect(onSaveEtfSnapshot).toHaveBeenCalledWith(targetYm, holding.id, 15, 120, 1800);
+  });
+
+  it('rounds floating-point noise in auto-computed ETF shares cleanly', () => {
+    const holding = makeHolding('etf-swrd', 'SWRD');
+    const trade = makeTrade('tr-fp', holding.id, `${CURRENT_YEAR}-01-10`, 'buy', 35.23080999999999, 46.92);
+
+    render(
+      <SnapshotsMatrixScreen
+        accounts={[]}
+        holdings={[holding]}
+        monthlySnapshots={[makeMonthly(CURRENT_YM)]}
+        accountSnapshots={[]}
+        holdingSnapshots={[makeHoldingSnap(CURRENT_YM, holding.id, 35.23080999999999, 46.92)]}
+        holdingTrades={[trade]}
+        transactions={[]}
+        onSaveAccountSnapshot={vi.fn()}
+        onSaveEtfSnapshot={vi.fn()}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+      />,
+    );
+
+    const mobileSection = screen.getByTestId('mobile-monthly-checkin');
+    const shareInput = within(mobileSection).getByDisplayValue('35.23081') as HTMLInputElement;
+    expect(shareInput.disabled).toBe(true);
   });
 });

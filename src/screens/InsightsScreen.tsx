@@ -20,7 +20,9 @@ import {
   computeExpensesBreakdown,
   computeFireMetrics,
   computeRunwayAndProjection,
+  filterEffectiveTimeline,
   formatYearMonthLabel,
+  getCurrentYearMonth,
   parseAnalyticsSettings,
 } from '../domain/analytics';
 import {
@@ -169,12 +171,15 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
 
   const timeline = useMemo(
     () =>
-      buildNetWorthTimeline(monthlySnapshots, activeTxs, {
-        accounts,
-        holdings,
-        accountSnapshots,
-        holdingSnapshots: resolvedHoldingSnapshots,
-      }),
+      filterEffectiveTimeline(
+        buildNetWorthTimeline(monthlySnapshots, activeTxs, {
+          accounts,
+          holdings,
+          accountSnapshots,
+          holdingSnapshots: resolvedHoldingSnapshots,
+        }),
+        getCurrentYearMonth(),
+      ),
     [
       monthlySnapshots,
       activeTxs,

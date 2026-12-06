@@ -6,7 +6,9 @@ import {
   computeCompoundProjection,
   computeExpensesBreakdown,
   computeFireMetrics,
+  computeNetWorthGrowthProjection12m,
   computeRunwayAndProjection,
+  filterEffectiveTimeline,
   parseAnalyticsSettings,
   type WealthTimelineInputs,
 } from '../../src/domain/analytics';
@@ -594,5 +596,39 @@ describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
     const runway = computeRunwayAndProjection(timeline);
     expect(runway.asOfYearMonth).toBe('2026-02');
     expect(runway.currentNetWorth).toBe(-4000);
+  });
+
+  it('filterEffectiveTimeline caps future empty snapshots and computeNetWorthGrowthProjection12m projects growth', () => {
+    const snapshots = [
+      makeSnapshot('2026-10', { override_income: 3000, override_expenses: 1500 }),
+      makeSnapshot('2026-11', { override_income: 3000, override_expenses: 1500 }),
+      makeSnapshot('2027-03'), // future empty snapshot stub
+    ];
+    const wealth = buildSimpleWealth([
+      { ym: '2026-10', liquidity: 30000 },
+      { ym: '2026-11', liquidity: 32913 },
+    ]);
+    const raw = buildNetWorthTimeline(snapshots, [], wealth);
+    const effective = filterEffectiveTimeline(raw, '2026-12');
+
+    expect(effective.map((p) => p.yearMonth)).toEqual(['2026-10', '2026-11']);
+    expect(effective[effective.length - 1].totalNetWorth).toBe(32913);
+
+    const proj = computeNetWorthGrowthProjection12m(effective);
+    expect(proj).toHaveLength(12);
+    expect(proj[0].yearMonth).toBe('2026-12');
+    expect(proj[0].projectedNetWorth).toBeGreaterThan(32913);
+    expect(proj[11].projectedNetWorth).toBeGreaterThan(proj[0].projectedNetWorth);
+
+    // FIRE still projects when avgMonthlyNwChange <= 0 using compound growth
+    const fire = computeFireMetrics({
+      currentNw: 32913,
+      monthlyTarget: 1400,
+      desiredWr: 0.03,
+      avgMonthlySavings: 1000,
+      annualRealReturn: 0.05,
+    });
+    expect(fire.monthsLeft).not.toBeNull();
+    expect(fire.monthsLeft!).toBeGreaterThan(0);
   });
 });

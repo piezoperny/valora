@@ -79,8 +79,13 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       return filtered.length > 0 ? filtered : timeline.slice(-12);
     }
     if (period.mode === 'month') {
-      const idx = timeline.findIndex((p) => p.yearMonth === period.yearMonth);
-      const end = idx >= 0 ? idx + 1 : timeline.length;
+      let end = -1;
+      for (let i = 0; i < timeline.length; i++) {
+        if (timeline[i].yearMonth <= period.yearMonth) {
+          end = i + 1;
+        }
+      }
+      if (end === -1) end = timeline.length;
       return timeline.slice(Math.max(0, end - 12), end);
     }
     return timeline;
@@ -325,6 +330,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             <button
               type="button"
               onClick={() => setShowProjection((v) => !v)}
+              title="12-month projected Net Worth (trailing savings + 5% real return)"
               className={[
                 'text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer',
                 showProjection

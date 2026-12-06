@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Columns3,
   Copy,
   Pencil,
   Plus,
@@ -35,7 +36,6 @@ import {
   Card,
   FilterChip,
   PillBadge,
-  SegmentedControl,
   TabularAmount,
 } from '../components/ui';
 import {
@@ -90,13 +90,7 @@ export interface SnapshotsMatrixScreenProps {
   ) => Promise<void> | void;
 }
 
-type HalfView = 'H1' | 'H2' | 'FULL';
-
-const HALF_VIEW_OPTIONS: readonly { value: HalfView; label: string }[] = [
-  { value: 'H1', label: 'H1 (Jan–Jun)' },
-  { value: 'H2', label: 'H2 (Jul–Dec)' },
-  { value: 'FULL', label: 'Full Year' },
-];
+type MatrixViewMode = 'CURRENT_1M' | 'ROLLING_6M' | 'FULL_YEAR';
 
 const MONTH_LABELS = [
   'Jan',
@@ -119,6 +113,11 @@ const OTHER_ASSET_GROUPS = new Set(['real_estate', 'vehicle', 'venture', 'pensio
 function getCurrentYearMonth(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatShareQty(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  return String(Number(n.toFixed(6)));
 }
 
 function isLiabilityAccount(acc: Account): boolean {
@@ -179,14 +178,10 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   }, [monthlySnapshots, currentYear]);
 
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
-  const [halfView, setHalfView] = useState<HalfView>(
-    currentMonth >= 7 ? 'H2' : 'H1',
-  );
+  const [matrixView, setMatrixView] = useState<MatrixViewMode>('CURRENT_1M');
   const handleYearChange = (yr: number) => {
     setSelectedYear(yr);
-    setHalfView(
-      yr === currentYear ? (currentMonth >= 7 ? 'H2' : 'H1') : 'FULL',
-    );
+    setMatrixView(yr === currentYear ? 'CURRENT_1M' : 'FULL_YEAR');
   };
 
   const [addAccountOpen, setAddAccountOpen] = useState(false);
@@ -466,29 +461,42 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     return map;
   }, [resolvedHoldingSnapshots]);
 
-  // Columns for selectedYear: H1 (Prior Dec + Jan..Jun), H2 (Jun + Jul..Dec), or FULL (Prior Dec + Jan..Dec)
+  // Columns for matrixView: CURRENT_1M (single current month), ROLLING_6M (last 6 months across year boundaries), or FULL_YEAR (Prior Dec + Jan..Dec)
   const yearColumns = useMemo(() => {
-    const priorDec = `${selectedYear - 1}-12`;
-    if (halfView === 'H2') {
-      const cols: { key: string; label: string; isPrior: boolean }[] = [
-        { key: `${selectedYear}-06`, label: 'Jun', isPrior: true },
-      ];
-      for (let m = 7; m <= 12; m++) {
-        const mm = String(m).padStart(2, '0');
-        cols.push({
-          key: `${selectedYear}-${mm}`,
-          label: MONTH_LABELS[m - 1],
+    if (matrixView === 'CURRENT_1M') {
+      return [
+        {
+          key: currentYm,
+          label: `${MONTH_LABELS[currentMonth - 1]} ${String(currentYear).slice(2)}`,
           isPrior: false,
+        },
+      ];
+    }
+
+    if (matrixView === 'ROLLING_6M') {
+      const cols: { key: string; label: string; isPrior: boolean }[] = [];
+      for (let offset = -5; offset <= 0; offset++) {
+        const ym = addMonthsToYearMonth(currentYm, offset);
+        const y = Number(ym.slice(0, 4));
+        const m = Number(ym.slice(5, 7));
+        const label =
+          y !== currentYear
+            ? `${MONTH_LABELS[m - 1]} ${String(y).slice(2)}`
+            : MONTH_LABELS[m - 1];
+        cols.push({
+          key: ym,
+          label,
+          isPrior: offset < 0 && y !== currentYear,
         });
       }
       return cols;
     }
 
-    const endMonth = halfView === 'H1' ? 6 : 12;
+    const priorDec = `${selectedYear - 1}-12`;
     const cols: { key: string; label: string; isPrior: boolean }[] = [
       { key: priorDec, label: `Dec ${String(selectedYear - 1).slice(2)}`, isPrior: true },
     ];
-    for (let m = 1; m <= endMonth; m++) {
+    for (let m = 1; m <= 12; m++) {
       const mm = String(m).padStart(2, '0');
       cols.push({
         key: `${selectedYear}-${mm}`,
@@ -497,7 +505,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       });
     }
     return cols;
-  }, [selectedYear, halfView]);
+  }, [selectedYear, matrixView, currentYm, currentMonth, currentYear]);
 
   // Pre-fill mobile drafts when mobileMonth or snapshots change
   useEffect(() => {
@@ -529,7 +537,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             : 0;
       const price = curr ? curr.unit_price : prev ? prev.unit_price : 0;
       nextEtf[h.id] = {
-        shares: String(shares),
+        shares: formatShareQty(shares),
         unitPrice: String(price),
       };
     }
@@ -569,7 +577,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
           ? prev.shares
           : 0;
       nextEtf[h.id] = {
-        shares: String(shares),
+        shares: formatShareQty(shares),
         unitPrice: String(prev ? prev.unit_price : 0),
       };
     }
@@ -688,8 +696,10 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     await onSaveEtfSnapshot(yearMonth, holding.id, sh, pr, sh * pr);
   };
 
-  // Helper to compute Avg across the displayed months of selectedYear
-  const monthKeysOnly = yearColumns.slice(1).map((c) => c.key);
+  // Helper to compute Avg across the displayed months
+  const monthKeysOnly = yearColumns
+    .filter((c) => matrixView !== 'FULL_YEAR' || !c.isPrior)
+    .map((c) => c.key);
 
   const avgForMetric = (
     getter: (p: NetWorthTimelinePoint) => number | null,
@@ -881,7 +891,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   setEditingEtfCell({
                     yearMonth: col.key,
                     holding: h,
-                    shares: String(effectiveShares),
+                    shares: formatShareQty(effectiveShares),
                     unitPrice: String(snap?.unit_price ?? 0),
                   })
                 }
@@ -1022,13 +1032,44 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
               />
             </div>
 
-            <div data-testid="half-view-control">
-              <SegmentedControl<HalfView>
-                options={HALF_VIEW_OPTIONS}
-                value={halfView}
-                onChange={setHalfView}
-                size="sm"
-                ariaLabel="Matrix half-year view"
+            <div className="flex items-center gap-1.5" data-testid="matrix-view-control">
+              {selectedYear === currentYear && (
+                <button
+                  type="button"
+                  data-testid="snapshots-expand-6m-btn"
+                  onClick={() =>
+                    setMatrixView((prev) =>
+                      prev === 'ROLLING_6M' ? 'CURRENT_1M' : 'ROLLING_6M',
+                    )
+                  }
+                  className={[
+                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium border transition-all duration-200 cursor-pointer',
+                    matrixView === 'ROLLING_6M'
+                      ? 'bg-sage-mint/15 border-sage-mint/40 text-sage-mint'
+                      : 'bg-surface-light dark:bg-surface-dark border-black/[0.08] dark:border-white/[0.1] text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark',
+                  ].join(' ')}
+                >
+                  <Columns3 className="w-3.5 h-3.5" />
+                  <span>
+                    {matrixView === 'ROLLING_6M'
+                      ? 'Collapse to current month'
+                      : 'Expand last 6 months'}
+                  </span>
+                </button>
+              )}
+              <FilterChip
+                data-testid="snapshots-full-year-btn"
+                label="Full Year"
+                selected={matrixView === 'FULL_YEAR'}
+                onClick={() =>
+                  setMatrixView((prev) =>
+                    prev === 'FULL_YEAR'
+                      ? selectedYear === currentYear
+                        ? 'CURRENT_1M'
+                        : 'FULL_YEAR'
+                      : 'FULL_YEAR',
+                  )
+                }
               />
             </div>
 
@@ -1768,11 +1809,11 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                                   : 'bg-surface-light dark:bg-surface-dark',
                               ].join(' ')}
                             />
-                            {isTradeTracked && (
-                              <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
-                                Auto from Portfolio trades
-                              </span>
-                            )}
+                            <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
+                              {isTradeTracked
+                                ? 'Auto from Portfolio trades'
+                                : 'Manual shares (no Portfolio trades)'}
+                            </span>
                           </div>
                           <div>
                             <label className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mb-0.5">

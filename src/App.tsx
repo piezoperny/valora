@@ -244,6 +244,7 @@ export function App() {
   // Quick-Add / Edit Transaction & Onboarding / Category Modals
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [txModalMode, setTxModalMode] = useState<'create' | 'edit' | 'duplicate'>('create');
   const [manageCategoriesOpen, setManageCategoriesOpen] = useState(false);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [addEtfOpen, setAddEtfOpen] = useState(false);
@@ -1367,10 +1368,17 @@ export function App() {
                 privacyMask={privacyMask}
                 searchInputRef={ledgerSearchRef}
                 onAddTransaction={() => {
+                  setTxModalMode('create');
                   setEditingTx(null);
                   setQuickAddOpen(true);
                 }}
                 onEditTransaction={(tx) => {
+                  setTxModalMode('edit');
+                  setEditingTx(tx);
+                  setQuickAddOpen(true);
+                }}
+                onDuplicateTransaction={(tx) => {
+                  setTxModalMode('duplicate');
                   setEditingTx(tx);
                   setQuickAddOpen(true);
                 }}
@@ -1509,14 +1517,20 @@ export function App() {
         onClose={() => {
           setQuickAddOpen(false);
           setEditingTx(null);
+          setTxModalMode('create');
         }}
         categories={categories}
         transactions={transactions}
         currency={currency}
         initialTransaction={editingTx}
         initialSplits={editingSplits}
+        mode={txModalMode}
         onSubmit={handleSubmitTransaction}
         onDelete={handleDeleteTransaction}
+        onDuplicate={(tx) => {
+          setTxModalMode('duplicate');
+          setEditingTx(tx);
+        }}
         onCreateCategory={handleCreateCategory}
       />
 

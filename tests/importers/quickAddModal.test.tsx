@@ -105,4 +105,88 @@ describe('QuickAddTransactionModal', () => {
     expect(updatedSelects[0].value).toBe('cat-inc-1');
     expect(updatedSelects[1].value).toBe('cat-inc-2');
   });
+
+  it('evaluates smart + expressions (e.g. 1.7+2) and shows live preview', () => {
+    const onSubmit = vi.fn();
+    render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={CATEGORIES}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const input = screen.getByTestId('tx-amount-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '1.7+2' } });
+
+    expect(screen.getByTestId('tx-amount-expr-preview').textContent).toContain('3.70');
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].amount).toBe(-3.7);
+  });
+
+  it('splits expense amongst X people and appends split note suffix', () => {
+    const onSubmit = vi.fn();
+    render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={CATEGORIES}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const input = screen.getByTestId('tx-amount-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '90' } });
+
+    fireEvent.click(screen.getByTestId('tx-split-people-toggle'));
+    fireEvent.click(screen.getByRole('button', { name: '3' }));
+
+    expect(screen.getByTestId('tx-split-people-preview').textContent).toContain('30.00');
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].amount).toBe(-30);
+    expect(onSubmit.mock.calls[0][0].notes).toContain('(split 1/3 of €90.00)');
+  });
+
+  it('pre-fills duplicate mode with Today date and submits without id', () => {
+    const onSubmit = vi.fn();
+    render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={CATEGORIES}
+        mode="duplicate"
+        initialTransaction={{
+          id: 'tx-orig-1',
+          date: '2026-01-15',
+          type: 'withdrawal',
+          amount: -45.5,
+          category_id: 'cat-exp-1',
+          primary_category: 'Food',
+          secondary_category: 'Groceries',
+          notes: 'Weekly shop',
+          parent_tx_id: null,
+          refund_of_tx_id: null,
+          exclude_from_stats: 0,
+          created_at_ms: 1000,
+          updated_at_ms: 1000,
+          deleted_at_ms: null,
+        }}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByText('Duplicate Transaction')).toBeTruthy();
+    const dateInput = screen.getByTestId('tx-date-input') as HTMLInputElement;
+    expect(dateInput.value).not.toBe('2026-01-15');
+
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].id).toBeUndefined();
+    expect(onSubmit.mock.calls[0][0].amount).toBe(-45.5);
+  });
 });

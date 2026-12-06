@@ -9,8 +9,10 @@ import {
   addMonthsToYearMonth,
   buildNetWorthTimeline,
   computeFireMetrics,
-  computeRunwayAndProjection,
+  computeNetWorthGrowthProjection12m,
+  filterEffectiveTimeline,
   formatYearMonthLabel,
+  getCurrentYearMonth,
   parseAnalyticsSettings,
 } from '../domain/analytics';
 import type {
@@ -98,14 +100,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   );
   const currency = parsedSettings.currencySymbol;
 
-  const defaultYm = useMemo(() => {
-    const active = monthlySnapshots
-      .filter((s) => s.deleted_at_ms === null)
-      .map((s) => s.year_month)
-      .sort();
-    if (active.length > 0) return active[active.length - 1];
-    return new Date().toISOString().slice(0, 7);
-  }, [monthlySnapshots]);
+  const currentYm = getCurrentYearMonth();
+  const defaultYm = currentYm;
 
   const [period, setPeriod] = useState<DashboardPeriod>(() => ({
     mode: 'month',
@@ -130,12 +126,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   const timeline = useMemo(() => {
-    return buildNetWorthTimeline(monthlySnapshots, transactions, {
+    const raw = buildNetWorthTimeline(monthlySnapshots, transactions, {
       accounts,
       holdings,
       accountSnapshots,
       holdingSnapshots,
     });
+    return filterEffectiveTimeline(raw, currentYm);
   }, [
     monthlySnapshots,
     transactions,
@@ -143,14 +140,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     holdings,
     accountSnapshots,
     holdingSnapshots,
+    currentYm,
   ]);
 
-  const runway = useMemo(
-    () =>
-      computeRunwayAndProjection(timeline, {
-        burnWindowMonths: parsedSettings.runwayBurnWindowMonths,
-      }),
-    [timeline, parsedSettings.runwayBurnWindowMonths],
+  const projection12m = useMemo(
+    () => computeNetWorthGrowthProjection12m(timeline),
+    [timeline],
   );
 
   const latestPoint = timeline.length > 0 ? timeline[timeline.length - 1] : null;
@@ -206,7 +201,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         return (
           <BalanceTrendWidget
             timeline={timeline}
-            projection12m={runway.projection12m}
+            projection12m={projection12m}
             accounts={accounts}
             holdings={holdings}
             accountSnapshots={accountSnapshots}

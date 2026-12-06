@@ -170,4 +170,49 @@ describe('CategoriesWatchlistWidget M3a', () => {
       }),
     );
   });
+
+  it('renders Day Group Headers, supports Duplicate, and Windows-style Ctrl/Shift selection + Esc', () => {
+    const txs = [
+      makeTx(1, { date: '2026-12-06', amount: -12.5, notes: 'Coffee' }),
+      makeTx(2, { date: '2026-12-06', amount: -25.0, notes: 'Lunch' }),
+      makeTx(3, { date: '2026-12-05', amount: -60.0, notes: 'Supermarket' }),
+    ];
+    const onDuplicateTransaction = vi.fn();
+    const onEditTransaction = vi.fn();
+
+    render(
+      <LedgerScreen
+        transactions={txs}
+        categories={[]}
+        onAddTransaction={vi.fn()}
+        onEditTransaction={onEditTransaction}
+        onDuplicateTransaction={onDuplicateTransaction}
+        onDeleteTransaction={vi.fn()}
+      />,
+    );
+
+    // Day group headers rendered
+    expect(screen.getByTestId('ledger-day-header-2026-12-06')).toBeTruthy();
+    expect(screen.getByTestId('ledger-day-header-2026-12-05')).toBeTruthy();
+
+    // Duplicate button triggers onDuplicateTransaction (tx-2 is first due to higher created_at_ms)
+    const dupButtons = screen.getAllByRole('button', { name: /duplicate transaction/i });
+    fireEvent.click(dupButtons[0]);
+    expect(onDuplicateTransaction).toHaveBeenCalledTimes(1);
+    expect(onDuplicateTransaction.mock.calls[0][0].id).toBe('tx-2');
+
+    // Ctrl+click selects first row without opening Edit
+    const lunchRow = screen.getByText('Lunch').closest('div[class*="px-4 py-3"]')!;
+    const supermarketRow = screen.getByText('Supermarket').closest('div[class*="px-4 py-3"]')!;
+    fireEvent.click(lunchRow, { ctrlKey: true });
+    expect(onEditTransaction).not.toHaveBeenCalled();
+
+    // Shift+click on row 3 selects range (all 3 items)
+    fireEvent.click(supermarketRow, { shiftKey: true });
+    expect(screen.getByText('3 selected')).toBeTruthy();
+
+    // Escape clears selection
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByText('3 selected')).toBeNull();
+  });
 });

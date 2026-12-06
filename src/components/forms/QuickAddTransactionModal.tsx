@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Delete, Link2, Plus, Split, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Delete, Link2, Plus, Split, Trash2, Users } from 'lucide-react';
 import type { CreateCategoryInput } from '../../db/repositories';
+import { evaluateAmountExpression } from '../../domain/amountExpression';
 import type { Category, Transaction, TransactionType } from '../../types/models';
 import { BottomSheetOrModal, FilterChip, PillBadge, SegmentedControl, TabularAmount } from '../ui';
 import {
@@ -40,8 +41,10 @@ export interface QuickAddTransactionModalProps {
   currency?: string;
   initialTransaction?: Transaction | null;
   initialSplits?: readonly Transaction[];
+  mode?: 'create' | 'edit' | 'duplicate';
   onSubmit: (payload: QuickAddTransactionPayload) => Promise<void> | void;
   onDelete?: (id: string) => Promise<void> | void;
+  onDuplicate?: (tx: Transaction) => void;
   onCreateCategory?: (input: CreateCategoryInput) => Promise<Category | void>;
 }
 
@@ -74,6 +77,7 @@ const NUMPAD_KEYS = [
   '9',
   '.',
   '0',
+  '+',
   'BACK',
 ] as const;
 
@@ -88,11 +92,16 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   currency = '€',
   initialTransaction = null,
   initialSplits = EMPTY_SPLITS,
+  mode,
   onSubmit,
   onDelete,
+  onDuplicate,
   onCreateCategory,
 }) => {
-  const isEditing = Boolean(initialTransaction);
+  const resolvedMode: 'create' | 'edit' | 'duplicate' =
+    mode ?? (initialTransaction ? 'edit' : 'create');
+  const isEditing = Boolean(initialTransaction) && resolvedMode === 'edit';
+  const isDuplicating = Boolean(initialTransaction) && resolvedMode === 'duplicate';
 
   const [txType, setTxType] = useState<'withdrawal' | 'deposit'>('withdrawal');
   const [amountStr, setAmountStr] = useState<string>('');
@@ -103,6 +112,8 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   const [showNumpad, setShowNumpad] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [splitPeopleEnabled, setSplitPeopleEnabled] = useState<boolean>(false);
+  const [splitPeopleCount, setSplitPeopleCount] = useState<number>(2);
 
   // v2 advanced options (collapsible, leaving 2-tap top flow untouched)
   const [splitOpen, setSplitOpen] = useState<boolean>(false);
@@ -191,6 +202,8 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     setNewSubName('');
     setInlineCatError(null);
     setRefundSearch('');
+    setSplitPeopleEnabled(false);
+    setSplitPeopleCount(2);
 
     if (initialTransaction) {
       const inferredBaseType: 'withdrawal' | 'deposit' =
@@ -199,13 +212,13 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           : 'withdrawal';
       setTxType(inferredBaseType);
       setAmountStr(String(Math.abs(initialTransaction.amount)));
-      setDate(initialTransaction.date);
+      setDate(isDuplicating ? getTodayIso() : initialTransaction.date);
       setPrimaryCategory(initialTransaction.primary_category);
       setSecondaryCategory(initialTransaction.secondary_category);
       setNotes(initialTransaction.notes);
       setShowNumpad(false);
-      setRefundOfTxId(initialTransaction.refund_of_tx_id ?? null);
-      setRefundOpen(Boolean(initialTransaction.refund_of_tx_id));
+      setRefundOfTxId(isDuplicating ? null : (initialTransaction.refund_of_tx_id ?? null));
+      setRefundOpen(isDuplicating ? false : Boolean(initialTransaction.refund_of_tx_id));
       setExcludeFromStats(initialTransaction.exclude_from_stats === 1);
 
       if (initialTransaction.type === 'split_parent' && initialSplits.length > 0) {
@@ -236,7 +249,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       setRefundOfTxId(null);
       setExcludeFromStats(false);
     }
-  }, [open, initialTransaction, initialSplits]);
+  }, [open, initialTransaction, initialSplits, isDuplicating]);
 
   // Ensure valid default primary/secondary when type switches or categories load
   useEffect(() => {
@@ -374,22 +387,50 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       setAmountStr((prev) => prev.slice(0, -1));
       return;
     }
+    if (key === '+') {
+      setAmountStr((prev) => {
+        if (!prev || /[+\-*/]$/.test(prev)) return prev;
+        return `${prev}+`;
+      });
+      return;
+    }
     if (key === '.') {
       setAmountStr((prev) => {
-        if (prev.includes('.')) return prev;
-        return prev === '' ? '0.' : `${prev}.`;
+        const lastSegment = prev.split(/[+\-*/]/).pop() ?? '';
+        if (lastSegment.includes('.')) return prev;
+        return lastSegment === '' ? `${prev}0.` : `${prev}.`;
       });
       return;
     }
     setAmountStr((prev) => {
       if (prev === '0') return key;
-      const dotIdx = prev.indexOf('.');
-      if (dotIdx !== -1 && prev.length - dotIdx > 2) return prev;
+      const lastSegment = prev.split(/[+\-*/]/).pop() ?? '';
+      const dotIdx = lastSegment.indexOf('.');
+      if (dotIdx !== -1 && lastSegment.length - dotIdx > 2) return prev;
       return `${prev}${key}`;
     });
   };
 
-  const totalAmountAbs = Number.parseFloat(amountStr.replace(',', '.')) || 0;
+  const exprResult = useMemo(
+    () => evaluateAmountExpression(amountStr),
+    [amountStr],
+  );
+  const baseAmountAbs = exprResult.value ?? 0;
+  const effectivePeopleCount =
+    splitPeopleEnabled && txType === 'withdrawal'
+      ? Math.max(2, Math.round(splitPeopleCount) || 2)
+      : 1;
+  const totalAmountAbs =
+    effectivePeopleCount > 1
+      ? Math.round((baseAmountAbs / effectivePeopleCount) * 100) / 100
+      : baseAmountAbs;
+
+  const commitExpressionIfValid = () => {
+    if (exprResult.isExpression && exprResult.value !== null && exprResult.value > 0) {
+      setAmountStr(exprResult.value.toFixed(2).replace(/\.00$/, ''));
+    }
+  };
+
   const splitSumAbs = splitLines.reduce(
     (sum, line) => sum + (Number.parseFloat(line.amountStr.replace(',', '.')) || 0),
     0,
@@ -425,8 +466,13 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const parsed = Number.parseFloat(amountStr.replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed <= 0) {
+    const evaluated = evaluateAmountExpression(amountStr);
+    if (evaluated.error) {
+      setErrorMsg(evaluated.error);
+      return;
+    }
+    const baseParsed = evaluated.value;
+    if (baseParsed === null || !Number.isFinite(baseParsed) || baseParsed <= 0) {
       setErrorMsg('Enter an amount greater than 0.');
       return;
     }
@@ -435,8 +481,30 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       return;
     }
 
+    const parsed =
+      effectivePeopleCount > 1
+        ? Math.round((baseParsed / effectivePeopleCount) * 100) / 100
+        : baseParsed;
+    if (parsed <= 0) {
+      setErrorMsg('Split amount must be greater than 0.');
+      return;
+    }
+
+    const splitSuffix =
+      effectivePeopleCount > 1
+        ? `(split 1/${effectivePeopleCount} of ${currency}${baseParsed.toFixed(2)})`
+        : '';
+    const trimmedNotes = notes.trim();
+    const finalNotes =
+      splitSuffix && !trimmedNotes.includes(splitSuffix)
+        ? trimmedNotes
+          ? `${trimmedNotes} ${splitSuffix}`
+          : splitSuffix
+        : trimmedNotes;
+
     const sign = txType === 'withdrawal' ? -1 : 1;
     const signedAmount = sign * Math.abs(parsed);
+    const submitId = isEditing ? initialTransaction?.id : undefined;
 
     if (splitOpen) {
       if (splitLines.length < 2) {
@@ -470,14 +538,14 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       try {
         setSubmitting(true);
         await onSubmit({
-          id: initialTransaction?.id,
+          id: submitId,
           date,
           type: 'split_parent',
           amount: signedAmount,
           category_id: null,
           primary_category: 'Split',
           secondary_category: `${parsedSplits.length} items`,
-          notes: notes.trim(),
+          notes: finalNotes,
           refund_of_tx_id: null,
           exclude_from_stats: excludeFromStats ? 1 : 0,
           splits: parsedSplits,
@@ -502,14 +570,14 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     try {
       setSubmitting(true);
       await onSubmit({
-        id: initialTransaction?.id,
+        id: submitId,
         date,
         type: txType,
         amount: signedAmount,
         category_id: matchedCat?.id ?? null,
         primary_category: chosenPrimary,
         secondary_category: secondaryCategory,
-        notes: notes.trim(),
+        notes: finalNotes,
         refund_of_tx_id: txType === 'deposit' ? refundOfTxId : null,
         exclude_from_stats: excludeFromStats ? 1 : 0,
       });
@@ -538,7 +606,13 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     <BottomSheetOrModal
       open={open}
       onClose={onClose}
-      title={isEditing ? 'Edit Transaction' : 'Quick Add Transaction'}
+      title={
+        isEditing
+          ? 'Edit Transaction'
+          : isDuplicating
+            ? 'Duplicate Transaction'
+            : 'Quick Add Transaction'
+      }
       subtitle={
         txType === 'withdrawal'
           ? 'Log an expense or purchase'
@@ -591,13 +665,33 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
             >
               Amount
             </label>
-            <button
-              type="button"
-              onClick={() => setShowNumpad((v) => !v)}
-              className="text-[11px] font-semibold text-sage-mint hover:underline cursor-pointer"
-            >
-              {showNumpad ? 'Hide Numpad' : 'Show Numpad'}
-            </button>
+            <div className="flex items-center gap-2.5">
+              {txType === 'withdrawal' && (
+                <button
+                  type="button"
+                  data-testid="tx-split-people-toggle"
+                  onClick={() => setSplitPeopleEnabled((v) => !v)}
+                  className={[
+                    'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer border',
+                    splitPeopleEnabled
+                      ? 'bg-coral text-white border-coral'
+                      : 'bg-surface-light/80 dark:bg-surface-dark/80 text-ink-muted-light dark:text-ink-muted-dark border-black/[0.08] dark:border-white/[0.1] hover:text-ink-light dark:hover:text-ink-dark',
+                  ].join(' ')}
+                >
+                  <Users className="w-3 h-3" />
+                  <span>
+                    {splitPeopleEnabled ? `Split ÷ ${effectivePeopleCount}` : 'Split ÷ people'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowNumpad((v) => !v)}
+                className="text-[11px] font-semibold text-sage-mint hover:underline cursor-pointer"
+              >
+                {showNumpad ? 'Hide Numpad' : 'Show Numpad'}
+              </button>
+            </div>
           </div>
           <div className="flex items-baseline gap-1.5 flex-nowrap">
             <span
@@ -613,19 +707,102 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
               id="tx-amount-input"
               data-testid="tx-amount-input"
               type="text"
-              inputMode="decimal"
+              inputMode="text"
               autoFocus
-              placeholder="0.00"
+              placeholder="0.00 or 1.7+2"
               value={amountStr}
               onChange={(e) => {
-                const v = e.target.value.replace(',', '.');
-                if (/^\d*\.?\d{0,2}$/.test(v)) {
+                const v = e.target.value.replace(/,/g, '.');
+                if (/^[0-9.+\-*/\s]*$/.test(v)) {
                   setAmountStr(v);
+                }
+              }}
+              onBlur={commitExpressionIfValid}
+              onKeyDown={(e) => {
+                if (
+                  e.key === 'Enter' &&
+                  exprResult.isExpression &&
+                  exprResult.value !== null &&
+                  exprResult.value > 0
+                ) {
+                  e.preventDefault();
+                  commitExpressionIfValid();
                 }
               }}
               className="w-full min-w-0 bg-transparent text-4xl font-bold tabular-nums tracking-tight text-ink-light dark:text-ink-dark focus:outline-none"
             />
           </div>
+
+          {exprResult.isExpression && (
+            <div className="mt-1.5 flex items-center gap-2 text-xs">
+              {exprResult.value !== null ? (
+                <span
+                  data-testid="tx-amount-expr-preview"
+                  className="inline-flex items-center rounded-full px-2.5 py-0.5 font-semibold bg-surface-light/80 dark:bg-surface-dark/80 text-ink-light dark:text-ink-dark tabular-nums"
+                >
+                  = {currency}
+                  {exprResult.value.toFixed(2)}
+                </span>
+              ) : (
+                <span className="text-coral/90 text-[11px]">
+                  {exprResult.error ?? '…'}
+                </span>
+              )}
+            </div>
+          )}
+
+          {splitPeopleEnabled && txType === 'withdrawal' && (
+            <div
+              data-testid="tx-split-people-panel"
+              className="mt-3 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark">
+                  Split amongst
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {[2, 3, 4].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setSplitPeopleCount(n)}
+                      className={[
+                        'px-2.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer',
+                        splitPeopleCount === n
+                          ? 'bg-coral text-white'
+                          : 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark border border-black/[0.08] dark:border-white/[0.1]',
+                      ].join(' ')}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={2}
+                    max={99}
+                    aria-label="Custom number of people"
+                    data-testid="tx-split-people-custom"
+                    value={splitPeopleCount}
+                    onChange={(e) => {
+                      const n = Number.parseInt(e.target.value, 10);
+                      setSplitPeopleCount(Number.isFinite(n) ? Math.max(2, Math.min(99, n)) : 2);
+                    }}
+                    className="w-14 rounded-full px-2.5 py-1 text-xs font-semibold text-center tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] focus:outline-none"
+                  />
+                </div>
+              </div>
+              {baseAmountAbs > 0 && (
+                <p
+                  data-testid="tx-split-people-preview"
+                  className="text-xs font-semibold text-coral tabular-nums"
+                >
+                  {currency}
+                  {baseAmountAbs.toFixed(2)} ÷ {effectivePeopleCount} = {currency}
+                  {totalAmountAbs.toFixed(2)} (your share)
+                </p>
+              )}
+            </div>
+          )}
 
           {showNumpad && (
             <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
@@ -634,7 +811,10 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
                   key={key}
                   type="button"
                   onClick={() => handleNumpadPress(key)}
-                  className="h-11 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] text-base font-medium tabular-nums flex items-center justify-center active:scale-95 transition-transform cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
+                  className={[
+                    'h-11 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] text-base font-medium tabular-nums flex items-center justify-center active:scale-95 transition-transform cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.05]',
+                    key === '+' ? 'text-sage-mint font-bold' : '',
+                  ].join(' ')}
                 >
                   {key === 'BACK' ? <Delete className="w-4 h-4" /> : key}
                 </button>
@@ -1169,6 +1349,19 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
             >
               <Trash2 className="w-4 h-4" />
               <span>Delete</span>
+            </button>
+          )}
+          {isEditing && onDuplicate && initialTransaction && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => onDuplicate(initialTransaction)}
+              aria-label="Duplicate transaction"
+              data-testid="tx-duplicate-btn"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-3 text-sm font-medium text-ink-light dark:text-ink-dark bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+            >
+              <Copy className="w-4 h-4" />
+              <span>Duplicate</span>
             </button>
           )}
           <button

@@ -251,8 +251,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     return computeWealthSnapshot({
       accounts,
       holdings,
-      accountSnapshots,
-      holdingSnapshots,
+      accountSnapshots: accountSnapshots.filter(
+        (s) => s.year_month <= currentYearMonth,
+      ),
+      holdingSnapshots: holdingSnapshots.filter(
+        (s) => s.year_month <= currentYearMonth,
+      ),
       activeAtYearMonth: currentYearMonth,
     });
   }, [accounts, holdings, accountSnapshots, holdingSnapshots]);
