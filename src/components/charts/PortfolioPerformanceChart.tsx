@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   PortfolioPerformancePoint,
   PortfolioPerformanceRange,
@@ -22,8 +22,49 @@ export interface PortfolioPerformanceChartProps {
 
 const DEFAULT_CHART_WIDTH = 680;
 const PAD_X = 16;
+const PAD_LEFT_RETURN = 42;
 const PAD_TOP = 18;
 const PAD_BOTTOM = 24;
+const NICE_PCT_STEPS = [2, 5, 10, 20, 25, 50, 100, 200] as const;
+
+export function computeNicePctTicks(
+  rawMin: number,
+  rawMax: number,
+): { yMin: number; yMax: number; ticks: number[] } {
+  if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) {
+    return { yMin: -2, yMax: 2, ticks: [-2, 0, 2] };
+  }
+  const lo = Math.min(rawMin, rawMax);
+  const hi = Math.max(rawMin, rawMax);
+  const min0 = Math.min(lo, 0);
+  const max0 = Math.max(hi, 0);
+  if (min0 === max0) {
+    return { yMin: -2, yMax: 2, ticks: [-2, 0, 2] };
+  }
+
+  const rawSpan = max0 - min0;
+  const pad = rawSpan * 0.08;
+  // Keep 0% pinned as an outer bound when the series is all-positive or all-negative
+  const min = lo >= 0 ? 0 : min0 - pad;
+  const max = hi <= 0 ? 0 : max0 + pad;
+  const paddedSpan = max - min;
+
+  let step: number =
+    NICE_PCT_STEPS.find((s) => Math.ceil(paddedSpan / s) <= 6) ?? 0;
+  if (step === 0) {
+    step = Math.max(50, Math.ceil(paddedSpan / 5 / 50) * 50);
+  }
+
+  const startIdx = Math.floor(min / step);
+  const endIdx = Math.ceil(max / step);
+  const yMin = startIdx * step;
+  const yMax = endIdx * step;
+  const ticks: number[] = [];
+  for (let k = startIdx; k <= endIdx; k++) {
+    ticks.push(k * step);
+  }
+  return { yMin, yMax, ticks };
+}
 
 function clientToSvgX(
   svg: SVGSVGElement,
@@ -96,6 +137,12 @@ export const PortfolioPerformanceChart: React.FC<
   const [chartWidth, setChartWidth] = useState<number>(DEFAULT_CHART_WIDTH);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const uid = useId().replace(/:/g, '');
+  const valuePineGradId = `portfolioValuePineGrad-${uid}`;
+  const pineGradId = `portfolioPineGrad-${uid}`;
+  const coralGradId = `portfolioCoralGrad-${uid}`;
+  const aboveClipId = `portfolioAboveZeroClip-${uid}`;
+  const belowClipId = `portfolioBelowZeroClip-${uid}`;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -140,37 +187,70 @@ export const PortfolioPerformanceChart: React.FC<
 
   const chartGeometry = useMemo(() => {
     if (series.length === 0) return null;
-    const plotW = chartWidth - PAD_X * 2;
-    const plotH = height - PAD_TOP - PAD_BOTTOM;
+    const padLeft = mode === 'return' ? PAD_LEFT_RETURN : PAD_X;
+    const padRight = PAD_X;
+    const plotW = Math.max(1, chartWidth - padLeft - padRight);
+    const plotH = Math.max(1, height - PAD_TOP - PAD_BOTTOM);
 
-    const values =
-      mode === 'value'
-        ? series.flatMap((p) => [p.marketValue, p.netInvested])
-        : [...series.map((p) => p.simpleReturnPct), 0];
+    let minVal = 0;
+    let maxVal = 0;
+    let rawTicks: number[] = [];
 
-    let minVal = Math.min(...values);
-    let maxVal = Math.max(...values);
-    if (minVal === maxVal) {
-      minVal -= 1;
-      maxVal += 1;
+    if (mode === 'value') {
+      const values = series.flatMap((p) => [
+        Number.isFinite(p.marketValue) ? p.marketValue : 0,
+        Number.isFinite(p.netInvested) ? p.netInvested : 0,
+      ]);
+      minVal = Math.min(...values);
+      maxVal = Math.max(...values);
+      if (minVal === maxVal) {
+        minVal -= 1;
+        maxVal += 1;
+      }
+      const pad = (maxVal - minVal) * 0.08;
+      minVal -= pad;
+      maxVal += pad;
+    } else {
+      const rawValues = series.map((p) =>
+        Number.isFinite(p.twrPct) ? p.twrPct : 0,
+      );
+      const nice = computeNicePctTicks(
+        Math.min(...rawValues),
+        Math.max(...rawValues),
+      );
+      minVal = nice.yMin;
+      maxVal = nice.yMax;
+      rawTicks = nice.ticks;
     }
-    const pad = (maxVal - minVal) * 0.08;
-    minVal -= pad;
-    maxVal += pad;
 
     const toX = (i: number) =>
       series.length === 1
-        ? PAD_X + plotW / 2
-        : PAD_X + (i / (series.length - 1)) * plotW;
+        ? padLeft + plotW / 2
+        : padLeft + (i / (series.length - 1)) * plotW;
 
     const toY = (v: number) =>
       PAD_TOP + plotH - ((v - minVal) / (maxVal - minVal)) * plotH;
 
-    const mainPts = series.map((p, i) => ({
-      x: toX(i),
-      y: toY(mode === 'value' ? p.marketValue : p.simpleReturnPct),
-      point: p,
+    const yTicks = rawTicks.map((value) => ({
+      value,
+      y: toY(value),
     }));
+
+    const mainPts = series.map((p, i) => {
+      const val =
+        mode === 'value'
+          ? Number.isFinite(p.marketValue)
+            ? p.marketValue
+            : 0
+          : Number.isFinite(p.twrPct)
+            ? p.twrPct
+            : 0;
+      return {
+        x: toX(i),
+        y: toY(val),
+        point: p,
+      };
+    });
 
     const mainPath = mainPts
       .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
@@ -187,11 +267,15 @@ export const PortfolioPerformanceChart: React.FC<
       const parts: string[] = [];
       series.forEach((p, i) => {
         const x = toX(i);
-        const y = toY(p.netInvested);
+        const netInvested = Number.isFinite(p.netInvested) ? p.netInvested : 0;
+        const y = toY(netInvested);
         if (i === 0) {
           parts.push(`M ${x.toFixed(1)} ${y.toFixed(1)}`);
         } else {
-          const prevY = toY(series[i - 1].netInvested);
+          const prevNetInvested = Number.isFinite(series[i - 1].netInvested)
+            ? series[i - 1].netInvested
+            : 0;
+          const prevY = toY(prevNetInvested);
           parts.push(`L ${x.toFixed(1)} ${prevY.toFixed(1)}`);
           parts.push(`L ${x.toFixed(1)} ${y.toFixed(1)}`);
         }
@@ -200,6 +284,9 @@ export const PortfolioPerformanceChart: React.FC<
     }
 
     return {
+      padLeft,
+      padRight,
+      yTicks,
       mainPts,
       mainPath,
       areaPath,
@@ -279,43 +366,84 @@ export const PortfolioPerformanceChart: React.FC<
 
       {/* KPI Summary Block */}
       <div className="mb-4">
-        <div className="flex flex-wrap items-baseline gap-3">
-          <TabularAmount
-            amount={displayPoint?.marketValue ?? 0}
-            currency={currency}
-            privacyMask={privacyMask}
-            className="text-2xl sm:text-3xl font-bold text-[#111312] dark:text-[#FAF8F5]"
-          />
-          {displayPoint && (
+        {mode === 'return' ? (
+          <div className="flex flex-wrap items-baseline gap-3">
+            <span
+              data-testid="return-kpi-value"
+              className={[
+                'text-2xl sm:text-3xl font-bold tabular-nums',
+                (displayPoint?.twrPct ?? 0) >= 0
+                  ? 'text-[#2D7A59] dark:text-[#48A87E]'
+                  : 'text-[#E57373]',
+              ].join(' ')}
+            >
+              {privacyMask
+                ? '••••'
+                : `${(displayPoint?.twrPct ?? 0) >= 0 ? '+' : ''}${(displayPoint?.twrPct ?? 0).toFixed(2)}%`}
+            </span>
             <PillBadge
-              variant={periodGain >= 0 ? 'mint' : 'coral'}
+              variant={(displayPoint?.twrPct ?? 0) >= 0 ? 'mint' : 'coral'}
               size="sm"
             >
-              {privacyMask ? (
-                '••••'
-              ) : (
-                <span className="tabular-nums">
-                  {periodGain >= 0 ? '+' : '-'}
-                  {currency}
-                  {Math.abs(periodGain).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{' '}
-                  ({periodGainPct >= 0 ? '+' : ''}
-                  {periodGainPct.toFixed(2)}%)
-                </span>
-              )}
+              Time-weighted return
             </PillBadge>
-          )}
-          {activePt && (
-            <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-              {formatPeriodLabel(activePt.point.period)}
-            </span>
-          )}
-        </div>
+            {displayPoint && (
+              <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                {formatPeriodLabel(displayPoint.period)}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-baseline gap-3">
+            <TabularAmount
+              amount={displayPoint?.marketValue ?? 0}
+              currency={currency}
+              privacyMask={privacyMask}
+              className="text-2xl sm:text-3xl font-bold text-[#111312] dark:text-[#FAF8F5]"
+            />
+            {displayPoint && (
+              <PillBadge
+                variant={periodGain >= 0 ? 'mint' : 'coral'}
+                size="sm"
+              >
+                {privacyMask ? (
+                  '••••'
+                ) : (
+                  <span className="tabular-nums">
+                    {periodGain >= 0 ? '+' : '-'}
+                    {currency}
+                    {Math.abs(periodGain).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    ({periodGainPct >= 0 ? '+' : ''}
+                    {periodGainPct.toFixed(2)}%)
+                  </span>
+                )}
+              </PillBadge>
+            )}
+            {activePt && (
+              <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                {formatPeriodLabel(activePt.point.period)}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Secondary Metrics Row */}
         <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs text-ink-muted-light dark:text-ink-muted-dark">
+          {mode === 'return' && (
+            <div className="flex items-center gap-1.5">
+              <span>Market value</span>
+              <TabularAmount
+                amount={displayPoint?.marketValue ?? 0}
+                currency={currency}
+                privacyMask={privacyMask}
+                className="font-semibold text-ink-light dark:text-ink-dark"
+              />
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5">
             <span>Net invested</span>
             <TabularAmount
@@ -351,21 +479,23 @@ export const PortfolioPerformanceChart: React.FC<
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <span>Time-weighted return</span>
-            <span
-              className={[
-                'tabular-nums font-semibold',
-                (displayPoint?.twrPct ?? 0) >= 0
-                  ? 'text-[#2D7A59] dark:text-[#48A87E]'
-                  : 'text-[#C84B31] dark:text-[#E56B52]',
-              ].join(' ')}
-            >
-              {privacyMask
-                ? '••••'
-                : `${(displayPoint?.twrPct ?? 0) >= 0 ? '+' : ''}${(displayPoint?.twrPct ?? 0).toFixed(2)}%`}
-            </span>
-          </div>
+          {mode === 'value' && (
+            <div className="flex items-center gap-1.5">
+              <span>Time-weighted return</span>
+              <span
+                className={[
+                  'tabular-nums font-semibold',
+                  (displayPoint?.twrPct ?? 0) >= 0
+                    ? 'text-[#2D7A59] dark:text-[#48A87E]'
+                    : 'text-[#C84B31] dark:text-[#E56B52]',
+                ].join(' ')}
+              >
+                {privacyMask
+                  ? '••••'
+                  : `${(displayPoint?.twrPct ?? 0) >= 0 ? '+' : ''}${(displayPoint?.twrPct ?? 0).toFixed(2)}%`}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -379,126 +509,261 @@ export const PortfolioPerformanceChart: React.FC<
         </div>
       ) : (
         <div ref={containerRef} className="w-full">
-          <svg
-            ref={svgRef}
-            viewBox={`0 0 ${chartWidth} ${height}`}
-            className="w-full overflow-visible touch-none select-none cursor-crosshair"
-            style={{ height }}
-            onPointerDown={handlePointerMove}
-            onPointerMove={handlePointerMove}
-            onPointerLeave={() => setActiveIndex(null)}
-            role="img"
-            aria-label={
-              mode === 'value'
-                ? 'Portfolio market value vs net invested chart'
-                : 'Portfolio time-weighted return percentage chart'
-            }
-          >
-            <defs>
-              <linearGradient
-                id="portfolioPineGradient"
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="1"
+          {(() => {
+            const clampedZeroY = Math.max(0, Math.min(height, chartGeometry.zeroY));
+            const singlePt =
+              series.length === 1 && chartGeometry.mainPts.length === 1
+                ? chartGeometry.mainPts[0]
+                : null;
+            const scrubColor =
+              activePt && mode === 'return' && activePt.point.twrPct < 0
+                ? '#E57373'
+                : '#2D7A59';
+
+            return (
+              <svg
+                ref={svgRef}
+                viewBox={`0 0 ${chartWidth} ${height}`}
+                className="w-full overflow-visible touch-none select-none cursor-crosshair"
+                style={{ height }}
+                onPointerDown={handlePointerMove}
+                onPointerMove={handlePointerMove}
+                onPointerLeave={() => setActiveIndex(null)}
+                onPointerCancel={() => setActiveIndex(null)}
+                role="img"
+                aria-label={
+                  mode === 'value'
+                    ? 'Portfolio market value vs net invested chart'
+                    : 'Portfolio time-weighted return percentage chart'
+                }
               >
-                <stop offset="0%" stopColor="#2D7A59" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#2D7A59" stopOpacity="0.01" />
-              </linearGradient>
-            </defs>
+                <defs>
+                  <linearGradient
+                    id={valuePineGradId}
+                    x1="0"
+                    y1="0"
+                    x2="0"
+                    y2="1"
+                  >
+                    <stop offset="0%" stopColor="#2D7A59" stopOpacity="0.28" />
+                    <stop offset="100%" stopColor="#2D7A59" stopOpacity="0.01" />
+                  </linearGradient>
 
-            {mode === 'return' && (
-              <line
-                x1={PAD_X}
-                y1={chartGeometry.zeroY}
-                x2={chartWidth - PAD_X}
-                y2={chartGeometry.zeroY}
-                stroke="currentColor"
-                strokeOpacity="0.2"
-                strokeDasharray="4 4"
-                strokeWidth="1"
-              />
-            )}
+                  <linearGradient
+                    id={pineGradId}
+                    gradientUnits="userSpaceOnUse"
+                    x1="0"
+                    y1={PAD_TOP}
+                    x2="0"
+                    y2={Math.max(PAD_TOP + 1, clampedZeroY)}
+                  >
+                    <stop offset="0%" stopColor="#2D7A59" stopOpacity="0.26" />
+                    <stop offset="100%" stopColor="#2D7A59" stopOpacity="0.02" />
+                  </linearGradient>
 
-            {mode === 'value' && chartGeometry.areaPath && (
-              <path
-                d={chartGeometry.areaPath}
-                fill="url(#portfolioPineGradient)"
-              />
-            )}
+                  <linearGradient
+                    id={coralGradId}
+                    gradientUnits="userSpaceOnUse"
+                    x1="0"
+                    y1={Math.min(height - PAD_BOTTOM - 1, clampedZeroY)}
+                    x2="0"
+                    y2={height - PAD_BOTTOM}
+                  >
+                    <stop offset="0%" stopColor="#E57373" stopOpacity="0.02" />
+                    <stop offset="100%" stopColor="#E57373" stopOpacity="0.24" />
+                  </linearGradient>
 
-            {mode === 'value' && chartGeometry.investedStepPath && (
-              <path
-                d={chartGeometry.investedStepPath}
-                fill="none"
-                stroke="currentColor"
-                strokeOpacity="0.38"
-                strokeDasharray="4 4"
-                strokeWidth="1.5"
-              />
-            )}
+                  <clipPath id={aboveClipId}>
+                    <rect
+                      x={0}
+                      y={0}
+                      width={chartWidth}
+                      height={clampedZeroY}
+                    />
+                  </clipPath>
 
-            <path
-              d={chartGeometry.mainPath}
-              fill="none"
-              stroke="#2D7A59"
-              strokeWidth="2.25"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+                  <clipPath id={belowClipId}>
+                    <rect
+                      x={0}
+                      y={clampedZeroY}
+                      width={chartWidth}
+                      height={Math.max(0, height - clampedZeroY)}
+                    />
+                  </clipPath>
+                </defs>
 
-            {activePt && (
-              <>
-                <line
-                  x1={activePt.x}
-                  y1={PAD_TOP}
-                  x2={activePt.x}
-                  y2={height - PAD_BOTTOM}
-                  stroke="#2D7A59"
-                  strokeOpacity="0.35"
-                  strokeDasharray="3 3"
-                  strokeWidth="1"
-                />
-                <circle
-                  cx={activePt.x}
-                  cy={activePt.y}
-                  r="4.5"
-                  fill="#2D7A59"
-                  stroke="#FAF8F5"
-                  strokeWidth="2"
-                />
-              </>
-            )}
+                {mode === 'return' &&
+                  chartGeometry.yTicks.map((t) => (
+                    <g key={t.value}>
+                      <line
+                        x1={chartGeometry.padLeft}
+                        y1={t.y}
+                        x2={chartWidth - chartGeometry.padRight}
+                        y2={t.y}
+                        stroke="currentColor"
+                        strokeWidth={1}
+                        {...(t.value === 0
+                          ? { strokeOpacity: 0.22 }
+                          : {
+                              className:
+                                'text-black/[0.08] dark:text-white/[0.10]',
+                            })}
+                      />
+                      <text
+                        x={chartGeometry.padLeft - 6}
+                        y={t.y}
+                        textAnchor="end"
+                        dominantBaseline="middle"
+                        fontSize={10}
+                        fill="currentColor"
+                        fillOpacity={0.5}
+                        className="tabular-nums"
+                      >
+                        {t.value}%
+                      </text>
+                    </g>
+                  ))}
 
-            {/* X-axis start/end labels */}
-            <text
-              x={PAD_X}
-              y={height - 4}
-              fontSize="10"
-              fill="currentColor"
-              opacity="0.55"
-              className="tabular-nums"
-            >
-              {formatPeriodLabel(series[0].period)}
-            </text>
-            {series.length > 1 && (
-              <text
-                x={chartWidth - PAD_X}
-                y={height - 4}
-                textAnchor="end"
-                fontSize="10"
-                fill="currentColor"
-                opacity="0.55"
-                className="tabular-nums"
-              >
-                {formatPeriodLabel(series[series.length - 1].period)}
-              </text>
-            )}
-          </svg>
+                {mode === 'value' && chartGeometry.areaPath && (
+                  <path
+                    d={chartGeometry.areaPath}
+                    fill={`url(#${valuePineGradId})`}
+                  />
+                )}
+
+                {mode === 'value' && chartGeometry.investedStepPath && (
+                  <path
+                    d={chartGeometry.investedStepPath}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeOpacity="0.38"
+                    strokeDasharray="4 4"
+                    strokeWidth="1.5"
+                  />
+                )}
+
+                {mode === 'value' ? (
+                  <path
+                    d={chartGeometry.mainPath}
+                    fill="none"
+                    stroke="#2D7A59"
+                    strokeWidth="2.25"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ) : (
+                  <>
+                    <g
+                      clipPath={`url(#${belowClipId})`}
+                      data-testid="return-below-zero-group"
+                    >
+                      {chartGeometry.areaPath && (
+                        <path
+                          d={chartGeometry.areaPath}
+                          fill={`url(#${coralGradId})`}
+                        />
+                      )}
+                      <path
+                        d={chartGeometry.mainPath}
+                        fill="none"
+                        stroke="#E57373"
+                        strokeWidth="2.25"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+                    <g
+                      clipPath={`url(#${aboveClipId})`}
+                      data-testid="return-above-zero-group"
+                    >
+                      {chartGeometry.areaPath && (
+                        <path
+                          d={chartGeometry.areaPath}
+                          fill={`url(#${pineGradId})`}
+                        />
+                      )}
+                      <path
+                        d={chartGeometry.mainPath}
+                        fill="none"
+                        stroke="#2D7A59"
+                        strokeWidth="2.25"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+                  </>
+                )}
+
+                {singlePt && !activePt && (
+                  <circle
+                    cx={singlePt.x}
+                    cy={singlePt.y}
+                    r="4"
+                    fill={
+                      mode === 'return' && singlePt.point.twrPct < 0
+                        ? '#E57373'
+                        : '#2D7A59'
+                    }
+                    className="stroke-[#FAF8F5] dark:stroke-[#1A1D1B]"
+                    strokeWidth="1.75"
+                    data-testid="single-point-dot"
+                  />
+                )}
+
+                {activePt && (
+                  <>
+                    <line
+                      x1={activePt.x}
+                      y1={PAD_TOP}
+                      x2={activePt.x}
+                      y2={height - PAD_BOTTOM}
+                      stroke={scrubColor}
+                      strokeOpacity="0.35"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
+                    />
+                    <circle
+                      cx={activePt.x}
+                      cy={activePt.y}
+                      r="4.5"
+                      fill={scrubColor}
+                      className="stroke-[#FAF8F5] dark:stroke-[#1A1D1B]"
+                      strokeWidth="2"
+                    />
+                  </>
+                )}
+
+                {/* X-axis start/end labels */}
+                <text
+                  x={chartGeometry.padLeft}
+                  y={height - 4}
+                  fontSize="10"
+                  fill="currentColor"
+                  opacity="0.55"
+                  className="tabular-nums"
+                >
+                  {formatPeriodLabel(series[0].period)}
+                </text>
+                {series.length > 1 && (
+                  <text
+                    x={chartWidth - chartGeometry.padRight}
+                    y={height - 4}
+                    textAnchor="end"
+                    fontSize="10"
+                    fill="currentColor"
+                    opacity="0.55"
+                    className="tabular-nums"
+                  >
+                    {formatPeriodLabel(series[series.length - 1].period)}
+                  </text>
+                )}
+              </svg>
+            );
+          })()}
 
           {mode === 'return' ? (
             <p className="mt-1.5 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-              Simple return on net invested capital at each month-end price.
+              Cumulative time-weighted return (Modified Dietz), rebased to 0% at range start.
             </p>
           ) : (
             <div className="mt-1.5 flex items-center gap-4 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">

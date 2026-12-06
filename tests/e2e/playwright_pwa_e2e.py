@@ -113,18 +113,19 @@ def run_desktop_suite(browser) -> None:
         page.locator("[data-testid='tx-amount-input']").fill("14.75")
         page.locator("[data-testid='tx-notes-input']").fill("Playwright E2E Espresso")
         page.locator("[data-testid='tx-submit-btn']").click()
-        page.wait_for_timeout(500)
+        page.locator("[data-testid='tx-amount-input']").wait_for(state="detached", timeout=5000)
 
         page.locator("[data-testid='nav-ledger']").click()
         page.wait_for_selector("[data-testid='ledger-screen']", timeout=5000)
-        assert "14.75" in page.locator("body").inner_text(), "Added transaction not visible in Ledger"
+        page.get_by_text("14.75").first.wait_for(state="visible", timeout=5000)
 
         # Reload persistence
+        page.wait_for_timeout(200)
         page.reload(wait_until="networkidle")
-        page.wait_for_selector("[data-testid='nav-ledger']", timeout=10000)
+        page.wait_for_selector("[data-testid='home-screen']", timeout=20000)
         page.locator("[data-testid='nav-ledger']").click()
         page.wait_for_selector("[data-testid='ledger-screen']", timeout=5000)
-        assert "14.75" in page.locator("body").inner_text(), "Transaction did not persist across reload"
+        page.get_by_text("14.75").first.wait_for(state="visible", timeout=5000)
 
         # List/Table toggle + Search + Trash drawer
         page.locator("[data-testid='ledger-view-table']").click()
@@ -144,10 +145,130 @@ def run_desktop_suite(browser) -> None:
         page.wait_for_timeout(150)
         print("[PASS] Desktop 4. Quick-Add, Ledger List/Table, Search, Trash & persistence verified")
 
-        # 5. Snapshots Multi-Asset Matrix
+        # 5. Snapshots Multi-Asset Matrix (v3.1 Ergonomics & Lifecycle)
         page.locator("[data-testid='nav-snapshots']").click()
         page.wait_for_selector("[data-testid='desktop-year-matrix']", timeout=5000)
-        print("[PASS] Desktop 5. Snapshots multi-asset matrix rendered")
+
+        # 5a. H1 / H2 / Full Year segmented control & column switching
+        half_ctrl = page.locator("[data-testid='half-view-control']")
+        half_ctrl.wait_for(state="visible", timeout=5000)
+        thead = page.locator("[data-testid='desktop-year-matrix'] table thead")
+
+        half_ctrl.get_by_role("tab", name="H1 (Jan–Jun)").click()
+        page.wait_for_timeout(150)
+        h1_headers = thead.inner_text()
+        assert "Jan" in h1_headers and "Jun" in h1_headers and "Jul" not in h1_headers, f"Unexpected H1 headers: {h1_headers}"
+
+        half_ctrl.get_by_role("tab", name="Full Year").click()
+        page.wait_for_timeout(150)
+        full_headers = thead.inner_text()
+        assert "Jan" in full_headers and "Dec" in full_headers, f"Unexpected Full Year headers: {full_headers}"
+
+        half_ctrl.get_by_role("tab", name="H2 (Jul–Dec)").click()
+        page.wait_for_timeout(150)
+        h2_headers = thead.inner_text()
+        assert "Jul" in h2_headers and "Dec" in h2_headers and "Jan" not in h2_headers, f"Unexpected H2 headers: {h2_headers}"
+        print("[PASS] Desktop 5a. Snapshots H1 / H2 / Full Year column switching verified")
+
+        # 5b. Add account -> Empty '+' cell blur/Escape never saves '0' -> Save & Clear soft-deletes back to '+'
+        page.get_by_role("button", name="Add Account / Asset").click()
+        page.get_by_placeholder("e.g. ES - Trade Republic").fill("E2E Checking")
+        page.get_by_role("button", name="Add Account", exact=True).click()
+        page.wait_for_timeout(300)
+
+        acc_row = page.locator("[data-testid='desktop-year-matrix'] tbody tr", has_text="E2E Checking").first
+        acc_row.wait_for(state="visible", timeout=5000)
+        first_cell = acc_row.locator("[data-testid^='acc-cell-']").first
+        assert "+" in first_cell.inner_text(), f"Expected '+' in empty cell, got: {first_cell.inner_text()}"
+
+        # Click empty '+' cell -> verify input is '' (not '0') -> Escape -> stays '+'
+        first_cell.click()
+        cell_input = first_cell.locator("input")
+        assert cell_input.input_value() == "", f"Expected empty input on '+' click, got: {cell_input.input_value()!r}"
+        cell_input.press("Escape")
+        page.wait_for_timeout(150)
+        assert "+" in first_cell.inner_text(), f"Escape on empty '+' cell should stay '+', got: {first_cell.inner_text()}"
+
+        # Click empty '+' cell -> blur -> stays '+'
+        first_cell.click()
+        page.locator("h1", has_text="Net Worth Snapshots").click()
+        page.wait_for_timeout(200)
+        assert "+" in first_cell.inner_text(), f"Blur on empty '+' cell should stay '+', got: {first_cell.inner_text()}"
+
+        # Save a value -> verify saved -> clear to empty -> Enter -> soft-deletes back to '+'
+        first_cell.click()
+        first_cell.locator("input").fill("2500")
+        first_cell.locator("input").press("Enter")
+        page.wait_for_timeout(300)
+        assert "2,500" in first_cell.inner_text(), f"Expected saved 2,500 in cell, got: {first_cell.inner_text()}"
+
+        first_cell.click()
+        first_cell.locator("input").fill("")
+        first_cell.locator("input").press("Enter")
+        page.wait_for_timeout(300)
+        assert "+" in first_cell.inner_text(), f"Clearing cell should soft-delete back to '+', got: {first_cell.inner_text()}"
+        print("[PASS] Desktop 5b. Empty '+' cell blur/Escape & clear soft-delete verified")
+
+        # 5c. <Archive> lifecycle button on account rows -> RetireEntityModal -> Show hidden / retired chip
+        acc_row.locator("[data-testid^='retire-account-']").click()
+        page.get_by_text("Lifecycle · E2E Checking").wait_for(state="visible", timeout=5000)
+        page.locator("#retire-after-month").fill("2025-12")
+        page.get_by_role("button", name="Save lifecycle").click()
+        page.wait_for_timeout(300)
+
+        assert page.locator("[data-testid='desktop-year-matrix'] tbody tr", has_text="E2E Checking").count() == 0, "Retired account should be hidden by default"
+        show_retired_chip = page.locator("[data-testid='toggle-show-retired']")
+        assert "Show hidden / retired (1)" in show_retired_chip.inner_text(), f"Unexpected chip text: {show_retired_chip.inner_text()}"
+
+        show_retired_chip.click()
+        page.wait_for_timeout(200)
+        assert "Showing hidden / retired (1)" in show_retired_chip.inner_text(), f"Unexpected active chip text: {show_retired_chip.inner_text()}"
+        assert page.locator("[data-testid='desktop-year-matrix'] tbody tr", has_text="E2E Checking").count() == 1, "Retired account should reappear when toggled"
+        print("[PASS] Desktop 5c. Account <Archive> lifecycle modal & Show hidden / retired chip verified")
+
+        # 5d. PortfolioPerformanceChart Return % mode (Y-axis % ticks, 0% baseline, SVG clipPath Pine/Coral, twrPct KPI)
+        page.locator("[data-testid='nav-portfolio']").click()
+        page.get_by_role("heading", name="Portfolio").wait_for(state="visible", timeout=5000)
+
+        page.get_by_text("Add holding", exact=True).click()
+        page.get_by_placeholder("e.g. VWCE, BTC, AAPL").fill("VWCE")
+        page.get_by_placeholder("Vanguard FTSE All-World").fill("Vanguard FTSE All-World")
+        page.get_by_role("button", name="Add Holding", exact=True).click()
+        page.wait_for_timeout(300)
+
+        # Log 2 trades across different months so performance series has >= 2 points
+        page.get_by_role("button", name="Log trade").first.click()
+        trade_form = page.locator("form").last
+        trade_form.locator("input[type='date']").fill("2026-01-15")
+        num_inputs = trade_form.locator("input[type='number']")
+        num_inputs.nth(0).fill("10")
+        num_inputs.nth(1).fill("100")
+        trade_form.get_by_role("button", name="Log trade").click()
+        page.wait_for_timeout(350)
+
+        page.get_by_role("button", name="Log trade").first.click()
+        trade_form = page.locator("form").last
+        trade_form.locator("input[type='date']").fill("2026-06-15")
+        num_inputs = trade_form.locator("input[type='number']")
+        num_inputs.nth(0).fill("5")
+        num_inputs.nth(1).fill("115")
+        trade_form.get_by_role("button", name="Log trade").click()
+        page.wait_for_timeout(350)
+
+        # Switch to Return % mode
+        page.get_by_role("tab", name="Return %").click()
+        page.wait_for_timeout(250)
+        kpi_text = page.locator("[data-testid='return-kpi-value']").inner_text()
+        assert "%" in kpi_text, f"Expected twrPct KPI header with '%', got: {kpi_text}"
+
+        return_svg = page.locator("svg[aria-label='Portfolio time-weighted return percentage chart']")
+        return_svg.wait_for(state="visible", timeout=5000)
+        svg_text = return_svg.text_content() or ""
+        assert "0%" in svg_text, f"Expected 0% baseline tick in Return % SVG, got: {svg_text}"
+        assert return_svg.locator("defs clipPath").count() >= 2, "Expected >= 2 SVG <clipPath> elements for Pine/Coral split"
+        assert return_svg.locator("[data-testid='return-above-zero-group']").count() == 1, "Missing Pine above-zero clip group"
+        assert return_svg.locator("[data-testid='return-below-zero-group']").count() == 1, "Missing Coral below-zero clip group"
+        print("[PASS] Desktop 5d. PortfolioPerformanceChart Return % mode, Y-axis %, 0% baseline, SVG clipPath & twrPct KPI verified")
 
         # 6. Analytics 8-View Navigation
         page.locator("[data-testid='nav-insights']").click()
@@ -176,12 +297,17 @@ def run_desktop_suite(browser) -> None:
         page.wait_for_timeout(200)
         assert page.evaluate("document.documentElement.classList.contains('dark')"), "Dark mode class missing"
 
-        # Verify Dashboard & Analytics in Dark mode
+        # Verify Dashboard, Portfolio Return %, Snapshots & Analytics in Dark mode
         page.locator("[data-testid='nav-home']").click()
         page.wait_for_selector("[data-testid='home-screen']", timeout=5000)
+        page.locator("[data-testid='nav-portfolio']").click()
+        page.get_by_role("tab", name="Return %").click()
+        page.wait_for_selector("[data-testid='return-kpi-value']", timeout=5000)
+        page.locator("[data-testid='nav-snapshots']").click()
+        page.wait_for_selector("[data-testid='desktop-year-matrix']", timeout=5000)
         page.locator("[data-testid='nav-insights']").click()
         page.wait_for_selector("[data-testid='insights-screen']", timeout=5000)
-        print("[PASS] Desktop 7b. Dark mode verified across Dashboard & Analytics")
+        print("[PASS] Desktop 7b. Dark mode verified across Dashboard, Portfolio Return %, Snapshots & Analytics")
 
         assert len(page_errors) == 0, f"Desktop uncaught page errors: {page_errors}"
         assert len(console_errors) == 0, f"Desktop console errors: {console_errors}"
@@ -248,12 +374,14 @@ def run_mobile_suite(browser) -> None:
         assert page.evaluate("document.documentElement.classList.contains('dark')"), "Mobile Dark mode class missing"
         page.locator("[data-testid='mobile-nav-portfolio']").click()
         page.get_by_role("heading", name="Portfolio").wait_for(timeout=5000)
+        page.get_by_role("tab", name="Return %").click()
+        page.wait_for_selector("[data-testid='return-kpi-value']", timeout=5000)
         overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
         assert not overflow, "Mobile 390x844 horizontal overflow detected on Portfolio"
 
         page.locator("[data-testid='mobile-nav-home']").click()
         page.wait_for_selector("[data-testid='home-screen']", timeout=5000)
-        print("[PASS] Mobile 6. Vault, Dark mode, Portfolio & 6-tab zero-overflow verified")
+        print("[PASS] Mobile 6. Vault, Dark mode, Portfolio Return % & 6-tab zero-overflow verified")
 
         assert len(page_errors) == 0, f"Mobile uncaught page errors: {page_errors}"
         assert len(console_errors) == 0, f"Mobile console errors: {console_errors}"

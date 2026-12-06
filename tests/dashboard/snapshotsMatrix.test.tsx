@@ -1,0 +1,313 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { SnapshotsMatrixScreen } from '../../src/screens/SnapshotsMatrixScreen';
+import type {
+  Account,
+  AccountSnapshot,
+  Holding,
+  HoldingSnapshot,
+  HoldingTrade,
+  MonthlySnapshot,
+} from '../../src/types/models';
+
+afterEach(() => {
+  cleanup();
+});
+
+const CURRENT_YEAR = new Date().getFullYear();
+const CURRENT_MONTH = new Date().getMonth() + 1;
+const CURRENT_YM = `${CURRENT_YEAR}-${String(CURRENT_MONTH).padStart(2, '0')}`;
+
+function makeAccount(id: string, name: string, overrides: Partial<Account> = {}): Account {
+  return {
+    id,
+    name,
+    group_type: 'cash_liquidity',
+    country_code: 'IT',
+    currency: 'EUR',
+    is_liability: 0,
+    metadata_json: '{}',
+    sort_order: 0,
+    is_archived: 0,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+    ...overrides,
+  };
+}
+
+function makeHolding(id: string, symbol: string, overrides: Partial<Holding> = {}): Holding {
+  return {
+    id,
+    symbol,
+    quote_ticker: symbol,
+    exchange_label: 'XETRA',
+    name: `${symbol} ETF`,
+    asset_class: 'etf',
+    portfolio_group: 'Core Portfolio',
+    currency: 'EUR',
+    metadata_json: '{}',
+    sort_order: 0,
+    is_archived: 0,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+    ...overrides,
+  };
+}
+
+function makeAccSnap(yearMonth: string, accountId: string, balance: number): AccountSnapshot {
+  return {
+    id: `${yearMonth}:${accountId}`,
+    year_month: yearMonth,
+    account_id: accountId,
+    balance,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+  };
+}
+
+function makeHoldingSnap(
+  yearMonth: string,
+  holdingId: string,
+  shares: number,
+  unitPrice: number,
+): HoldingSnapshot {
+  return {
+    id: `${yearMonth}:${holdingId}`,
+    year_month: yearMonth,
+    holding_id: holdingId,
+    shares,
+    unit_price: unitPrice,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+  };
+}
+
+function makeTrade(
+  id: string,
+  holdingId: string,
+  date: string,
+  type: 'buy' | 'sell',
+  shares: number,
+  unitPrice: number,
+): HoldingTrade {
+  return {
+    id,
+    holding_id: holdingId,
+    date,
+    type,
+    shares,
+    unit_price: unitPrice,
+    fees: 0,
+    notes: '',
+    created_at_ms: 1000,
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+  };
+}
+
+function makeMonthly(yearMonth: string): MonthlySnapshot {
+  return {
+    id: yearMonth,
+    year_month: yearMonth,
+    override_income: null,
+    override_expenses: null,
+    notes: '',
+    updated_at_ms: 1000,
+    deleted_at_ms: null,
+  };
+}
+
+describe('SnapshotsMatrixScreen M2b overhaul', () => {
+  it('defaults to current half-year (H1/H2) and switches between H1, H2, and Full Year', () => {
+    const acc = makeAccount('acc-1', 'Main Bank');
+    render(
+      <SnapshotsMatrixScreen
+        accounts={[acc]}
+        holdings={[]}
+        monthlySnapshots={[makeMonthly(CURRENT_YM)]}
+        accountSnapshots={[makeAccSnap(CURRENT_YM, acc.id, 1000)]}
+        transactions={[]}
+        onSaveAccountSnapshot={vi.fn()}
+        onSaveEtfSnapshot={vi.fn()}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+      />,
+    );
+
+    const desktopMatrix = screen.getByTestId('desktop-year-matrix');
+    const halfControl = within(desktopMatrix).getByTestId('half-view-control');
+    const expectedDefault = CURRENT_MONTH >= 7 ? 'H2 (Jul–Dec)' : 'H1 (Jan–Jun)';
+    expect(
+      within(halfControl)
+        .getByRole('tab', { name: expectedDefault })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+
+    // Switch to H1
+    fireEvent.click(within(halfControl).getByRole('tab', { name: 'H1 (Jan–Jun)' }));
+    const table = within(desktopMatrix).getByRole('table');
+    expect(within(table).getByText('Jan')).toBeTruthy();
+    expect(within(table).queryByText('Jul')).toBeNull();
+
+    // Switch to H2: Jun prior column + Jul..Dec
+    fireEvent.click(within(halfControl).getByRole('tab', { name: 'H2 (Jul–Dec)' }));
+    expect(within(table).getByText('Jun')).toBeTruthy();
+    expect(within(table).getByText('Dec')).toBeTruthy();
+    expect(within(table).queryByText('Jan')).toBeNull();
+
+    // Switch to Full Year: Jan..Dec
+    fireEvent.click(within(halfControl).getByRole('tab', { name: 'Full Year' }));
+    expect(within(table).getByText('Jan')).toBeTruthy();
+    expect(within(table).getByText('Dec')).toBeTruthy();
+
+    // Switching to a past year auto-selects FULL
+    fireEvent.click(within(desktopMatrix).getByRole('button', { name: String(CURRENT_YEAR - 1) }));
+    expect(
+      within(halfControl)
+        .getByRole('tab', { name: 'Full Year' })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+
+  it('empty + cell never saves 0 on blur/Escape, and clearing an existing cell calls onDeleteAccountSnapshot', () => {
+    const onSaveAccountSnapshot = vi.fn();
+    const onDeleteAccountSnapshot = vi.fn();
+    const acc = makeAccount('acc-1', 'Main Bank');
+    const existingYm = CURRENT_MONTH >= 7 ? `${CURRENT_YEAR}-07` : `${CURRENT_YEAR}-01`;
+    const emptyYm = CURRENT_MONTH >= 7 ? `${CURRENT_YEAR}-08` : `${CURRENT_YEAR}-02`;
+
+    render(
+      <SnapshotsMatrixScreen
+        accounts={[acc]}
+        holdings={[]}
+        monthlySnapshots={[makeMonthly(existingYm)]}
+        accountSnapshots={[makeAccSnap(existingYm, acc.id, 2500)]}
+        transactions={[]}
+        onSaveAccountSnapshot={onSaveAccountSnapshot}
+        onDeleteAccountSnapshot={onDeleteAccountSnapshot}
+        onSaveEtfSnapshot={vi.fn()}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+      />,
+    );
+
+    // Click empty + cell: input is '' with placeholder="0", blurring does NOT save
+    const emptyCell = screen.getByTestId(`acc-cell-${acc.id}-${emptyYm}`);
+    fireEvent.click(emptyCell);
+    const emptyInput = within(emptyCell).getByPlaceholderText('0') as HTMLInputElement;
+    expect(emptyInput.value).toBe('');
+    fireEvent.blur(emptyInput);
+    expect(onSaveAccountSnapshot).not.toHaveBeenCalled();
+    expect(onDeleteAccountSnapshot).not.toHaveBeenCalled();
+
+    // Click existing cell, clear to '', blur -> calls onDeleteAccountSnapshot
+    const existingCell = screen.getByTestId(`acc-cell-${acc.id}-${existingYm}`);
+    fireEvent.click(existingCell);
+    const existingInput = within(existingCell).getByPlaceholderText('0') as HTMLInputElement;
+    expect(existingInput.value).toBe('2500');
+    fireEvent.change(existingInput, { target: { value: '' } });
+    fireEvent.blur(existingInput);
+    expect(onDeleteAccountSnapshot).toHaveBeenCalledWith(existingYm, acc.id);
+    expect(onSaveAccountSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('renders Archive lifecycle button on account rows, muted — cells outside active range, and auto-hides future accounts in past years', () => {
+    const pastYear = CURRENT_YEAR - 1;
+    const oldAcc = makeAccount('acc-old', 'Legacy Bank', {
+      metadata_json: JSON.stringify({
+        activeFromYm: `${pastYear}-01`,
+        retiredAfterYm: `${pastYear}-06`,
+      }),
+    });
+    const futureAcc = makeAccount('acc-future', 'New 2026 Bank');
+    const futureSnapYm = `${CURRENT_YEAR}-03`;
+
+    render(
+      <SnapshotsMatrixScreen
+        accounts={[oldAcc, futureAcc]}
+        holdings={[]}
+        monthlySnapshots={[makeMonthly(`${pastYear}-02`), makeMonthly(futureSnapYm)]}
+        accountSnapshots={[
+          makeAccSnap(`${pastYear}-02`, oldAcc.id, 500),
+          makeAccSnap(futureSnapYm, futureAcc.id, 1200),
+        ]}
+        transactions={[]}
+        onSaveAccountSnapshot={vi.fn()}
+        onSaveEtfSnapshot={vi.fn()}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+        onUpdateAccountMetadata={vi.fn()}
+      />,
+    );
+
+    const desktopMatrix = screen.getByTestId('desktop-year-matrix');
+    // Archive button is present on account row in current year
+    const archiveBtn = within(desktopMatrix).getByTestId(`retire-account-${futureAcc.id}`);
+    fireEvent.click(archiveBtn);
+    expect(screen.getByText(`Lifecycle · ${futureAcc.name}`)).toBeTruthy();
+    // lastSnapshotYm quick-fill button is passed to RetireEntityModal
+    expect(
+      screen.getByText(`End of last snapshot month (${futureSnapYm})`),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Switch to pastYear: futureAcc has earliest snapshot in CURRENT_YEAR so it is auto-hidden
+    fireEvent.click(within(desktopMatrix).getByRole('button', { name: String(pastYear) }));
+    expect(within(desktopMatrix).queryByTestId(`retire-account-${futureAcc.id}`)).toBeNull();
+    expect(within(desktopMatrix).getByText('Show hidden / retired (1)')).toBeTruthy();
+
+    // oldAcc is retired after pastYear-06, so pastYear-07 cell is muted '—' (no acc-cell testid)
+    expect(within(desktopMatrix).queryByTestId(`acc-cell-${oldAcc.id}-${pastYear}-07`)).toBeNull();
+
+    // Clicking Show hidden / retired reveals futureAcc
+    fireEvent.click(screen.getByTestId('toggle-show-retired'));
+    expect(within(desktopMatrix).getByText('Showing hidden / retired (1)')).toBeTruthy();
+    expect(within(desktopMatrix).getByTestId(`retire-account-${futureAcc.id}`)).toBeTruthy();
+  });
+
+  it('renders Shares as read-only for trade-tracked holdings and saves trade-derived shares', () => {
+    const onSaveEtfSnapshot = vi.fn();
+    const holding = makeHolding('etf-1', 'VWCE');
+    const targetYm = CURRENT_MONTH >= 7 ? `${CURRENT_YEAR}-07` : `${CURRENT_YEAR}-01`;
+    const trade = makeTrade('tr-1', holding.id, `${CURRENT_YEAR}-01-10`, 'buy', 15, 100);
+
+    render(
+      <SnapshotsMatrixScreen
+        accounts={[]}
+        holdings={[holding]}
+        monthlySnapshots={[makeMonthly(targetYm)]}
+        accountSnapshots={[]}
+        holdingSnapshots={[makeHoldingSnap(targetYm, holding.id, 10, 110)]}
+        holdingTrades={[trade]}
+        transactions={[]}
+        onSaveAccountSnapshot={vi.fn()}
+        onSaveEtfSnapshot={onSaveEtfSnapshot}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+      />,
+    );
+
+    // Mobile check-in also marks Shares disabled with helper text
+    const mobileSection = screen.getByTestId('mobile-monthly-checkin');
+    expect(within(mobileSection).getByText('Auto from Portfolio trades')).toBeTruthy();
+
+    // Desktop holding cell modal shows trade-derived shares (15) as disabled and allows editing Unit Price
+    const cell = screen.getByTestId(`holding-cell-${holding.id}-${targetYm}`);
+    fireEvent.click(cell);
+
+    const dialog = screen.getByRole('dialog');
+    const inputs = within(dialog).getAllByRole('spinbutton') as HTMLInputElement[];
+    expect(inputs).toHaveLength(2);
+    const [sharesInput, priceInput] = inputs;
+    expect(sharesInput.disabled).toBe(true);
+    expect(sharesInput.value).toBe('15');
+    expect(priceInput.disabled).toBe(false);
+
+    fireEvent.change(priceInput, { target: { value: '120' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Position' }));
+
+    expect(onSaveEtfSnapshot).toHaveBeenCalledWith(targetYm, holding.id, 15, 120, 1800);
+  });
+});

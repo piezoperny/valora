@@ -399,4 +399,29 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
 
     await engine.close();
   });
+
+  it('softDeleteAccountSnapshot soft-deletes existing account snapshot and marks local dirty', async () => {
+    const acc = repos.accounts.create({
+      name: 'Main Checking',
+      group_type: 'cash_liquidity',
+    });
+    const snap = repos.snapshots.upsertAccountSnapshot('2026-07', acc.id, 1500);
+    expect(snap.balance).toBe(1500);
+    expect(repos.snapshots.listAccountSnapshots()).toHaveLength(1);
+
+    repos.syncMeta.setLocalDirty(false);
+    const deleted = repos.snapshots.softDeleteAccountSnapshot('2026-07', acc.id);
+    expect(deleted).toBe(true);
+    expect(repos.snapshots.listAccountSnapshots()).toHaveLength(0);
+    expect(repos.syncMeta.isLocalDirty()).toBe(true);
+
+    // Deleting again returns false
+    expect(repos.snapshots.softDeleteAccountSnapshot('2026-07', acc.id)).toBe(false);
+
+    // Re-upserting after soft-delete restores the row
+    const restored = repos.snapshots.upsertAccountSnapshot('2026-07', acc.id, 2200);
+    expect(restored.balance).toBe(2200);
+    expect(restored.deleted_at_ms).toBeNull();
+    expect(repos.snapshots.listAccountSnapshots()).toHaveLength(1);
+  });
 });

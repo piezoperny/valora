@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeCreditUtilization,
   computeWealthSnapshot,
+  getEffectiveActiveFromYm,
   isEntityActiveInMonth,
   isEntityActiveInYear,
   parseLifecycleMeta,
@@ -250,5 +251,32 @@ describe('wealth.ts — Multi-Asset, Liabilities & Credit Utilization', () => {
     });
     expect(live2027WithRetired.totalLiquidity).toBe(1500);
     expect(live2027WithRetired.accountItems).toHaveLength(2);
+  });
+
+  it('infers effective activeFromYm from earliestSnapshotYm when explicit activeFromYm is absent', () => {
+    // Explicit activeFromYm wins over earliestSnapshotYm
+    const explicitMeta = JSON.stringify({ activeFromYm: '2025-06' });
+    expect(getEffectiveActiveFromYm(explicitMeta, '2024-01')).toBe('2025-06');
+
+    // Falls back to earliestSnapshotYm when activeFromYm is not set
+    expect(getEffectiveActiveFromYm('{}', '2025-03')).toBe('2025-03');
+    expect(getEffectiveActiveFromYm('{}', '  2025-03  ')).toBe('2025-03');
+
+    // Empty/whitespace/null returns null
+    expect(getEffectiveActiveFromYm('{}', null)).toBeNull();
+    expect(getEffectiveActiveFromYm('{}', '   ')).toBeNull();
+    expect(getEffectiveActiveFromYm('{}')).toBeNull();
+
+    // isEntityActiveInYear hides a 2025-opened account in 2024 when earliestSnapshotYm is provided
+    expect(isEntityActiveInYear('{}', 2024)).toBe(true); // backward-compatible default
+    expect(isEntityActiveInYear('{}', 2024, '2025-02')).toBe(false);
+    expect(isEntityActiveInYear('{}', 2025, '2025-02')).toBe(true);
+    expect(isEntityActiveInYear('{}', 2026, '2025-02')).toBe(true);
+
+    // Combines earliestSnapshotYm with retiredAfterYm
+    const retiredMeta = JSON.stringify({ retiredAfterYm: '2025-11' });
+    expect(isEntityActiveInYear(retiredMeta, 2024, '2025-02')).toBe(false);
+    expect(isEntityActiveInYear(retiredMeta, 2025, '2025-02')).toBe(true);
+    expect(isEntityActiveInYear(retiredMeta, 2026, '2025-02')).toBe(false);
   });
 });

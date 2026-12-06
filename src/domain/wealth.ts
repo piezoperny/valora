@@ -201,6 +201,16 @@ export function withUpdatedLifecycleMeta(
   return JSON.stringify(obj);
 }
 
+export function getEffectiveActiveFromYm(
+  metadataJson: string,
+  earliestSnapshotYm?: string | null,
+): string | null {
+  const { activeFromYm } = parseLifecycleMeta(metadataJson);
+  if (activeFromYm) return activeFromYm;
+  const trimmed = earliestSnapshotYm?.trim();
+  return trimmed ? trimmed : null;
+}
+
 export function isEntityActiveInMonth(
   metadataJson: string,
   yearMonth: string,
@@ -214,9 +224,14 @@ export function isEntityActiveInMonth(
 export function isEntityActiveInYear(
   metadataJson: string,
   year: number,
+  earliestSnapshotYm?: string | null,
 ): boolean {
-  const { activeFromYm, retiredAfterYm } = parseLifecycleMeta(metadataJson);
-  const start = activeFromYm ?? '0000-01';
+  const { retiredAfterYm } = parseLifecycleMeta(metadataJson);
+  const effectiveActiveFrom = getEffectiveActiveFromYm(
+    metadataJson,
+    earliestSnapshotYm,
+  );
+  const start = effectiveActiveFrom ?? '0000-01';
   const end = retiredAfterYm ?? '9999-12';
   const yearStart = `${year}-01`;
   const yearEnd = `${year}-12`;

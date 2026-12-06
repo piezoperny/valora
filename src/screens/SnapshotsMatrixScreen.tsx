@@ -14,8 +14,9 @@ import {
   buildNetWorthTimeline,
   type NetWorthTimelinePoint,
 } from '../domain/analytics';
+import { getHoldingSharesAtMonth } from '../domain/portfolio';
 import {
-  isEntityActiveInMonth,
+  getEffectiveActiveFromYm,
   isEntityActiveInYear,
   parseLifecycleMeta,
 } from '../domain/wealth';
@@ -25,6 +26,7 @@ import {
   type AccountSnapshot,
   type Holding,
   type HoldingSnapshot,
+  type HoldingTrade,
   type MonthlySnapshot,
   type Transaction,
 } from '../types/models';
@@ -33,6 +35,7 @@ import {
   Card,
   FilterChip,
   PillBadge,
+  SegmentedControl,
   TabularAmount,
 } from '../components/ui';
 import {
@@ -51,12 +54,17 @@ export interface SnapshotsMatrixScreenProps {
   accountSnapshots: readonly AccountSnapshot[];
   holdingSnapshots?: readonly HoldingSnapshot[];
   etfSnapshots?: readonly HoldingSnapshot[];
+  holdingTrades?: readonly HoldingTrade[];
   transactions: readonly Transaction[];
   currency?: string;
   onSaveAccountSnapshot: (
     yearMonth: string,
     accountId: string,
     balance: number,
+  ) => Promise<void> | void;
+  onDeleteAccountSnapshot?: (
+    yearMonth: string,
+    accountId: string,
   ) => Promise<void> | void;
   onSaveEtfSnapshot: (
     yearMonth: string,
@@ -81,6 +89,14 @@ export interface SnapshotsMatrixScreenProps {
     metadataJson: string,
   ) => Promise<void> | void;
 }
+
+type HalfView = 'H1' | 'H2' | 'FULL';
+
+const HALF_VIEW_OPTIONS: readonly { value: HalfView; label: string }[] = [
+  { value: 'H1', label: 'H1 (Jan–Jun)' },
+  { value: 'H2', label: 'H2 (Jul–Dec)' },
+  { value: 'FULL', label: 'Full Year' },
+];
 
 const MONTH_LABELS = [
   'Jan',
@@ -109,6 +125,21 @@ function isLiabilityAccount(acc: Account): boolean {
   return acc.is_liability === 1 || LIABILITY_GROUP_TYPES.has(acc.group_type);
 }
 
+function isActiveInCol(
+  metadataJson: string,
+  colYm: string,
+  inferredStartYm: string | null,
+): boolean {
+  const { retiredAfterYm } = parseLifecycleMeta(metadataJson);
+  const start = getEffectiveActiveFromYm(metadataJson, inferredStartYm);
+  if (start && colYm < start) return false;
+  if (retiredAfterYm && colYm > retiredAfterYm) return false;
+  return true;
+}
+
+const EMPTY_HOLDING_SNAPSHOTS: readonly HoldingSnapshot[] = [];
+const EMPTY_HOLDING_TRADES: readonly HoldingTrade[] = [];
+
 export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   accounts,
   holdings,
@@ -116,9 +147,11 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   accountSnapshots,
   holdingSnapshots,
   etfSnapshots,
+  holdingTrades = EMPTY_HOLDING_TRADES,
   transactions,
   currency = '€',
   onSaveAccountSnapshot,
+  onDeleteAccountSnapshot,
   onSaveEtfSnapshot,
   onSaveBatchCheckIn,
   onAddAccount,
@@ -126,9 +159,11 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   onUpdateAccountMetadata,
   onUpdateHoldingMetadata,
 }) => {
-  const resolvedHoldingSnapshots = holdingSnapshots ?? etfSnapshots ?? [];
+  const resolvedHoldingSnapshots =
+    holdingSnapshots ?? etfSnapshots ?? EMPTY_HOLDING_SNAPSHOTS;
   const currentYm = getCurrentYearMonth();
   const currentYear = Number(currentYm.slice(0, 4));
+  const currentMonth = Number(currentYm.slice(5, 7));
   const [showRetired, setShowRetired] = useState(false);
   const [retireTarget, setRetireTarget] = useState<RetireEntityTarget | null>(null);
 
@@ -144,6 +179,16 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   }, [monthlySnapshots, currentYear]);
 
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
+  const [halfView, setHalfView] = useState<HalfView>(
+    currentMonth >= 7 ? 'H2' : 'H1',
+  );
+  const handleYearChange = (yr: number) => {
+    setSelectedYear(yr);
+    setHalfView(
+      yr === currentYear ? (currentMonth >= 7 ? 'H2' : 'H1') : 'FULL',
+    );
+  };
+
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [addEtfOpen, setAddEtfOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
@@ -157,6 +202,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     yearMonth: string;
     accountId: string;
     value: string;
+    hadExisting: boolean;
   } | null>(null);
 
   // Desktop modal/popover edit state for Holding cell (shares + price)
@@ -185,6 +231,64 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     () => holdings.filter((h) => h.deleted_at_ms === null && h.is_archived === 0),
     [holdings],
   );
+
+  const earliestAccSnapYm = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of accountSnapshots) {
+      if (s.deleted_at_ms !== null) continue;
+      const prev = map.get(s.account_id);
+      if (!prev || s.year_month < prev) {
+        map.set(s.account_id, s.year_month);
+      }
+    }
+    return map;
+  }, [accountSnapshots]);
+
+  const earliestHoldingSnapYm = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of resolvedHoldingSnapshots) {
+      if (s.deleted_at_ms !== null) continue;
+      const prev = map.get(s.holding_id);
+      if (!prev || s.year_month < prev) {
+        map.set(s.holding_id, s.year_month);
+      }
+    }
+    return map;
+  }, [resolvedHoldingSnapshots]);
+
+  const latestAccSnapYm = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of accountSnapshots) {
+      if (s.deleted_at_ms !== null) continue;
+      const prev = map.get(s.account_id);
+      if (!prev || s.year_month > prev) {
+        map.set(s.account_id, s.year_month);
+      }
+    }
+    return map;
+  }, [accountSnapshots]);
+
+  const latestHoldingSnapYm = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of resolvedHoldingSnapshots) {
+      if (s.deleted_at_ms !== null) continue;
+      const prev = map.get(s.holding_id);
+      if (!prev || s.year_month > prev) {
+        map.set(s.holding_id, s.year_month);
+      }
+    }
+    return map;
+  }, [resolvedHoldingSnapshots]);
+
+  const holdingsWithTrades = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of holdingTrades) {
+      if (t.deleted_at_ms === null) {
+        set.add(t.holding_id);
+      }
+    }
+    return set;
+  }, [holdingTrades]);
 
   const nonZeroAccInYearSet = useMemo(() => {
     const prefix = `${selectedYear}-`;
@@ -215,38 +319,75 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   const retiredCount = useMemo(() => {
     let count = 0;
     for (const a of activeAccounts) {
-      if (!isEntityActiveInYear(a.metadata_json, selectedYear) && !nonZeroAccInYearSet.has(a.id)) {
+      const inferred =
+        selectedYear < currentYear ? earliestAccSnapYm.get(a.id) ?? null : null;
+      if (
+        !isEntityActiveInYear(a.metadata_json, selectedYear, inferred) &&
+        !nonZeroAccInYearSet.has(a.id)
+      ) {
         count++;
       }
     }
     for (const h of activeHoldings) {
-      if (!isEntityActiveInYear(h.metadata_json, selectedYear) && !nonZeroHoldingInYearSet.has(h.id)) {
+      const inferred =
+        selectedYear < currentYear
+          ? earliestHoldingSnapYm.get(h.id) ?? null
+          : null;
+      if (
+        !isEntityActiveInYear(h.metadata_json, selectedYear, inferred) &&
+        !nonZeroHoldingInYearSet.has(h.id)
+      ) {
         count++;
       }
     }
     return count;
-  }, [activeAccounts, activeHoldings, selectedYear, nonZeroAccInYearSet, nonZeroHoldingInYearSet]);
+  }, [
+    activeAccounts,
+    activeHoldings,
+    selectedYear,
+    currentYear,
+    earliestAccSnapYm,
+    earliestHoldingSnapYm,
+    nonZeroAccInYearSet,
+    nonZeroHoldingInYearSet,
+  ]);
 
   const visibleDesktopAccounts = useMemo(
     () =>
-      activeAccounts.filter(
-        (a) =>
-          showRetired ||
-          isEntityActiveInYear(a.metadata_json, selectedYear) ||
-          nonZeroAccInYearSet.has(a.id),
-      ),
-    [activeAccounts, showRetired, selectedYear, nonZeroAccInYearSet],
+      activeAccounts.filter((a) => {
+        if (showRetired || nonZeroAccInYearSet.has(a.id)) return true;
+        const inferred =
+          selectedYear < currentYear ? earliestAccSnapYm.get(a.id) ?? null : null;
+        return isEntityActiveInYear(a.metadata_json, selectedYear, inferred);
+      }),
+    [
+      activeAccounts,
+      showRetired,
+      selectedYear,
+      currentYear,
+      earliestAccSnapYm,
+      nonZeroAccInYearSet,
+    ],
   );
 
   const visibleDesktopHoldings = useMemo(
     () =>
-      activeHoldings.filter(
-        (h) =>
-          showRetired ||
-          isEntityActiveInYear(h.metadata_json, selectedYear) ||
-          nonZeroHoldingInYearSet.has(h.id),
-      ),
-    [activeHoldings, showRetired, selectedYear, nonZeroHoldingInYearSet],
+      activeHoldings.filter((h) => {
+        if (showRetired || nonZeroHoldingInYearSet.has(h.id)) return true;
+        const inferred =
+          selectedYear < currentYear
+            ? earliestHoldingSnapYm.get(h.id) ?? null
+            : null;
+        return isEntityActiveInYear(h.metadata_json, selectedYear, inferred);
+      }),
+    [
+      activeHoldings,
+      showRetired,
+      selectedYear,
+      currentYear,
+      earliestHoldingSnapYm,
+      nonZeroHoldingInYearSet,
+    ],
   );
 
   const cashSavingsAccounts = useMemo(
@@ -325,13 +466,29 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     return map;
   }, [resolvedHoldingSnapshots]);
 
-  // Columns for selectedYear: Prior Dec + 12 months
+  // Columns for selectedYear: H1 (Prior Dec + Jan..Jun), H2 (Jun + Jul..Dec), or FULL (Prior Dec + Jan..Dec)
   const yearColumns = useMemo(() => {
     const priorDec = `${selectedYear - 1}-12`;
+    if (halfView === 'H2') {
+      const cols: { key: string; label: string; isPrior: boolean }[] = [
+        { key: `${selectedYear}-06`, label: 'Jun', isPrior: true },
+      ];
+      for (let m = 7; m <= 12; m++) {
+        const mm = String(m).padStart(2, '0');
+        cols.push({
+          key: `${selectedYear}-${mm}`,
+          label: MONTH_LABELS[m - 1],
+          isPrior: false,
+        });
+      }
+      return cols;
+    }
+
+    const endMonth = halfView === 'H1' ? 6 : 12;
     const cols: { key: string; label: string; isPrior: boolean }[] = [
       { key: priorDec, label: `Dec ${String(selectedYear - 1).slice(2)}`, isPrior: true },
     ];
-    for (let m = 1; m <= 12; m++) {
+    for (let m = 1; m <= endMonth; m++) {
       const mm = String(m).padStart(2, '0');
       cols.push({
         key: `${selectedYear}-${mm}`,
@@ -340,7 +497,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       });
     }
     return cols;
-  }, [selectedYear]);
+  }, [selectedYear, halfView]);
 
   // Pre-fill mobile drafts when mobileMonth or snapshots change
   useEffect(() => {
@@ -358,7 +515,18 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     for (const h of activeHoldings) {
       const curr = holdingSnapMap.get(`${mobileMonth}:${h.id}`);
       const prev = holdingSnapMap.get(`${prevYm}:${h.id}`);
-      const shares = curr ? curr.shares : prev ? prev.shares : 0;
+      const shares = holdingsWithTrades.has(h.id)
+        ? getHoldingSharesAtMonth(
+            h.id,
+            mobileMonth,
+            holdingTrades,
+            resolvedHoldingSnapshots,
+          )
+        : curr
+          ? curr.shares
+          : prev
+            ? prev.shares
+            : 0;
       const price = curr ? curr.unit_price : prev ? prev.unit_price : 0;
       nextEtf[h.id] = {
         shares: String(shares),
@@ -367,7 +535,16 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     }
     setMobileEtfDraft(nextEtf);
     setMobileSavedBanner(false);
-  }, [mobileMonth, activeAccounts, activeHoldings, accSnapMap, holdingSnapMap]);
+  }, [
+    mobileMonth,
+    activeAccounts,
+    activeHoldings,
+    accSnapMap,
+    holdingSnapMap,
+    holdingsWithTrades,
+    holdingTrades,
+    resolvedHoldingSnapshots,
+  ]);
 
   const handlePrefillFromPrevMonth = () => {
     const prevYm = addMonthsToYearMonth(mobileMonth, -1);
@@ -381,8 +558,18 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     const nextEtf: Record<string, { shares: string; unitPrice: string }> = {};
     for (const h of activeHoldings) {
       const prev = holdingSnapMap.get(`${prevYm}:${h.id}`);
+      const shares = holdingsWithTrades.has(h.id)
+        ? getHoldingSharesAtMonth(
+            h.id,
+            mobileMonth,
+            holdingTrades,
+            resolvedHoldingSnapshots,
+          )
+        : prev
+          ? prev.shares
+          : 0;
       nextEtf[h.id] = {
-        shares: String(prev ? prev.shares : 0),
+        shares: String(shares),
         unitPrice: String(prev ? prev.unit_price : 0),
       };
     }
@@ -469,9 +656,16 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
   const commitAccCell = async () => {
     if (!editingAccCell) return;
-    const val = Number.parseFloat(editingAccCell.value);
-    const { yearMonth, accountId } = editingAccCell;
+    const { yearMonth, accountId, value, hadExisting } = editingAccCell;
     setEditingAccCell(null);
+    const trimmed = value.trim();
+    if (trimmed === '') {
+      if (hadExisting && onDeleteAccountSnapshot) {
+        await onDeleteAccountSnapshot(yearMonth, accountId);
+      }
+      return;
+    }
+    const val = Number.parseFloat(trimmed.replace(',', '.'));
     if (Number.isFinite(val)) {
       await onSaveAccountSnapshot(yearMonth, accountId, val);
     }
@@ -480,14 +674,21 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   const commitEtfCell = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingEtfCell) return;
-    const sh = Number.parseFloat(editingEtfCell.shares) || 0;
+    const sh = holdingsWithTrades.has(editingEtfCell.holding.id)
+      ? getHoldingSharesAtMonth(
+          editingEtfCell.holding.id,
+          editingEtfCell.yearMonth,
+          holdingTrades,
+          resolvedHoldingSnapshots,
+        )
+      : Number.parseFloat(editingEtfCell.shares) || 0;
     const pr = Number.parseFloat(editingEtfCell.unitPrice) || 0;
     const { yearMonth, holding } = editingEtfCell;
     setEditingEtfCell(null);
     await onSaveEtfSnapshot(yearMonth, holding.id, sh, pr, sh * pr);
   };
 
-  // Helper to compute Avg across the 12 months of selectedYear
+  // Helper to compute Avg across the displayed months of selectedYear
   const monthKeysOnly = yearColumns.slice(1).map((c) => c.key);
 
   const avgForMetric = (
@@ -506,58 +707,198 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   };
 
   const renderDesktopAccountRows = (list: readonly Account[], isLiability = false) =>
-    list.map((acc) => (
-      <tr key={acc.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
-        <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08] truncate max-w-[180px]">
-          <span className={isLiability ? 'text-coral' : undefined}>{acc.name}</span>
-        </td>
-        {yearColumns.map((col) => {
-          const snap = accSnapMap.get(`${col.key}:${acc.id}`);
-          const isEditing =
-            editingAccCell?.yearMonth === col.key &&
-            editingAccCell?.accountId === acc.id;
-          return (
-            <td
-              key={col.key}
-              onClick={() => {
-                if (!isEditing) {
-                  setEditingAccCell({
-                    yearMonth: col.key,
-                    accountId: acc.id,
-                    value: String(snap?.balance ?? 0),
-                  });
-                }
-              }}
-              className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
-            >
-              {isEditing ? (
-                <input
-                  type="number"
-                  step="any"
-                  autoFocus
-                  value={editingAccCell.value}
-                  onChange={(e) =>
+    list.map((acc) => {
+      const inferredStart =
+        selectedYear < currentYear ? earliestAccSnapYm.get(acc.id) ?? null : null;
+      return (
+        <tr key={acc.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+          <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08] max-w-[190px]">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className={['truncate', isLiability ? 'text-coral' : ''].filter(Boolean).join(' ')}>
+                {acc.name}
+              </span>
+              <button
+                type="button"
+                data-testid={`retire-account-${acc.id}`}
+                onClick={() => setRetireTarget({ kind: 'account', account: acc })}
+                title="Lifecycle / Retire"
+                aria-label={`Lifecycle for ${acc.name}`}
+                className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
+              >
+                <Archive className="w-3 h-3" />
+              </button>
+            </div>
+          </td>
+          {yearColumns.map((col) => {
+            const snap = accSnapMap.get(`${col.key}:${acc.id}`);
+            const activeInCol = isActiveInCol(acc.metadata_json, col.key, inferredStart);
+            if (!activeInCol && !snap) {
+              return (
+                <td
+                  key={col.key}
+                  title={`Inactive in ${col.key}`}
+                  className="px-1.5 py-1 text-right tabular-nums opacity-40 text-ink-muted-light dark:text-ink-muted-dark select-none cursor-default"
+                >
+                  —
+                </td>
+              );
+            }
+            const isEditing =
+              editingAccCell?.yearMonth === col.key &&
+              editingAccCell?.accountId === acc.id;
+            return (
+              <td
+                key={col.key}
+                data-testid={`acc-cell-${acc.id}-${col.key}`}
+                onClick={() => {
+                  if (!isEditing) {
                     setEditingAccCell({
-                      ...editingAccCell,
-                      value: e.target.value,
-                    })
+                      yearMonth: col.key,
+                      accountId: acc.id,
+                      value: snap ? String(snap.balance) : '',
+                      hadExisting: Boolean(snap),
+                    });
                   }
-                  onBlur={commitAccCell}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitAccCell();
-                    if (e.key === 'Escape') setEditingAccCell(null);
-                  }}
-                  className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
+                }}
+                className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
+              >
+                {isEditing ? (
+                  <input
+                    type="number"
+                    step="any"
+                    autoFocus
+                    placeholder="0"
+                    value={editingAccCell.value}
+                    onChange={(e) =>
+                      setEditingAccCell({
+                        ...editingAccCell,
+                        value: e.target.value,
+                      })
+                    }
+                    onBlur={commitAccCell}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitAccCell();
+                      if (e.key === 'Escape') setEditingAccCell(null);
+                    }}
+                    className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
+                  />
+                ) : (
+                  <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
+                    <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                    {snap ? (
+                      <TabularAmount
+                        amount={isLiability ? -Math.abs(snap.balance) : snap.balance}
+                        currency={currency}
+                        decimals={0}
+                        className={isLiability ? 'text-coral' : undefined}
+                      />
+                    ) : (
+                      <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
+                        +
+                      </span>
+                    )}
+                  </div>
+                )}
+              </td>
+            );
+          })}
+          <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
+            {(() => {
+              const vals = monthKeysOnly
+                .map((ym) => accSnapMap.get(`${ym}:${acc.id}`)?.balance)
+                .filter((v): v is number => v !== undefined);
+              if (vals.length === 0) return '—';
+              const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+              return (
+                <TabularAmount
+                  amount={isLiability ? -Math.abs(avg) : avg}
+                  currency={currency}
+                  decimals={0}
+                  className={isLiability ? 'text-coral' : undefined}
                 />
-              ) : (
+              );
+            })()}
+          </td>
+        </tr>
+      );
+    });
+
+  const renderDesktopHoldingRows = (list: readonly Holding[]) =>
+    list.map((h) => {
+      const inferredStart =
+        selectedYear < currentYear ? earliestHoldingSnapYm.get(h.id) ?? null : null;
+      const isTradeTracked = holdingsWithTrades.has(h.id);
+      return (
+        <tr key={h.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+          <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <span>{h.symbol}</span>
+                <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
+                  {h.asset_class}
+                </span>
+              </span>
+              <button
+                type="button"
+                data-testid={`retire-holding-${h.id}`}
+                onClick={() => setRetireTarget({ kind: 'holding', holding: h })}
+                title="Lifecycle / Retire"
+                aria-label={`Lifecycle for ${h.symbol}`}
+                className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
+              >
+                <Archive className="w-3 h-3" />
+              </button>
+            </div>
+          </td>
+          {yearColumns.map((col) => {
+            const snap = holdingSnapMap.get(`${col.key}:${h.id}`);
+            const snapValue = snap ? snap.shares * snap.unit_price : null;
+            const activeInCol = isActiveInCol(h.metadata_json, col.key, inferredStart);
+            if (!activeInCol && !snap) {
+              return (
+                <td
+                  key={col.key}
+                  title={`Inactive in ${col.key}`}
+                  className="px-1.5 py-1 text-right tabular-nums opacity-40 text-ink-muted-light dark:text-ink-muted-dark select-none cursor-default"
+                >
+                  —
+                </td>
+              );
+            }
+            const effectiveShares = isTradeTracked
+              ? getHoldingSharesAtMonth(
+                  h.id,
+                  col.key,
+                  holdingTrades,
+                  resolvedHoldingSnapshots,
+                )
+              : (snap?.shares ?? 0);
+            return (
+              <td
+                key={col.key}
+                data-testid={`holding-cell-${h.id}-${col.key}`}
+                onClick={() =>
+                  setEditingEtfCell({
+                    yearMonth: col.key,
+                    holding: h,
+                    shares: String(effectiveShares),
+                    unitPrice: String(snap?.unit_price ?? 0),
+                  })
+                }
+                className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
+                title={
+                  isTradeTracked
+                    ? 'Click to edit unit price (shares auto-derived from trades)'
+                    : 'Click to edit shares & price'
+                }
+              >
                 <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
                   <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
-                  {snap ? (
+                  {snapValue !== null ? (
                     <TabularAmount
-                      amount={isLiability ? -Math.abs(snap.balance) : snap.balance}
+                      amount={snapValue}
                       currency={currency}
                       decimals={0}
-                      className={isLiability ? 'text-coral' : undefined}
                     />
                   ) : (
                     <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
@@ -565,113 +906,25 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     </span>
                   )}
                 </div>
-              )}
-            </td>
-          );
-        })}
-        <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
-          {(() => {
-            const vals = monthKeysOnly
-              .map((ym) => accSnapMap.get(`${ym}:${acc.id}`)?.balance)
-              .filter((v): v is number => v !== undefined);
-            if (vals.length === 0) return '—';
-            const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-            return (
-              <TabularAmount
-                amount={isLiability ? -Math.abs(avg) : avg}
-                currency={currency}
-                decimals={0}
-                className={isLiability ? 'text-coral' : undefined}
-              />
-            );
-          })()}
-        </td>
-      </tr>
-    ));
-
-  const renderDesktopHoldingRows = (list: readonly Holding[]) =>
-    list.map((h) => (
-      <tr key={h.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
-        <td className="sticky left-0 z-10 bg-surface-light dark:bg-surface-dark px-3 py-2 font-medium border-r border-black/[0.06] dark:border-white/[0.08]">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="inline-flex items-center gap-1.5 truncate">
-              <span>{h.symbol}</span>
-              <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
-                {h.asset_class}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setRetireTarget({ kind: 'holding', holding: h })}
-              title="Lifecycle / Retire"
-              aria-label={`Lifecycle for ${h.symbol}`}
-              className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors"
-            >
-              <Archive className="w-3 h-3" />
-            </button>
-          </div>
-        </td>
-        {yearColumns.map((col) => {
-          const snap = holdingSnapMap.get(`${col.key}:${h.id}`);
-          const snapValue = snap ? snap.shares * snap.unit_price : null;
-          const activeInCol = isEntityActiveInMonth(h.metadata_json, col.key);
-          if (!activeInCol && !snap) {
-            return (
-              <td
-                key={col.key}
-                title={`Inactive in ${col.key}`}
-                className="px-1.5 py-1 text-right tabular-nums opacity-40 text-ink-muted-light dark:text-ink-muted-dark select-none cursor-default"
-              >
-                —
               </td>
             );
-          }
-          return (
-            <td
-              key={col.key}
-              onClick={() =>
-                setEditingEtfCell({
-                  yearMonth: col.key,
-                  holding: h,
-                  shares: String(snap?.shares ?? 0),
-                  unitPrice: String(snap?.unit_price ?? 0),
+          })}
+          <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
+            {(() => {
+              const vals = monthKeysOnly
+                .map((ym) => {
+                  const s = holdingSnapMap.get(`${ym}:${h.id}`);
+                  return s ? s.shares * s.unit_price : undefined;
                 })
-              }
-              className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
-              title="Click to edit shares & price"
-            >
-              <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
-                <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
-                {snapValue !== null ? (
-                  <TabularAmount
-                    amount={snapValue}
-                    currency={currency}
-                    decimals={0}
-                  />
-                ) : (
-                  <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
-                    +
-                  </span>
-                )}
-              </div>
-            </td>
-          );
-        })}
-        <td className="px-3 py-2 text-right tabular-nums border-l border-black/[0.06] dark:border-white/[0.08] cursor-default">
-          {(() => {
-            const vals = monthKeysOnly
-              .map((ym) => {
-                const s = holdingSnapMap.get(`${ym}:${h.id}`);
-                return s ? s.shares * s.unit_price : undefined;
-              })
-              .filter((v): v is number => v !== undefined);
-            if (vals.length === 0) return '—';
-            const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-            return <TabularAmount amount={avg} currency={currency} decimals={0} />;
-          })()}
-        </td>
-      </tr>
-    ));
+                .filter((v): v is number => v !== undefined);
+              if (vals.length === 0) return '—';
+              const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+              return <TabularAmount amount={avg} currency={currency} decimals={0} />;
+            })()}
+          </td>
+        </tr>
+      );
+    });
 
   const renderSectionHeaderRow = (
     sectionKey: string,
@@ -747,25 +1000,35 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       {/* ===================================================================== */}
       <div className="hidden lg:block space-y-3" data-testid="desktop-year-matrix">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-1.5">
               {availableYears.map((yr) => (
                 <FilterChip
                   key={yr}
                   label={String(yr)}
                   selected={selectedYear === yr}
-                  onClick={() => setSelectedYear(yr)}
+                  onClick={() => handleYearChange(yr)}
                 />
               ))}
               <FilterChip
                 data-testid="toggle-show-retired"
                 label={
                   showRetired
-                    ? `Showing retired (${retiredCount})`
-                    : `Retired hidden (${retiredCount})`
+                    ? `Showing hidden / retired (${retiredCount})`
+                    : `Show hidden / retired (${retiredCount})`
                 }
                 selected={showRetired}
                 onClick={() => setShowRetired((v) => !v)}
+              />
+            </div>
+
+            <div data-testid="half-view-control">
+              <SegmentedControl<HalfView>
+                options={HALF_VIEW_OPTIONS}
+                value={halfView}
+                onChange={setHalfView}
+                size="sm"
+                ariaLabel="Matrix half-year view"
               />
             </div>
 
@@ -1404,6 +1667,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   onChange={(val) =>
                     setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
                   }
+                  onRetire={() => setRetireTarget({ kind: 'account', account: acc })}
                 />
               ))}
             </div>
@@ -1440,6 +1704,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
               >
                 <div className="space-y-3">
                   {groupHoldings.map((h) => {
+                    const isTradeTracked = holdingsWithTrades.has(h.id);
                     const draft = mobileEtfDraft[h.id] ?? {
                       shares: '0',
                       unitPrice: '0',
@@ -1452,17 +1717,31 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                         key={h.id}
                         className="rounded-2xl bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 p-3 space-y-2"
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-semibold">
-                            {h.symbol}{' '}
-                            <span className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark">
-                              {h.asset_class}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-sm font-semibold truncate">
+                              {h.symbol}{' '}
+                              <span className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark">
+                                {h.asset_class}
+                              </span>
                             </span>
-                          </span>
+                            <button
+                              type="button"
+                              data-testid={`mobile-retire-holding-${h.id}`}
+                              onClick={() =>
+                                setRetireTarget({ kind: 'holding', holding: h })
+                              }
+                              title="Lifecycle / Retire"
+                              aria-label={`Lifecycle for ${h.symbol}`}
+                              className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
+                            >
+                              <Archive className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                           <TabularAmount
                             amount={total}
                             currency={currency}
-                            className="text-sm font-semibold"
+                            className="text-sm font-semibold shrink-0"
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-2">
@@ -1473,15 +1752,27 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             <input
                               type="number"
                               step="any"
+                              disabled={isTradeTracked}
                               value={draft.shares}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                if (isTradeTracked) return;
                                 setMobileEtfDraft((prev) => ({
                                   ...prev,
                                   [h.id]: { ...draft, shares: e.target.value },
-                                }))
-                              }
-                              className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
+                                }));
+                              }}
+                              className={[
+                                'w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums border border-black/[0.06] dark:border-white/[0.08]',
+                                isTradeTracked
+                                  ? 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 text-ink-muted-light dark:text-ink-muted-dark cursor-not-allowed opacity-75'
+                                  : 'bg-surface-light dark:bg-surface-dark',
+                              ].join(' ')}
                             />
+                            {isTradeTracked && (
+                              <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
+                                Auto from Portfolio trades
+                              </span>
+                            )}
                           </div>
                           <div>
                             <label className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mb-0.5">
@@ -1528,6 +1819,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   onChange={(val) =>
                     setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
                   }
+                  onRetire={() => setRetireTarget({ kind: 'account', account: acc })}
                 />
               ))}
             </div>
@@ -1553,6 +1845,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   onChange={(val) =>
                     setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
                   }
+                  onRetire={() => setRetireTarget({ kind: 'account', account: acc })}
                 />
               ))}
             </div>
@@ -1586,71 +1879,91 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             ? `${editingEtfCell.holding.symbol} · ${editingEtfCell.yearMonth}`
             : ''
         }
-        subtitle="Update shares and unit price for this month"
+        subtitle={
+          editingEtfCell && holdingsWithTrades.has(editingEtfCell.holding.id)
+            ? 'Shares are auto-derived from Portfolio trades — update unit price for this month'
+            : 'Update shares and unit price for this month'
+        }
         maxWidthClass="sm:max-w-sm"
       >
-        {editingEtfCell && (
-          <form onSubmit={commitEtfCell} className="space-y-3.5">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
-                  Shares
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  autoFocus
-                  value={editingEtfCell.shares}
-                  onChange={(e) =>
-                    setEditingEtfCell({
-                      ...editingEtfCell,
-                      shares: e.target.value,
-                    })
+        {editingEtfCell && (() => {
+          const isTradeTracked = holdingsWithTrades.has(editingEtfCell.holding.id);
+          return (
+            <form onSubmit={commitEtfCell} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+                    Shares
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    autoFocus={!isTradeTracked}
+                    disabled={isTradeTracked}
+                    value={editingEtfCell.shares}
+                    onChange={(e) => {
+                      if (isTradeTracked) return;
+                      setEditingEtfCell({
+                        ...editingEtfCell,
+                        shares: e.target.value,
+                      });
+                    }}
+                    className={[
+                      'w-full rounded-xl px-3 py-2 text-sm tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]',
+                      isTradeTracked ? 'opacity-70 cursor-not-allowed' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                  />
+                  {isTradeTracked && (
+                    <span className="block text-[11px] text-ink-muted-light dark:text-ink-muted-dark mt-1">
+                      Auto from Portfolio trades
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+                    Unit Price ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    autoFocus={isTradeTracked}
+                    value={editingEtfCell.unitPrice}
+                    onChange={(e) =>
+                      setEditingEtfCell({
+                        ...editingEtfCell,
+                        unitPrice: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-xl px-3 py-2 text-sm tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-surface-muted-light dark:bg-surface-muted-dark p-3 flex items-center justify-between">
+                <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                  Computed Value
+                </span>
+                <TabularAmount
+                  amount={
+                    (Number.parseFloat(editingEtfCell.shares) || 0) *
+                    (Number.parseFloat(editingEtfCell.unitPrice) || 0)
                   }
-                  className="w-full rounded-xl px-3 py-2 text-sm tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                  currency={currency}
+                  className="text-base font-semibold"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
-                  Unit Price ({currency})
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  value={editingEtfCell.unitPrice}
-                  onChange={(e) =>
-                    setEditingEtfCell({
-                      ...editingEtfCell,
-                      unitPrice: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-xl px-3 py-2 text-sm tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-                />
-              </div>
-            </div>
 
-            <div className="rounded-xl bg-surface-muted-light dark:bg-surface-muted-dark p-3 flex items-center justify-between">
-              <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                Computed Value
-              </span>
-              <TabularAmount
-                amount={
-                  (Number.parseFloat(editingEtfCell.shares) || 0) *
-                  (Number.parseFloat(editingEtfCell.unitPrice) || 0)
-                }
-                currency={currency}
-                className="text-base font-semibold"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full rounded-2xl py-2.5 text-sm font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
-            >
-              Save Position
-            </button>
-          </form>
-        )}
+              <button
+                type="submit"
+                className="w-full rounded-2xl py-2.5 text-sm font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
+              >
+                Save Position
+              </button>
+            </form>
+          );
+        })()}
       </BottomSheetOrModal>
 
       {/* Guided Desktop Monthly Check-In Modal */}
@@ -1695,25 +2008,43 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 {groupName}
               </span>
               {groupHoldings.map((h) => {
+                const isTradeTracked = holdingsWithTrades.has(h.id);
                 const draft = mobileEtfDraft[h.id] ?? {
                   shares: '0',
                   unitPrice: '0',
                 };
                 return (
                   <div key={h.id} className="grid grid-cols-3 gap-2 items-center">
-                    <span className="text-xs font-semibold truncate">{h.symbol}</span>
+                    <div className="min-w-0">
+                      <span className="block text-xs font-semibold truncate">{h.symbol}</span>
+                      {isTradeTracked && (
+                        <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark truncate">
+                          Auto from Portfolio trades
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="number"
                       step="any"
                       placeholder="Shares"
+                      disabled={isTradeTracked}
+                      title={
+                        isTradeTracked ? 'Auto from Portfolio trades' : 'Shares'
+                      }
                       value={draft.shares}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        if (isTradeTracked) return;
                         setMobileEtfDraft((prev) => ({
                           ...prev,
                           [h.id]: { ...draft, shares: e.target.value },
-                        }))
-                      }
-                      className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                        }));
+                      }}
+                      className={[
+                        'rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]',
+                        isTradeTracked ? 'opacity-70 cursor-not-allowed' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
                     />
                     <input
                       type="number"
@@ -1838,6 +2169,13 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       <RetireEntityModal
         open={retireTarget !== null}
         entity={retireTarget}
+        lastSnapshotYm={
+          retireTarget
+            ? retireTarget.kind === 'account'
+              ? latestAccSnapYm.get(retireTarget.account.id) ?? null
+              : latestHoldingSnapYm.get(retireTarget.holding.id) ?? null
+            : null
+        }
         onClose={() => setRetireTarget(null)}
         onSave={async (nextMeta) => {
           if (!retireTarget) return;
@@ -1901,6 +2239,7 @@ interface MobileAccountInputRowProps {
   currency: string;
   value: string;
   onChange: (val: string) => void;
+  onRetire?: () => void;
 }
 
 const MobileAccountInputRow: React.FC<MobileAccountInputRowProps> = ({
@@ -1908,10 +2247,25 @@ const MobileAccountInputRow: React.FC<MobileAccountInputRowProps> = ({
   currency,
   value,
   onChange,
+  onRetire,
 }) => (
-  <div className="flex items-center justify-between gap-3">
-    <label className="text-sm font-medium truncate flex-1">{account.name}</label>
-    <div className="relative w-32">
+  <div className="flex items-center justify-between gap-2">
+    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      <label className="text-sm font-medium truncate">{account.name}</label>
+      {onRetire && (
+        <button
+          type="button"
+          data-testid={`mobile-retire-account-${account.id}`}
+          onClick={onRetire}
+          title="Lifecycle / Retire"
+          aria-label={`Lifecycle for ${account.name}`}
+          className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
+        >
+          <Archive className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+    <div className="relative w-32 shrink-0">
       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted-light dark:text-ink-muted-dark">
         {currency}
       </span>

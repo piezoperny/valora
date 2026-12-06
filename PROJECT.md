@@ -45,3 +45,27 @@ Every Hydrogen Plan feature assigned a milestone (none unassigned).
 | M3a | Sidebar Shell & MoneyMatter Dashboard | `src/components/layout/AppSidebar.tsx`, `src/components/dashboard/*`, `src/components/charts/{CashflowTrend,SpendingPace,FireRingGauge,Sparkline}*`, `src/screens/HomeScreen.tsx` | M2a, M2b | DONE |
 | M3b | Power Ledger & Full Analytics Suite | `src/screens/LedgerScreen.tsx`, `src/components/charts/{NetWorthDrivers,StackedNetWorth,InvestmentProjection}*`, `src/screens/InsightsScreen.tsx` | M2a, M2b | DONE |
 | M4 | Integration, Vault Backups UI & Final QA | `src/App.tsx`, `src/components/ui/TabularAmount.tsx`, `src/screens/VaultScreen.tsx`, `PROJECT.md`, `tests/e2e/playwright_pwa_e2e.py` | M3a, M3b | DONE |
+
+---
+
+# Project: Valora v3.1 — Portfolio Utile % & Snapshots Ergonomics
+
+## v3.1 Feature Inventory
+| # | Feature | Description | Milestone | Source |
+|---|---------|-------------|-----------|--------|
+| 1 | Bug-Free Modified Dietz TWR & Range Rebasing | Dust clamping (`< 1e-6` -> `0`), trade-derived shares without `snap.shares` injection, Modified Dietz sub-period math, zero-price guard, `cumTwr` rebased to `0%` at `sliced[0]` | M1 | v3.1 Plan §1.1, §3.1 |
+| 2 | Trade-Derived Shares & Effective Opening Month | `getHoldingSharesAtMonth` (`src/domain/portfolio.ts`) & `getEffectiveActiveFromYm` / `isEntityActiveInYear` (`src/domain/wealth.ts`) | M1 | v3.1 Plan §1.3, §1.4, §3.1 |
+| 3 | BG Saxo-Inspired `Return %` Chart | Plot `twrPct`, `PAD_LEFT = 42`, nice `%` Y-axis ticks & gridlines, `0%` baseline, `useId()` SVG `<clipPath>` Pine/Coral stroke & gradient shading, cursor scrubbing & `twrPct` KPI header | M2a | v3.1 Plan §1.2, §3.2 |
+| 4 | Snapshots Empty `+` Cell Fix & Soft-Delete | Initialize `+` cell to `''` (no `'0'`), blur/Escape no-op when empty, clearing existing cell calls `softDeleteAccountSnapshot` via `App.tsx` | M2b | v3.1 Plan §1.4, §3.3 |
+| 5 | Snapshots Half-Year Columns (`H1`/`H2`/`Full Year`) | `SegmentedControl` defaulting to `H2`/`H1` for current year (`Prior Dec`/`Jun` + 6 months + `Avg`) | M2b | v3.1 Plan §1.4, §3.3 |
+| 6 | Every-Row Lifecycle, Auto-Hide & Read-Only Trade Shares | `<Archive>` button + `—` cells on account rows & mobile cards, past-year `effectiveActiveFromYm` auto-hide + `Show hidden / retired (N)` chip, read-only shares for trade-tracked holdings | M2b | v3.1 Plan §1.3, §1.4, §3.3 |
+| 7 | Integration QA & Playwright E2E Verification | Full `tsc`, `vitest`, `vite build`, and expanded `playwright_pwa_e2e.py` (`1440x900` & `390x844`, Light & Dark) | M3 | v3.1 Plan §2 |
+
+## v3.1 Milestones
+| # | Name | Scope | Dependencies | Status |
+|---|------|-------|-------------|--------|
+| M1 | Fixed Modified Dietz TWR & Trade-Derived Shares Domain Engine | `src/domain/portfolio.ts`, `src/domain/wealth.ts`, `tests/domain/portfolio.test.ts`, `tests/domain/wealth.test.ts` | none | DONE |
+| M2a | BG Saxo-Inspired `PortfolioPerformanceChart` | `src/components/charts/PortfolioPerformanceChart.tsx` | M1 | DONE |
+| M2b | Snapshots Matrix Overhaul | `src/screens/SnapshotsMatrixScreen.tsx`, `src/components/forms/RetireEntityModal.tsx`, `src/db/repositories.ts`, `src/db/dbClient.ts`, `src/App.tsx`, tests | M1 | DONE |
+| M3 | Integration QA & Playwright E2E Verification | `tests/e2e/playwright_pwa_e2e.py`, `PROJECT.md` | M2a, M2b | DONE |
+

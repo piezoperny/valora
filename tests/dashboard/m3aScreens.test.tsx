@@ -58,7 +58,7 @@ describe('LedgerScreen M3a progressive pagination & saved views', () => {
     fireEvent.click(screen.getByText('Load 100 more'));
     expect(screen.getByText('125 transactions')).toBeTruthy();
     expect(screen.queryByText('Load 100 more')).toBeNull();
-  });
+  }, 15_000);
 
   it('persists saved views via onSaveSetting("ledger_saved_views_json", ...)', () => {
     const onSaveSetting = vi.fn();

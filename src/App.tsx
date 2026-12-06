@@ -913,6 +913,14 @@ export function App() {
     await client.snapshots.upsertAccountSnapshot(yearMonth, accountId, balance);
   };
 
+  const handleDeleteAccountSnapshot = async (
+    yearMonth: string,
+    accountId: string,
+  ) => {
+    const client = getDbClient();
+    await client.snapshots.softDeleteAccountSnapshot(yearMonth, accountId);
+  };
+
   const handleSaveEtfSnapshot = async (
     yearMonth: string,
     holdingId: string,
@@ -1401,9 +1409,11 @@ export function App() {
                 monthlySnapshots={monthlySnapshots}
                 accountSnapshots={accountSnapshots}
                 holdingSnapshots={holdingSnapshots}
+                holdingTrades={holdingTrades}
                 transactions={transactions}
                 currency={currency}
                 onSaveAccountSnapshot={handleSaveAccountSnapshot}
+                onDeleteAccountSnapshot={handleDeleteAccountSnapshot}
                 onSaveEtfSnapshot={handleSaveEtfSnapshot}
                 onSaveBatchCheckIn={handleSaveBatchCheckIn}
                 onAddAccount={handleAddAccount}
