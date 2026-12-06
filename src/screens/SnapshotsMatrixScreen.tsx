@@ -9,6 +9,7 @@ import {
   Copy,
   Pencil,
   Plus,
+  Trash2,
 } from 'lucide-react';
 import {
   addMonthsToYearMonth,
@@ -66,6 +67,7 @@ export interface SnapshotsMatrixScreenProps {
     yearMonth: string,
     accountId: string,
   ) => Promise<void> | void;
+  onDeleteMonthlySnapshot?: (yearMonth: string) => Promise<void> | void;
   onSaveEtfSnapshot: (
     yearMonth: string,
     holdingId: string,
@@ -151,6 +153,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   currency = '€',
   onSaveAccountSnapshot,
   onDeleteAccountSnapshot,
+  onDeleteMonthlySnapshot,
   onSaveEtfSnapshot,
   onSaveBatchCheckIn,
   onAddAccount,
@@ -165,6 +168,22 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   const currentMonth = Number(currentYm.slice(5, 7));
   const [showRetired, setShowRetired] = useState(false);
   const [retireTarget, setRetireTarget] = useState<RetireEntityTarget | null>(null);
+  const [confirmDeleteMonth, setConfirmDeleteMonth] = useState<string | null>(null);
+  const [deletingMonth, setDeletingMonth] = useState(false);
+
+  const monthsWithSnapshotData = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of monthlySnapshots) {
+      if (s.deleted_at_ms === null) set.add(s.year_month);
+    }
+    for (const s of accountSnapshots) {
+      if (s.deleted_at_ms === null) set.add(s.year_month);
+    }
+    for (const s of resolvedHoldingSnapshots) {
+      if (s.deleted_at_ms === null) set.add(s.year_month);
+    }
+    return set;
+  }, [monthlySnapshots, accountSnapshots, resolvedHoldingSnapshots]);
 
   const availableYears = useMemo(() => {
     const set = new Set<number>([2023, 2024, 2025, 2026, 2027, currentYear]);
@@ -1104,29 +1123,46 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   <th className="sticky left-0 z-10 bg-surface-muted-light dark:bg-surface-muted-dark text-left px-3 py-2.5 font-semibold min-w-[170px] border-r border-black/[0.06] dark:border-white/[0.08]">
                     {selectedYear} Matrix
                   </th>
-                  {yearColumns.map((col) => (
-                    <th
-                      key={col.key}
-                      className={[
-                        'px-2.5 py-2.5 text-right font-medium whitespace-nowrap min-w-[78px]',
-                        col.isPrior
-                          ? 'text-ink-muted-light dark:text-ink-muted-dark bg-black/[0.02] dark:bg-white/[0.02]'
-                          : '',
-                      ].join(' ')}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileMonth(col.key);
-                          setDesktopCheckInOpen(true);
-                        }}
-                        title={`Open guided check-in for ${col.key}`}
-                        className="hover:text-sage-mint hover:underline cursor-pointer"
+                  {yearColumns.map((col) => {
+                    const hasMonthData = monthsWithSnapshotData.has(col.key);
+                    return (
+                      <th
+                        key={col.key}
+                        className={[
+                          'px-2.5 py-2.5 text-right font-medium whitespace-nowrap min-w-[78px] group',
+                          col.isPrior
+                            ? 'text-ink-muted-light dark:text-ink-muted-dark bg-black/[0.02] dark:bg-white/[0.02]'
+                            : '',
+                        ].join(' ')}
                       >
-                        {col.label}
-                      </button>
-                    </th>
-                  ))}
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileMonth(col.key);
+                              setDesktopCheckInOpen(true);
+                            }}
+                            title={`Open guided check-in for ${col.key}`}
+                            className="hover:text-sage-mint hover:underline cursor-pointer"
+                          >
+                            {col.label}
+                          </button>
+                          {onDeleteMonthlySnapshot && hasMonthData && (
+                            <button
+                              type="button"
+                              data-testid={`delete-month-btn-${col.key}`}
+                              onClick={() => setConfirmDeleteMonth(col.key)}
+                              title={`Delete ${col.key} snapshot`}
+                              aria-label={`Delete ${col.key} snapshot`}
+                              className="p-0.5 rounded text-ink-muted-light/50 dark:text-ink-muted-dark/50 hover:text-coral hover:bg-coral/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </th>
+                    );
+                  })}
                   <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap min-w-[84px] border-l border-black/[0.06] dark:border-white/[0.08]">
                     Avg
                   </th>
@@ -2227,6 +2263,54 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
           }
         }}
       />
+      <BottomSheetOrModal
+        open={confirmDeleteMonth !== null}
+        onClose={() => {
+          if (!deletingMonth) setConfirmDeleteMonth(null);
+        }}
+        title={confirmDeleteMonth ? `Delete ${confirmDeleteMonth} snapshot?` : 'Delete snapshot?'}
+        subtitle="Clears all account and holding balances recorded for this month"
+        maxWidthClass="sm:max-w-sm"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark leading-relaxed">
+            This will remove the monthly snapshot for{' '}
+            <span className="font-semibold text-ink-light dark:text-ink-dark">
+              {confirmDeleteMonth}
+            </span>{' '}
+            along with all its account and holding entries so it no longer appears in analytics or projections.
+          </p>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={deletingMonth}
+              onClick={() => setConfirmDeleteMonth(null)}
+              className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              data-testid="confirm-delete-month-btn"
+              disabled={deletingMonth}
+              onClick={async () => {
+                if (!confirmDeleteMonth || !onDeleteMonthlySnapshot) return;
+                setDeletingMonth(true);
+                try {
+                  await onDeleteMonthlySnapshot(confirmDeleteMonth);
+                  setConfirmDeleteMonth(null);
+                } finally {
+                  setDeletingMonth(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-coral text-white hover:opacity-95 cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{deletingMonth ? 'Deleting…' : 'Delete Month'}</span>
+            </button>
+          </div>
+        </div>
+      </BottomSheetOrModal>
     </div>
   );
 };

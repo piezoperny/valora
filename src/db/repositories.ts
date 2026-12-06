@@ -1028,20 +1028,32 @@ export class SnapshotsRepo {
 
   softDeleteMonthly(yearMonth: string): boolean {
     const now = Date.now();
-    let changes = 0;
+    let totalChanges = 0;
     this.engine.transaction(() => {
-      const res = this.engine.execute(
+      const r1 = this.engine.execute(
+        `UPDATE account_snapshots
+         SET deleted_at_ms = ?, updated_at_ms = ?
+         WHERE year_month = ? AND deleted_at_ms IS NULL`,
+        [now, now, yearMonth],
+      );
+      const r2 = this.engine.execute(
+        `UPDATE holding_snapshots
+         SET deleted_at_ms = ?, updated_at_ms = ?
+         WHERE year_month = ? AND deleted_at_ms IS NULL`,
+        [now, now, yearMonth],
+      );
+      const r3 = this.engine.execute(
         `UPDATE monthly_snapshots
          SET deleted_at_ms = ?, updated_at_ms = ?
          WHERE year_month = ? AND deleted_at_ms IS NULL`,
         [now, now, yearMonth],
       );
-      changes = res.changes;
-      if (changes > 0) {
+      totalChanges = r1.changes + r2.changes + r3.changes;
+      if (totalChanges > 0) {
         markLocalDirty(this.engine);
       }
     });
-    return changes > 0;
+    return totalChanges > 0;
   }
 }
 

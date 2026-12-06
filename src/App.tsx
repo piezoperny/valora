@@ -1422,6 +1422,10 @@ export function App() {
                 currency={currency}
                 onSaveAccountSnapshot={handleSaveAccountSnapshot}
                 onDeleteAccountSnapshot={handleDeleteAccountSnapshot}
+                onDeleteMonthlySnapshot={async (yearMonth) => {
+                  await getDbClient().snapshots.softDeleteMonthly(yearMonth);
+                  await loadAllData();
+                }}
                 onSaveEtfSnapshot={handleSaveEtfSnapshot}
                 onSaveBatchCheckIn={handleSaveBatchCheckIn}
                 onAddAccount={handleAddAccount}

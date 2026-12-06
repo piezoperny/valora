@@ -80,6 +80,9 @@ function getChangedTablesForRepoCall(repo: RepoName, method: string): string[] {
       if (method.includes('HoldingSnapshot')) {
         return ['monthly_snapshots', 'holding_snapshots'];
       }
+      if (method === 'softDeleteMonthly') {
+        return ['monthly_snapshots', 'account_snapshots', 'holding_snapshots'];
+      }
       return ['monthly_snapshots'];
     case 'settings':
       return ['financial_settings'];
