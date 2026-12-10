@@ -4,7 +4,7 @@ import sqlite3InitModule, {
   type Sqlite3Static,
   type SqlValue,
 } from '@sqlite.org/sqlite-wasm';
-import { detectSchemaVersion, migrateV1ToV2, migrateV2ToV3 } from './migrations';
+import { detectSchemaVersion, migrateV1ToV2, migrateV2ToV3, migrateV3ToV4 } from './migrations';
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS_ENTRIES,
@@ -318,6 +318,10 @@ export class SqliteEngine {
       migrateV2ToV3(db);
     }
 
+    if (detectSchemaVersion(db) === 3) {
+      migrateV3ToV4(db);
+    }
+
     db.exec(SCHEMA_DDL);
 
     // Seed _sync_meta defaults
@@ -459,12 +463,15 @@ export class SqliteEngine {
   }
 
   private persistToIdb(): Promise<void> {
-    this.idbWriteQueue = this.idbWriteQueue.then(async () => {
-      if (!this.db || this.backend !== 'idb') return;
-      const bytes = this.exportRawBytesNoVacuum();
-      await idbPutBytes(this.idbName, IDB_LIVE_KEY, bytes);
-    });
-    return this.idbWriteQueue;
+    const next = this.idbWriteQueue
+      .catch(() => {})
+      .then(async () => {
+        if (!this.db || this.backend !== 'idb') return;
+        const bytes = this.exportRawBytesNoVacuum();
+        await idbPutBytes(this.idbName, IDB_LIVE_KEY, bytes);
+      });
+    this.idbWriteQueue = next.catch(() => {});
+    return next;
   }
 
   private exportRawBytesNoVacuum(): Uint8Array {
@@ -591,7 +598,7 @@ export class SqliteEngine {
         throw new DatabaseIntegrityError(`Post-import quick_check failed: ${String(qc)}`);
       }
 
-      if (detectSchemaVersion(liveDb) < 3) {
+      if (detectSchemaVersion(liveDb) < 4) {
         await this.ensureSchemaAndSeed();
       } else {
         liveDb.exec(SCHEMA_DDL);
@@ -658,6 +665,9 @@ export class SqliteEngine {
         if (detectSchemaVersion(db, safeAlias) === 2) {
           migrateV2ToV3(db, safeAlias);
         }
+        if (detectSchemaVersion(db, safeAlias) === 3) {
+          migrateV3ToV4(db, safeAlias);
+        }
         return await fn(db, sqlite3);
       } finally {
         try {
@@ -680,6 +690,9 @@ export class SqliteEngine {
         }
         if (detectSchemaVersion(db, safeAlias) === 2) {
           migrateV2ToV3(db, safeAlias);
+        }
+        if (detectSchemaVersion(db, safeAlias) === 3) {
+          migrateV3ToV4(db, safeAlias);
         }
         const result = await fn(db, sqlite3);
         if (this.backend === 'idb') {

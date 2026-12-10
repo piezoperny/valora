@@ -1,5 +1,5 @@
 import { createRepositories, type Repositories } from './repositories';
-import type { WorkerRequest, WorkerResponse } from './rpcTypes';
+import { isMutatingRepoMethod, type WorkerRequest, type WorkerResponse } from './rpcTypes';
 import { REQUIRED_TABLES } from './schema.sql';
 import { SqliteEngine } from './sqliteEngine';
 
@@ -12,6 +12,7 @@ const ctx = self as unknown as WorkerScopeLike;
 
 const engine = new SqliteEngine();
 let repos: Repositories | null = null;
+let requestQueue: Promise<void> = Promise.resolve();
 
 function getRepos(): Repositories {
   if (!repos) {
@@ -87,7 +88,9 @@ async function handleRequest(req: WorkerRequest): Promise<{ result: unknown; tra
         throw new Error(`Unknown repository method: ${req.repo}.${req.method}`);
       }
       const res = fn.apply(repoInstance, req.args);
-      await engine.flush();
+      if (isMutatingRepoMethod(req.repo, req.method)) {
+        await engine.flush();
+      }
       return { result: res };
     }
     case 'close': {
@@ -100,15 +103,16 @@ async function handleRequest(req: WorkerRequest): Promise<{ result: unknown; tra
 
 ctx.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const req = event.data;
-  void handleRequest(req)
-    .then(({ result, transfer }) => {
+  requestQueue = requestQueue.then(async () => {
+    try {
+      const { result, transfer } = await handleRequest(req);
       const resp: WorkerResponse = { id: req.id, ok: true, result };
       ctx.postMessage(resp, transfer);
-    })
-    .catch((err: unknown) => {
+    } catch (err: unknown) {
       const error = err instanceof Error ? err.message : String(err);
       const errorName = err instanceof Error ? err.name : 'Error';
       const resp: WorkerResponse = { id: req.id, ok: false, error, errorName };
       ctx.postMessage(resp);
-    });
+    }
+  });
 };

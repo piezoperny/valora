@@ -49,7 +49,7 @@ export function exportTransactionsToCsv(transactions: Transaction[]): string {
   const lines = [header];
 
   for (const tx of transactions) {
-    if (tx.deleted_at_ms !== null) continue;
+    if (tx.deleted_at_ms !== null || tx.type === 'split_parent') continue;
     const row = [
       neutralizeCsvCell(tx.date),
       neutralizeCsvCell(tx.type),

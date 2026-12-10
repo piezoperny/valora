@@ -40,7 +40,7 @@ export const Card: React.FC<CardProps> = ({
         PADDING_MAP[padding],
         TONE_MAP[tone],
         interactive
-          ? 'cursor-pointer hover:shadow-[0_6px_20px_-6px_rgba(24,26,25,0.1)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99]'
+          ? 'cursor-pointer hover:shadow-[0_6px_20px_-6px_rgba(24,26,25,0.1)] dark:hover:shadow-[0_6px_20px_-6px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99]'
           : '',
         className,
       ]

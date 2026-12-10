@@ -172,7 +172,7 @@ export interface HoldingSnapshot {
   deleted_at_ms: number | null;
 }
 
-export const HOLDING_TRADE_TYPES = ['buy', 'sell'] as const;
+export const HOLDING_TRADE_TYPES = ['buy', 'sell', 'split'] as const;
 export type HoldingTradeType = (typeof HOLDING_TRADE_TYPES)[number];
 
 export interface HoldingTrade {

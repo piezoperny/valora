@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Pencil,
@@ -17,6 +17,7 @@ import {
   type HoldingPositionSummary,
   type PortfolioPerformanceRange,
 } from '../domain/portfolio';
+import { BottomSheetOrModal } from '../components/ui/BottomSheetOrModal';
 import { Card } from '../components/ui/Card';
 import { FilterChip } from '../components/ui/FilterChip';
 import { PillBadge } from '../components/ui/PillBadge';
@@ -101,6 +102,10 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [editingPriceValue, setEditingPriceValue] = useState('');
 
+  // Trade delete confirmation state
+  const [pendingDeleteTrade, setPendingDeleteTrade] = useState<HoldingTrade | null>(null);
+  const [deletingTrade, setDeletingTrade] = useState(false);
+
   const portfolioGroups = useMemo(() => {
     const groups = new Set<string>();
     for (const h of holdings) {
@@ -111,44 +116,47 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
     return Array.from(groups).sort((a, b) => a.localeCompare(b));
   }, [holdings]);
 
+  useEffect(() => {
+    if (selectedGroup !== 'ALL' && !portfolioGroups.includes(selectedGroup)) {
+      setSelectedGroup('ALL');
+    }
+  }, [selectedGroup, portfolioGroups]);
+
   const groupFilteredHoldings = useMemo(() => {
     if (selectedGroup === 'ALL') return holdings;
     return holdings.filter((h) => h.portfolio_group === selectedGroup);
   }, [holdings, selectedGroup]);
 
-  const allPositionsWithRetired = useMemo(
+  const allPositionsUnfiltered = useMemo(
     () =>
       computeHoldingPositions({
-        holdings: groupFilteredHoldings,
+        holdings,
         holdingSnapshots,
         holdingTrades,
         activeAtYearMonth: currentYm,
         includeRetired: true,
       }),
-    [groupFilteredHoldings, holdingSnapshots, holdingTrades, currentYm],
+    [holdings, holdingSnapshots, holdingTrades, currentYm],
   );
 
+  const groupPositionsWithRetired = useMemo(() => {
+    if (selectedGroup === 'ALL') return allPositionsUnfiltered;
+    return allPositionsUnfiltered.filter(
+      (p) => p.holding.portfolio_group === selectedGroup,
+    );
+  }, [allPositionsUnfiltered, selectedGroup]);
+
   const retiredCount = useMemo(
-    () => allPositionsWithRetired.filter((p) => p.isRetired).length,
-    [allPositionsWithRetired],
+    () => groupPositionsWithRetired.filter((p) => p.isRetired).length,
+    [groupPositionsWithRetired],
   );
 
   const positions = useMemo(
     () =>
-      computeHoldingPositions({
-        holdings: groupFilteredHoldings,
-        holdingSnapshots,
-        holdingTrades,
-        activeAtYearMonth: currentYm,
-        includeRetired: showRetired,
-      }),
-    [
-      groupFilteredHoldings,
-      holdingSnapshots,
-      holdingTrades,
-      currentYm,
-      showRetired,
-    ],
+      showRetired
+        ? groupPositionsWithRetired
+        : groupPositionsWithRetired.filter((p) => !p.isRetired),
+    [groupPositionsWithRetired, showRetired],
   );
 
   const filteredPositions = useMemo(() => {
@@ -225,8 +233,10 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
   };
 
   const commitInlinePriceEdit = async (pos: HoldingPositionSummary) => {
-    const parsed = Number(editingPriceValue);
+    const trimmed = editingPriceValue.trim();
     setEditingPriceId(null);
+    if (trimmed === '') return;
+    const parsed = Number(trimmed);
     if (!Number.isFinite(parsed) || parsed < 0) return;
     if (parsed === pos.unitPrice) return;
     await onUpdateHoldingPrice(pos.holding.id, currentYm, parsed);
@@ -736,7 +746,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void onDeleteTrade(trade.id)}
+                          onClick={() => setPendingDeleteTrade(trade)}
                           title="Delete trade"
                           aria-label="Delete trade"
                           className="rounded-lg p-1.5 text-[#C84B31] dark:text-[#E56B52] hover:bg-[#C84B31]/10 transition-colors cursor-pointer"
@@ -753,12 +763,71 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
         </Card>
       )}
 
+      {/* Delete Trade Confirmation Modal */}
+      <BottomSheetOrModal
+        open={pendingDeleteTrade !== null}
+        onClose={() => {
+          if (!deletingTrade) setPendingDeleteTrade(null);
+        }}
+        title="Delete trade?"
+        subtitle="This will recalculate your holding shares and monthly snapshots."
+        maxWidthClass="sm:max-w-sm"
+      >
+        <div className="space-y-4">
+          {pendingDeleteTrade && (
+            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark leading-relaxed">
+              Delete{' '}
+              <span className="font-semibold text-ink-light dark:text-ink-dark uppercase">
+                {pendingDeleteTrade.type}
+              </span>{' '}
+              of{' '}
+              <span className="font-semibold text-ink-light dark:text-ink-dark tabular-nums">
+                {formatShares(pendingDeleteTrade.shares)}
+              </span>{' '}
+              shares on{' '}
+              <span className="font-semibold text-ink-light dark:text-ink-dark tabular-nums">
+                {pendingDeleteTrade.date}
+              </span>
+              ?
+            </p>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={deletingTrade}
+              onClick={() => setPendingDeleteTrade(null)}
+              className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deletingTrade}
+              onClick={async () => {
+                if (!pendingDeleteTrade) return;
+                setDeletingTrade(true);
+                try {
+                  await onDeleteTrade(pendingDeleteTrade.id);
+                  setPendingDeleteTrade(null);
+                } finally {
+                  setDeletingTrade(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-[#C84B31] text-white hover:opacity-95 cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{deletingTrade ? 'Deleting…' : 'Delete Trade'}</span>
+            </button>
+          </div>
+        </div>
+      </BottomSheetOrModal>
+
       {/* Log / Edit Trade Modal */}
       <LogTradeModal
         open={tradeModalOpen}
         onClose={() => setTradeModalOpen(false)}
         holdings={holdings}
-        positions={positions}
+        positions={allPositionsUnfiltered}
         initialHoldingId={tradeModalHoldingId}
         editingTrade={editingTrade}
         currency={currency}

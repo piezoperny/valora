@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -107,6 +107,7 @@ const SidebarSyncPill: React.FC<{
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
+        aria-label="Offline — changes are saved locally"
         title="Offline — changes are saved locally"
       >
         <PillBadge variant="amber" icon={<WifiOff className="w-3 h-3" />}>
@@ -121,6 +122,7 @@ const SidebarSyncPill: React.FC<{
         variant="lavender"
         icon={<RefreshCw className="w-3 h-3 animate-spin" />}
         data-testid="sync-status-pill"
+        aria-label="Syncing with Google Drive"
       >
         {compact ? '' : 'Syncing…'}
       </PillBadge>
@@ -133,6 +135,7 @@ const SidebarSyncPill: React.FC<{
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
+        aria-label="Resolve sync conflicts"
         title="Resolve sync conflicts"
       >
         <PillBadge variant="coral" icon={<AlertTriangle className="w-3 h-3" />}>
@@ -148,6 +151,7 @@ const SidebarSyncPill: React.FC<{
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
+        aria-label="Click to reconnect Google Drive"
         title="Click to reconnect Google Drive"
       >
         <PillBadge variant="coral" icon={<CloudOff className="w-3 h-3" />}>
@@ -163,6 +167,7 @@ const SidebarSyncPill: React.FC<{
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
+        aria-label="Link Google Drive in Vault"
         title="Link Google Drive in Vault"
       >
         <PillBadge variant="neutral" icon={<Cloud className="w-3 h-3" />}>
@@ -182,6 +187,7 @@ const SidebarSyncPill: React.FC<{
     <button
       type="button"
       onClick={onClick}
+      aria-label={titleText}
       title={titleText}
       className="cursor-pointer"
       data-testid="sync-status-pill"
@@ -224,6 +230,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const handleSyncPillClick = onSyncPillClick ?? (() => onSelectTab('vault'));
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsedState);
   const [mobileWealthOpen, setMobileWealthOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileWealthOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileWealthOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileWealthOpen]);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     bank: true,
     portfolios: true,
@@ -443,6 +465,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       {renderAmount(h.value)}
                     </div>
                   ))}
+                  {items.length > 4 ? (
+                    <div className="text-[10px] pl-2 text-ink-muted-light/80 dark:text-ink-muted-dark/80 italic">
+                      +{items.length - 4} more
+                    </div>
+                  ) : null}
                 </div>
               );
             })}
@@ -571,9 +598,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             ].join(' ')}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-2xl bg-sage-mint/15 flex items-center justify-center shrink-0">
-                <ValoraLogo size={22} />
-              </div>
+              <ValoraLogo variant="tile" size={36} />
               {!collapsed ? (
                 <div className="min-w-0">
                   <ValoraWordmark className="text-base block leading-none" />
@@ -589,6 +614,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             type="button"
             onClick={onAddTransaction}
             data-testid="desktop-quick-add-btn"
+            aria-label={collapsed ? 'Add transaction' : undefined}
             title="Add transaction (N)"
             className={[
               'w-full flex items-center rounded-2xl text-sm font-semibold bg-pine text-white hover:bg-pine-deep active:scale-[0.99] transition-all cursor-pointer shadow-xs',
@@ -616,12 +642,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   type="button"
                   onClick={() => onSelectTab(item.id)}
                   data-testid={`nav-${item.id}`}
+                  aria-label={collapsed ? item.label : undefined}
+                  aria-current={active ? 'page' : undefined}
                   title={collapsed ? item.label : undefined}
                   className={[
                     'w-full flex items-center rounded-2xl text-sm font-medium transition-colors cursor-pointer',
                     collapsed ? 'justify-center p-2.5' : 'gap-3 px-3.5 py-2.5',
                     active
-                      ? 'bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298]'
+                      ? 'bg-sage-mint/14 text-pine-deep dark:bg-sage-mint/20 dark:text-pine-text'
                       : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-ink-light dark:hover:text-ink-dark',
                   ].join(' ')}
                 >
@@ -742,9 +770,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         {/* Mobile Top Bar (< 1024px) */}
         <header className="lg:hidden sticky top-0 z-30 bg-canvas-light/90 dark:bg-canvas-dark/90 backdrop-blur-md border-b border-black/[0.05] dark:border-white/[0.06] px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-sage-mint/15 flex items-center justify-center shrink-0">
-              <ValoraLogo size={20} />
-            </div>
+            <ValoraLogo variant="tile" size={32} />
             <ValoraWordmark className="text-base" />
           </div>
 
@@ -753,9 +779,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               type="button"
               onClick={() => setMobileWealthOpen(true)}
               data-testid="mobile-wealth-drawer-btn"
+              aria-label="Open wealth overview"
               className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
             >
-              <Wallet className="w-3.5 h-3.5 text-sage-mint" />
+              <Wallet className="w-3.5 h-3.5 text-pine-text" />
               {renderAmount(wealth.totalNetWorth)}
             </button>
 
@@ -809,10 +836,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   type="button"
                   onClick={() => onSelectTab(item.id)}
                   data-testid={`mobile-nav-${item.id}`}
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
                   className={[
                     'flex flex-col items-center gap-0.5 px-1.5 py-1 rounded-xl text-[10px] font-medium cursor-pointer transition-colors',
                     active
-                      ? 'text-sage-mint'
+                      ? 'text-pine-text'
                       : 'text-ink-muted-light dark:text-ink-muted-dark',
                   ].join(' ')}
                 >
@@ -836,7 +865,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
         {/* Mobile Slide-Over Wealth Drawer */}
         {mobileWealthOpen ? (
-          <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="lg:hidden fixed inset-0 z-50 flex"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Wealth overview"
+          >
             <div
               className="fixed inset-0 bg-black/40 backdrop-blur-xs"
               onClick={() => setMobileWealthOpen(false)}

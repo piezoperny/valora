@@ -181,4 +181,40 @@ describe('drivers.ts — Net Worth Drivers (Saved vs. Grown)', () => {
     // Q2: Apr grown = 15*(120-110)=150
     expect(res.periods[1].grown).toBeCloseTo(150, 6);
   });
+
+  it('does not treat a sold or missing-snapshot holding as a -100% price crash or phantom +Saved', () => {
+    const months = [makeMonthly('2026-01'), makeMonthly('2026-02')];
+    const cashAcc: Account = {
+      id: 'a1',
+      name: 'Cash',
+      group_type: 'cash_liquidity',
+      is_liability: 0,
+      country_code: 'IT',
+      currency: 'EUR',
+      metadata_json: '{}',
+      sort_order: 0,
+      is_archived: 0,
+      updated_at_ms: 1,
+      deleted_at_ms: null,
+    };
+    const h1 = makeHolding('h1', 'VWCE', 'Core Portfolio');
+
+    const res = computeNetWorthDrivers({
+      monthlySnapshots: months,
+      accounts: [cashAcc],
+      holdings: [h1],
+      accountSnapshots: [
+        { id: '2026-01:a1', year_month: '2026-01', account_id: 'a1', balance: 0, updated_at_ms: 1, deleted_at_ms: null },
+        { id: '2026-02:a1', year_month: '2026-02', account_id: 'a1', balance: 1000, updated_at_ms: 1, deleted_at_ms: null },
+      ],
+      holdingSnapshots: [
+        { id: '2026-01:h1', year_month: '2026-01', holding_id: 'h1', shares: 10, unit_price: 100, updated_at_ms: 1, deleted_at_ms: null },
+        // Sold completely in Feb with no snapshot (or shares=0, unit_price=0)
+      ],
+    });
+
+    expect(res.periods[0].deltaNetWorth).toBeCloseTo(0, 6);
+    expect(res.periods[0].grown).toBeCloseTo(0, 6);
+    expect(res.periods[0].saved).toBeCloseTo(0, 6);
+  });
 });

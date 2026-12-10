@@ -259,7 +259,9 @@ export function App() {
   >({});
   const [reconnectBannerDismissed, setReconnectBannerDismissed] = useState(false);
   const [conflictActionBusy, setConflictActionBusy] = useState(false);
+  const [conflictError, setConflictError] = useState<string | null>(null);
   const startupSyncAttemptedRef = useRef(false);
+  const reloadSeqRef = useRef<Record<string, number>>({});
 
   // PIN / WebAuthn Lock Gate
   const [pinUnlocked, setPinUnlocked] = useState<boolean>(() =>
@@ -267,6 +269,7 @@ export function App() {
   );
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
+  const [unlockBusy, setUnlockBusy] = useState(false);
 
   const ledgerSearchRef = useRef<HTMLInputElement | null>(null);
 
@@ -312,6 +315,26 @@ export function App() {
   // Load all data from SQLite worker
   const loadAllData = useCallback(async () => {
     const client = getDbClient();
+    const tableNames = [
+      'categories',
+      'category_budgets',
+      'transactions',
+      'accounts',
+      'holdings',
+      'holding_trades',
+      'monthly_snapshots',
+      'account_snapshots',
+      'holding_snapshots',
+      'financial_settings',
+      '_sync_meta',
+    ] as const;
+    const expectedSeq: Record<string, number> = {};
+    for (const t of tableNames) {
+      const next = (reloadSeqRef.current[t] ?? 0) + 1;
+      reloadSeqRef.current[t] = next;
+      expectedSeq[t] = next;
+    }
+
     const [
       cats,
       budgets,
@@ -337,17 +360,18 @@ export function App() {
       client.settings.getAll(),
       client.syncMeta.getAll(),
     ]);
-    setCategories(cats);
-    setCategoryBudgets(budgets);
-    setTransactions(txs);
-    setAccounts(accs);
-    setHoldings(holds);
-    setMonthlySnapshots(mSnaps);
-    setAccountSnapshots(aSnaps);
-    setHoldingSnapshots(hSnaps);
-    setHoldingTrades(hTrades);
-    setSettings(allSettings);
-    setSyncMeta(allSyncMeta);
+
+    if (reloadSeqRef.current.categories === expectedSeq.categories) setCategories(cats);
+    if (reloadSeqRef.current.category_budgets === expectedSeq.category_budgets) setCategoryBudgets(budgets);
+    if (reloadSeqRef.current.transactions === expectedSeq.transactions) setTransactions(txs);
+    if (reloadSeqRef.current.accounts === expectedSeq.accounts) setAccounts(accs);
+    if (reloadSeqRef.current.holdings === expectedSeq.holdings) setHoldings(holds);
+    if (reloadSeqRef.current.monthly_snapshots === expectedSeq.monthly_snapshots) setMonthlySnapshots(mSnaps);
+    if (reloadSeqRef.current.account_snapshots === expectedSeq.account_snapshots) setAccountSnapshots(aSnaps);
+    if (reloadSeqRef.current.holding_snapshots === expectedSeq.holding_snapshots) setHoldingSnapshots(hSnaps);
+    if (reloadSeqRef.current.holding_trades === expectedSeq.holding_trades) setHoldingTrades(hTrades);
+    if (reloadSeqRef.current.financial_settings === expectedSeq.financial_settings) setSettings(allSettings);
+    if (reloadSeqRef.current._sync_meta === expectedSeq._sync_meta) setSyncMeta(allSyncMeta);
   }, []);
 
   // Targeted table reload on mutations
@@ -366,54 +390,103 @@ export function App() {
       const client = getDbClient();
       const tasks: Promise<void>[] = [];
 
+      const nextSeq = (table: string): number => {
+        const next = (reloadSeqRef.current[table] ?? 0) + 1;
+        reloadSeqRef.current[table] = next;
+        return next;
+      };
+
       if (unique.has('categories')) {
+        const seq = nextSeq('categories');
         tasks.push(
           client.categories
             .list({ includeArchived: true })
-            .then(setCategories),
+            .then((rows) => {
+              if (reloadSeqRef.current.categories === seq) setCategories(rows);
+            }),
         );
       }
       if (unique.has('category_budgets')) {
-        tasks.push(client.categoryBudgets.list().then(setCategoryBudgets));
+        const seq = nextSeq('category_budgets');
+        tasks.push(
+          client.categoryBudgets.list().then((rows) => {
+            if (reloadSeqRef.current.category_budgets === seq) setCategoryBudgets(rows);
+          }),
+        );
       }
       if (unique.has('transactions')) {
+        const seq = nextSeq('transactions');
         tasks.push(
           client.transactions
             .list({ includeDeleted: true })
-            .then(setTransactions),
+            .then((rows) => {
+              if (reloadSeqRef.current.transactions === seq) setTransactions(rows);
+            }),
         );
       }
       if (unique.has('accounts')) {
+        const seq = nextSeq('accounts');
         tasks.push(
-          client.accounts.list({ includeArchived: true }).then(setAccounts),
+          client.accounts.list({ includeArchived: true }).then((rows) => {
+            if (reloadSeqRef.current.accounts === seq) setAccounts(rows);
+          }),
         );
       }
       if (unique.has('holdings')) {
+        const seq = nextSeq('holdings');
         tasks.push(
-          client.holdings.list({ includeArchived: true }).then(setHoldings),
+          client.holdings.list({ includeArchived: true }).then((rows) => {
+            if (reloadSeqRef.current.holdings === seq) setHoldings(rows);
+          }),
         );
       }
       if (unique.has('holding_trades')) {
-        tasks.push(client.holdingTrades.list().then(setHoldingTrades));
+        const seq = nextSeq('holding_trades');
+        tasks.push(
+          client.holdingTrades.list().then((rows) => {
+            if (reloadSeqRef.current.holding_trades === seq) setHoldingTrades(rows);
+          }),
+        );
       }
       if (unique.has('monthly_snapshots')) {
-        tasks.push(client.snapshots.listMonthly().then(setMonthlySnapshots));
+        const seq = nextSeq('monthly_snapshots');
+        tasks.push(
+          client.snapshots.listMonthly().then((rows) => {
+            if (reloadSeqRef.current.monthly_snapshots === seq) setMonthlySnapshots(rows);
+          }),
+        );
       }
       if (unique.has('account_snapshots')) {
+        const seq = nextSeq('account_snapshots');
         tasks.push(
-          client.snapshots.listAccountSnapshots().then(setAccountSnapshots),
+          client.snapshots.listAccountSnapshots().then((rows) => {
+            if (reloadSeqRef.current.account_snapshots === seq) setAccountSnapshots(rows);
+          }),
         );
       }
       if (unique.has('holding_snapshots')) {
+        const seq = nextSeq('holding_snapshots');
         tasks.push(
-          client.snapshots.listHoldingSnapshots().then(setHoldingSnapshots),
+          client.snapshots.listHoldingSnapshots().then((rows) => {
+            if (reloadSeqRef.current.holding_snapshots === seq) setHoldingSnapshots(rows);
+          }),
         );
       }
       if (unique.has('financial_settings')) {
-        tasks.push(client.settings.getAll().then(setSettings));
+        const seq = nextSeq('financial_settings');
+        tasks.push(
+          client.settings.getAll().then((rows) => {
+            if (reloadSeqRef.current.financial_settings === seq) setSettings(rows);
+          }),
+        );
       }
       if (unique.has('_sync_meta')) {
-        tasks.push(client.syncMeta.getAll().then(setSyncMeta));
+        const seq = nextSeq('_sync_meta');
+        tasks.push(
+          client.syncMeta.getAll().then((rows) => {
+            if (reloadSeqRef.current._sync_meta === seq) setSyncMeta(rows);
+          }),
+        );
       }
 
       await Promise.all(tasks);
@@ -425,6 +498,7 @@ export function App() {
   useEffect(() => {
     let active = true;
     const client = getDbClient();
+    let unsubMutate: (() => void) | null = null;
 
     syncOrchestrator.setBeforeMutateLocalDbHandler(async () => {
       await backupManager.runBackupCycle({ force: true });
@@ -496,7 +570,15 @@ export function App() {
 
         await loadAllData();
         await syncOrchestrator.init();
-        if (active) setDbReady(true);
+        if (!active) return;
+
+        unsubMutate = client.onMutate((changedTables) => {
+          void reloadChangedTables(changedTables);
+          if (changedTables.some((t) => t !== '_sync_meta')) {
+            backupManager.notifyMutation();
+          }
+        });
+        setDbReady(true);
       })
       .catch((err) => {
         if (!active) return;
@@ -509,12 +591,6 @@ export function App() {
         }
       });
 
-    const unsubMutate = client.onMutate((changedTables) => {
-      void reloadChangedTables(changedTables);
-      if (changedTables.some((t) => t !== '_sync_meta')) {
-        backupManager.notifyMutation();
-      }
-    });
     let lastLoadedSyncAt: number | null = null;
     const unsubSync = syncOrchestrator.subscribeSyncState((next) => {
       setSyncState(next);
@@ -536,7 +612,7 @@ export function App() {
 
     return () => {
       active = false;
-      unsubMutate();
+      unsubMutate?.();
       unsubSync();
       syncOrchestrator.setBeforeMutateLocalDbHandler(undefined);
     };
@@ -572,7 +648,18 @@ export function App() {
   // Desktop keyboard shortcuts: 'N' -> Quick-Add, '/' -> focus Ledger search
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!pinUnlocked) return;
+      if (!dbReady || !pinUnlocked) return;
+      if (
+        quickAddOpen ||
+        manageCategoriesOpen ||
+        addAccountOpen ||
+        addEtfOpen ||
+        conflictModalOpen ||
+        Boolean(retireTarget) ||
+        Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const isTyping =
@@ -584,6 +671,7 @@ export function App() {
 
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
+        setTxModalMode('create');
         setEditingTx(null);
         setQuickAddOpen(true);
       } else if (e.key === '/') {
@@ -596,7 +684,16 @@ export function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pinUnlocked]);
+  }, [
+    dbReady,
+    pinUnlocked,
+    quickAddOpen,
+    manageCategoriesOpen,
+    addAccountOpen,
+    addEtfOpen,
+    conflictModalOpen,
+    retireTarget,
+  ]);
 
   const currency = settings.currency_symbol || '€';
 
@@ -611,6 +708,7 @@ export function App() {
 
   const handleSyncPillClick = useCallback(() => {
     if (syncState.status === 'CONFLICT') {
+      setConflictError(null);
       setConflictModalOpen(true);
       return;
     }
@@ -640,42 +738,73 @@ export function App() {
 
   const handleUnlockWithPin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (unlockBusy) return;
     setPinError(null);
-    const stored = getStoredPinHash();
-    if (!stored) {
-      setPinSessionUnlocked(true);
-      setPinUnlocked(true);
-      return;
-    }
-    const ok = await verifyPin(pinInput, stored);
-    if (ok) {
-      setPinSessionUnlocked(true);
-      setPinUnlocked(true);
-      setPinInput('');
-    } else {
-      setPinError('Incorrect PIN.');
+    setUnlockBusy(true);
+    try {
+      const stored = getStoredPinHash();
+      if (!stored) {
+        setPinSessionUnlocked(true);
+        setPinUnlocked(true);
+        return;
+      }
+      const ok = await verifyPin(pinInput, stored);
+      if (ok) {
+        setPinSessionUnlocked(true);
+        setPinUnlocked(true);
+        setPinInput('');
+      } else {
+        setPinError('Incorrect PIN.');
+      }
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : 'Failed to verify PIN.');
+    } finally {
+      setUnlockBusy(false);
     }
   };
 
   const handleUnlockWithBiometric = async () => {
+    if (unlockBusy) return;
     setPinError(null);
-    const ok = await verifyBiometricLock();
-    if (ok) {
-      setPinSessionUnlocked(true);
-      setPinUnlocked(true);
-    } else {
-      setPinError('Biometric verification failed.');
+    setUnlockBusy(true);
+    try {
+      const ok = await verifyBiometricLock();
+      if (ok) {
+        setPinSessionUnlocked(true);
+        setPinUnlocked(true);
+      } else {
+        setPinError('Biometric verification failed.');
+      }
+    } catch (err) {
+      setPinError(
+        err instanceof Error ? err.message : 'Biometric verification failed.',
+      );
+    } finally {
+      setUnlockBusy(false);
     }
   };
 
   const handleResolveAllConflicts = async () => {
-    const resolutions: RowConflict[] = syncState.conflicts.map((c) => ({
-      ...c,
-      resolution: conflictChoices[c.rowId] ?? 'local',
-    }));
-    await syncOrchestrator.resolveConflicts(resolutions);
-    setConflictModalOpen(false);
-    setConflictChoices({});
+    if (conflictActionBusy) return;
+    setConflictError(null);
+    setConflictActionBusy(true);
+    try {
+      const resolutions: RowConflict[] = syncState.conflicts.map((c) => ({
+        ...c,
+        resolution: conflictChoices[`${c.table}::${c.rowId}`] ?? 'local',
+      }));
+      await syncOrchestrator.resolveConflicts(resolutions);
+      setConflictModalOpen(false);
+      setConflictChoices({});
+    } catch (err) {
+      setConflictError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to apply conflict resolutions.',
+      );
+    } finally {
+      setConflictActionBusy(false);
+    }
   };
 
   // Repository mutation handlers
@@ -943,22 +1072,61 @@ export function App() {
     etfs: { holdingId: string; shares: number; unitPrice: number }[];
   }) => {
     const client = getDbClient();
-    await client.snapshots.upsertMonthly({ year_month: payload.yearMonth });
+    const now = Date.now();
+    const statements: { sql: string; bind: (string | number | null)[] }[] = [
+      {
+        sql: `INSERT INTO monthly_snapshots
+                (id, year_month, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, NULL, NULL, '', ?, NULL)
+              ON CONFLICT(year_month) DO UPDATE SET
+                deleted_at_ms = NULL,
+                updated_at_ms = CASE WHEN monthly_snapshots.deleted_at_ms IS NOT NULL THEN excluded.updated_at_ms ELSE monthly_snapshots.updated_at_ms END`,
+        bind: [payload.yearMonth, payload.yearMonth, now],
+      },
+    ];
+
     for (const acc of payload.accounts) {
-      await client.snapshots.upsertAccountSnapshot(
-        payload.yearMonth,
-        acc.accountId,
-        acc.balance,
-      );
+      statements.push({
+        sql: `INSERT INTO account_snapshots
+                (id, year_month, account_id, balance, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, NULL)
+              ON CONFLICT(year_month, account_id) DO UPDATE SET
+                balance = excluded.balance,
+                updated_at_ms = excluded.updated_at_ms,
+                deleted_at_ms = NULL`,
+        bind: [
+          `${payload.yearMonth}:${acc.accountId}`,
+          payload.yearMonth,
+          acc.accountId,
+          acc.balance,
+          now,
+        ],
+      });
     }
+
     for (const etf of payload.etfs) {
-      await client.snapshots.upsertHoldingSnapshot(
-        payload.yearMonth,
-        etf.holdingId,
-        etf.shares,
-        etf.unitPrice,
-      );
+      statements.push({
+        sql: `INSERT INTO holding_snapshots
+                (id, year_month, holding_id, shares, unit_price, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, NULL)
+              ON CONFLICT(year_month, holding_id) DO UPDATE SET
+                shares = excluded.shares,
+                unit_price = excluded.unit_price,
+                updated_at_ms = excluded.updated_at_ms,
+                deleted_at_ms = NULL`,
+        bind: [
+          `${payload.yearMonth}:${etf.holdingId}`,
+          payload.yearMonth,
+          etf.holdingId,
+          etf.shares,
+          etf.unitPrice,
+          now,
+        ],
+      });
     }
+
+    await client.executeBatch(statements);
+    await client.syncMeta.setLocalDirty(true);
   };
 
   const handleAddAccount = async (payload: AddAccountPayload) => {
@@ -1075,7 +1243,17 @@ export function App() {
 
   const handleLogTrade = async (payload: LogTradePayload) => {
     const client = getDbClient();
+    const newYm = payload.date.slice(0, 7);
+    let oldYm = newYm;
+    let oldHoldingId = payload.holding_id;
+
     if (payload.id) {
+      const freshTrades = await client.holdingTrades.list();
+      const existingTrade = freshTrades.find((t) => t.id === payload.id);
+      if (existingTrade) {
+        oldYm = existingTrade.date.slice(0, 7);
+        oldHoldingId = existingTrade.holding_id;
+      }
       await client.holdingTrades.update(payload.id, {
         holding_id: payload.holding_id,
         date: payload.date,
@@ -1096,10 +1274,14 @@ export function App() {
         notes: payload.notes,
       });
     }
-    await syncHoldingSnapshotsFromTrades(
-      payload.holding_id,
-      payload.date.slice(0, 7),
-    );
+
+    if (oldHoldingId !== payload.holding_id) {
+      await syncHoldingSnapshotsFromTrades(oldHoldingId, oldYm);
+      await syncHoldingSnapshotsFromTrades(payload.holding_id, newYm);
+    } else {
+      const startYm = oldYm < newYm ? oldYm : newYm;
+      await syncHoldingSnapshotsFromTrades(payload.holding_id, startYm);
+    }
   };
 
   const handleDeleteTrade = async (tradeId: string) => {
@@ -1120,7 +1302,11 @@ export function App() {
     unitPrice: number,
   ) => {
     const client = getDbClient();
-    const existing = holdingSnapshots.find(
+    const [freshSnapshots, freshHoldings] = await Promise.all([
+      client.snapshots.listHoldingSnapshots(),
+      client.holdings.list({ includeArchived: true }),
+    ]);
+    const existing = freshSnapshots.find(
       (s) =>
         s.holding_id === holdingId &&
         s.year_month === yearMonth &&
@@ -1128,10 +1314,15 @@ export function App() {
     );
     let shares = existing?.shares ?? 0;
     if (!existing) {
-      const latest = holdingSnapshots
-        .filter((s) => s.holding_id === holdingId && s.deleted_at_ms === null)
+      const prior = freshSnapshots
+        .filter(
+          (s) =>
+            s.holding_id === holdingId &&
+            s.deleted_at_ms === null &&
+            s.year_month <= yearMonth,
+        )
         .sort((a, b) => b.year_month.localeCompare(a.year_month))[0];
-      shares = latest?.shares ?? 0;
+      shares = prior?.shares ?? 0;
     }
     await client.snapshots.upsertHoldingSnapshot(
       yearMonth,
@@ -1139,7 +1330,7 @@ export function App() {
       shares,
       unitPrice,
     );
-    const holding = holdings.find((h) => h.id === holdingId);
+    const holding = freshHoldings.find((h) => h.id === holdingId);
     if (holding) {
       let meta: Record<string, unknown> = {};
       try {
@@ -1221,9 +1412,7 @@ export function App() {
     return (
       <div className="min-h-screen bg-canvas-light dark:bg-canvas-dark text-ink-light dark:text-ink-dark flex items-center justify-center p-6">
         <Card padding="lg" className="max-w-sm w-full space-y-4 text-center">
-          <div className="w-12 h-12 rounded-2xl bg-sage-mint/15 text-sage-mint flex items-center justify-center mx-auto">
-            <ValoraLogo size={28} />
-          </div>
+          <ValoraLogo size={48} variant="tile" className="mx-auto" />
           <div>
             <h1 className="text-lg font-semibold">
               Unlock <ValoraWordmark />
@@ -1240,21 +1429,24 @@ export function App() {
               onChange={(e) => setPinInput(e.target.value)}
               placeholder="PIN"
               autoFocus
+              disabled={unlockBusy}
               className="w-full text-center tracking-widest rounded-xl px-4 py-2.5 text-base bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
             />
             {pinError && <p className="text-xs text-coral-pastel">{pinError}</p>}
             <button
               type="submit"
-              className="w-full rounded-full py-2.5 text-sm font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
+              disabled={unlockBusy}
+              className="w-full rounded-full py-2.5 text-sm font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark disabled:opacity-50 cursor-pointer"
             >
-              Unlock
+              {unlockBusy ? 'Unlocking…' : 'Unlock'}
             </button>
           </form>
           {hasBio && (
             <button
               type="button"
+              disabled={unlockBusy}
               onClick={() => void handleUnlockWithBiometric()}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-full py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-full py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark disabled:opacity-50 cursor-pointer"
             >
               <Fingerprint className="w-4 h-4 text-sage-mint" />
               Use Biometric Unlock
@@ -1271,6 +1463,7 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onAddTransaction={() => {
+          setTxModalMode('create');
           setEditingTx(null);
           setQuickAddOpen(true);
         }}
@@ -1347,6 +1540,7 @@ export function App() {
                 onDataReload={loadAllData}
                 onNavigate={setActiveTab}
                 onAddTransaction={() => {
+                  setTxModalMode('create');
                   setEditingTx(null);
                   setQuickAddOpen(true);
                 }}
@@ -1420,6 +1614,7 @@ export function App() {
                 holdingTrades={holdingTrades}
                 transactions={transactions}
                 currency={currency}
+                privacyMask={privacyMask}
                 onSaveAccountSnapshot={handleSaveAccountSnapshot}
                 onDeleteAccountSnapshot={handleDeleteAccountSnapshot}
                 onDeleteMonthlySnapshot={async (yearMonth) => {
@@ -1460,6 +1655,7 @@ export function App() {
                 categories={categories}
                 accounts={accounts}
                 holdings={holdings}
+                holdingTrades={holdingTrades}
                 transactions={transactions}
                 monthlySnapshots={monthlySnapshots}
                 accountSnapshots={accountSnapshots}
@@ -1475,13 +1671,17 @@ export function App() {
                 onSyncNow={async () => {
                   await syncOrchestrator.syncNow();
                 }}
-                onOpenConflicts={() => setConflictModalOpen(true)}
+                onOpenConflicts={() => {
+                  setConflictError(null);
+                  setConflictModalOpen(true);
+                }}
                 onLockApp={() => {
                   setPinSessionUnlocked(false);
                   setPinUnlocked(false);
                 }}
                 onUpdateAccountMetadata={handleUpdateAccountMetadata}
                 onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
+                onUpdateHoldingPrice={handleUpdateHoldingPrice}
                 onDataReload={loadAllData}
               />
             )}
@@ -1566,7 +1766,10 @@ export function App() {
       {/* Smart Row-Level Sync Conflict Resolution Modal */}
       <BottomSheetOrModal
         open={conflictModalOpen && syncState.conflicts.length > 0}
-        onClose={() => setConflictModalOpen(false)}
+        onClose={() => {
+          setConflictError(null);
+          setConflictModalOpen(false);
+        }}
         title={`Resolve Sync Conflicts (${syncState.conflicts.length})`}
       >
         <div className="space-y-4">
@@ -1575,12 +1778,18 @@ export function App() {
             Drive since your last sync. Choose which version to keep (an
             automatic local backup was saved before merging).
           </p>
+          {conflictError && (
+            <p className="text-xs text-coral-pastel" role="alert">
+              {conflictError}
+            </p>
+          )}
           <div className="max-h-80 overflow-y-auto space-y-3 pr-1">
             {syncState.conflicts.map((conflict) => {
-              const choice = conflictChoices[conflict.rowId] ?? 'local';
+              const choiceKey = `${conflict.table}::${conflict.rowId}`;
+              const choice = conflictChoices[choiceKey] ?? 'local';
               return (
                 <div
-                  key={`${conflict.table}-${conflict.rowId}`}
+                  key={choiceKey}
                   className="rounded-xl p-3 bg-surface-muted-light dark:bg-surface-muted-dark space-y-2 text-xs"
                 >
                   <div className="flex items-center justify-between font-semibold">
@@ -1617,7 +1826,7 @@ export function App() {
                           onClick={() =>
                             setConflictChoices((prev) => ({
                               ...prev,
-                              [conflict.rowId]: opt,
+                              [choiceKey]: opt,
                             }))
                           }
                           className={[
@@ -1646,12 +1855,19 @@ export function App() {
                 type="button"
                 disabled={conflictActionBusy}
                 onClick={async () => {
+                  setConflictError(null);
                   setConflictActionBusy(true);
                   try {
                     await syncOrchestrator.forcePullFromDrive();
                     await loadAllData();
                     setConflictModalOpen(false);
                     setConflictChoices({});
+                  } catch (err) {
+                    setConflictError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to pull database from Drive.',
+                    );
                   } finally {
                     setConflictActionBusy(false);
                   }
@@ -1664,11 +1880,18 @@ export function App() {
                 type="button"
                 disabled={conflictActionBusy}
                 onClick={async () => {
+                  setConflictError(null);
                   setConflictActionBusy(true);
                   try {
                     await syncOrchestrator.forcePushToDrive();
                     setConflictModalOpen(false);
                     setConflictChoices({});
+                  } catch (err) {
+                    setConflictError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to push database to Drive.',
+                    );
                   } finally {
                     setConflictActionBusy(false);
                   }
@@ -1682,7 +1905,10 @@ export function App() {
               <button
                 type="button"
                 disabled={conflictActionBusy}
-                onClick={() => setConflictModalOpen(false)}
+                onClick={() => {
+                  setConflictError(null);
+                  setConflictModalOpen(false);
+                }}
                 className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
               >
                 Later
@@ -1693,7 +1919,7 @@ export function App() {
                 onClick={() => void handleResolveAllConflicts()}
                 className="rounded-full px-5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark disabled:opacity-50 cursor-pointer"
               >
-                Apply Resolutions
+                {conflictActionBusy ? 'Applying…' : 'Apply Resolutions'}
               </button>
             </div>
           </div>

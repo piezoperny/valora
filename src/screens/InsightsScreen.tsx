@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDownUp,
@@ -28,6 +28,7 @@ import {
 import {
   computeNetWorthDrivers,
   type DriversGranularity,
+  type NetWorthDriversResult,
 } from '../domain/drivers';
 import { normalizeLedger } from '../domain/ledger';
 import {
@@ -241,29 +242,49 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
     return availableMonths[idx];
   }, [driversRange, availableMonths]);
 
-  const drivers = useMemo(
-    () =>
-      computeNetWorthDrivers({
-        monthlySnapshots,
-        accounts,
-        holdings,
-        accountSnapshots,
-        holdingSnapshots: resolvedHoldingSnapshots,
-        portfolioGroup: driversPortfolio === 'ALL' ? undefined : driversPortfolio,
+  const drivers: NetWorthDriversResult = useMemo(() => {
+    if (activeView !== 'drivers') {
+      return {
         granularity: driversGranularity,
-        fromYearMonth: driversFromYm,
-      }),
-    [
+        portfolioGroupFilter: driversPortfolio === 'ALL' ? null : driversPortfolio,
+        portfolioGroups: [],
+        periods: [],
+        totalSaved: 0,
+        totalGrown: 0,
+        totalNetWorthChange: 0,
+        totalContributions: 0,
+        investmentShareShift: {
+          startPeriod: null,
+          endPeriod: null,
+          startInvestedPct: 0,
+          currentInvestedPct: 0,
+          shiftPct: 0,
+        },
+        contributionsByHolding: [],
+        contributionsByPortfolioGroup: [],
+      };
+    }
+    return computeNetWorthDrivers({
       monthlySnapshots,
       accounts,
       holdings,
       accountSnapshots,
-      resolvedHoldingSnapshots,
-      driversPortfolio,
-      driversGranularity,
-      driversFromYm,
-    ],
-  );
+      holdingSnapshots: resolvedHoldingSnapshots,
+      portfolioGroup: driversPortfolio === 'ALL' ? undefined : driversPortfolio,
+      granularity: driversGranularity,
+      fromYearMonth: driversFromYm,
+    });
+  }, [
+    activeView,
+    monthlySnapshots,
+    accounts,
+    holdings,
+    accountSnapshots,
+    resolvedHoldingSnapshots,
+    driversPortfolio,
+    driversGranularity,
+    driversFromYm,
+  ]);
 
   // --------------------------------------------------------------------------
   // View 2: Trends Comparison state
@@ -272,6 +293,16 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   const [trendsMonths, setTrendsMonths] = useState<'6' | '12' | '24'>('12');
 
   const trendsData = useMemo(() => {
+    if (activeView !== 'trends') {
+      return {
+        points: [],
+        currentAmount: 0,
+        avg3m: 0,
+        avg12m: 0,
+        periodDelta: 0,
+        periodDeltaPct: null,
+      };
+    }
     const months = availableMonths.slice(-Number(trendsMonths));
     const monthTotals = months.map((ym) => {
       let total = 0;
@@ -320,7 +351,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       periodDelta,
       periodDeltaPct,
     };
-  }, [availableMonths, trendsMonths, ledger.leafEntries, trendsCategory]);
+  }, [activeView, availableMonths, trendsMonths, ledger.leafEntries, trendsCategory]);
 
   // --------------------------------------------------------------------------
   // View 3: Cash & Money Flow state
@@ -335,8 +366,40 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   }, [flowPeriod, timeline, availableMonths]);
 
   const cashFlowBreakdown = useMemo(() => {
-    const point = timeline.find((p) => p.yearMonth === activeFlowYm);
+    if (activeView !== 'cashflow') {
+      return {
+        yearMonth: activeFlowYm,
+        income: 0,
+        expenses: 0,
+        netSavings: 0,
+        savingsRatePct: 0,
+        categories: [],
+      };
+    }
     const expensesRes = computeExpensesBreakdown(activeTxs, activeFlowYm);
+    if (activeFlowYm === 'ALL') {
+      const income =
+        timeline.length > 0
+          ? timeline.reduce((sum, p) => sum + p.income, 0)
+          : ledger.leafEntries
+              .filter((e) => e.kind === 'income')
+              .reduce((sum, e) => sum + e.netAmount, 0);
+      const expenses =
+        timeline.length > 0
+          ? timeline.reduce((sum, p) => sum + p.expenses, 0)
+          : expensesRes.totalExpenses;
+      const netSavings = income - expenses;
+      const savingsRatePct = income > 0 ? (netSavings / income) * 100 : 0;
+      return {
+        yearMonth: activeFlowYm,
+        income,
+        expenses,
+        netSavings,
+        savingsRatePct,
+        categories: expensesRes.categories,
+      };
+    }
+    const point = timeline.find((p) => p.yearMonth === activeFlowYm);
     const income = point ? point.income : 0;
     const expenses = point ? point.expenses : expensesRes.totalExpenses;
     const netSavings = income - expenses;
@@ -349,14 +412,16 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       savingsRatePct,
       categories: expensesRes.categories,
     };
-  }, [timeline, activeTxs, activeFlowYm]);
+  }, [activeView, timeline, activeTxs, activeFlowYm, ledger.leafEntries]);
 
   // --------------------------------------------------------------------------
   // View 4: Net Worth History (Stacked wealth series)
   // --------------------------------------------------------------------------
   const stackedWealthSeries: StackedWealthPoint[] = useMemo(() => {
+    if (activeView !== 'net_worth') return [];
+    const currentYm = getCurrentYearMonth();
     const sortedSnapshots = monthlySnapshots
-      .filter((m) => m.deleted_at_ms === null)
+      .filter((m) => m.deleted_at_ms === null && m.year_month <= currentYm)
       .slice()
       .sort((a, b) => a.year_month.localeCompare(b.year_month));
 
@@ -379,6 +444,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       };
     });
   }, [
+    activeView,
     monthlySnapshots,
     accounts,
     holdings,
@@ -404,35 +470,62 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   }, [settings.pivot_saved_views_json]);
   const [pivotViewName, setPivotViewName] = useState<string>('');
   const [pivotViewsOpen, setPivotViewsOpen] = useState<boolean>(false);
+  const pivotViewsRef = useRef<HTMLDivElement>(null);
 
-  const pivotResult = useMemo(
-    () =>
-      buildPivotTable(activeTxs, {
-        rows: pivotRows,
-        columns: pivotCols,
-        metric: pivotMetric,
-        dateRange:
-          pivotFrom || pivotTo
-            ? { from: pivotFrom || undefined, to: pivotTo || undefined }
-            : undefined,
-        categories: pivotCats.length > 0 ? pivotCats : undefined,
-        includePeriodDelta: pivotShowDelta,
-        ledger,
-      }),
-    [
-      activeTxs,
-      pivotRows,
-      pivotCols,
-      pivotMetric,
-      pivotFrom,
-      pivotTo,
-      pivotCats,
-      pivotShowDelta,
+  useEffect(() => {
+    if (!pivotViewsOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (pivotViewsRef.current && !pivotViewsRef.current.contains(e.target as Node)) {
+        setPivotViewsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPivotViewsOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pivotViewsOpen]);
+
+  const pivotResult = useMemo(() => {
+    if (activeView !== 'pivot') {
+      return {
+        columns: [] as string[],
+        rows: [],
+        columnTotals: {} as Record<string, number>,
+        grandTotal: 0,
+      };
+    }
+    return buildPivotTable(activeTxs, {
+      rows: pivotRows,
+      columns: pivotCols,
+      metric: pivotMetric,
+      dateRange:
+        pivotFrom || pivotTo
+          ? { from: pivotFrom || undefined, to: pivotTo || undefined }
+          : undefined,
+      categories: pivotCats.length > 0 ? pivotCats : undefined,
+      includePeriodDelta: pivotShowDelta,
       ledger,
-    ],
-  );
+    });
+  }, [
+    activeView,
+    activeTxs,
+    pivotRows,
+    pivotCols,
+    pivotMetric,
+    pivotFrom,
+    pivotTo,
+    pivotCats,
+    pivotShowDelta,
+    ledger,
+  ]);
 
   const maxPivotCell = useMemo(() => {
+    if (activeView !== 'pivot') return 0;
     let max = 0;
     for (const r of pivotResult.rows) {
       for (const c of pivotResult.columns) {
@@ -441,7 +534,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       }
     }
     return max;
-  }, [pivotResult]);
+  }, [activeView, pivotResult]);
 
   const handleExportPivotCsv = () => {
     const headers = [
@@ -495,18 +588,37 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   // --------------------------------------------------------------------------
   // View 6: Contributions
   // --------------------------------------------------------------------------
-  const allPeriodDrivers = useMemo(
-    () =>
-      computeNetWorthDrivers({
-        monthlySnapshots,
-        accounts,
-        holdings,
-        accountSnapshots,
-        holdingSnapshots: resolvedHoldingSnapshots,
+  const allPeriodDrivers: NetWorthDriversResult = useMemo(() => {
+    if (activeView !== 'drivers' && activeView !== 'contributions') {
+      return {
         granularity: 'monthly',
-      }),
-    [monthlySnapshots, accounts, holdings, accountSnapshots, resolvedHoldingSnapshots],
-  );
+        portfolioGroupFilter: null,
+        portfolioGroups: [],
+        periods: [],
+        totalSaved: 0,
+        totalGrown: 0,
+        totalNetWorthChange: 0,
+        totalContributions: 0,
+        investmentShareShift: {
+          startPeriod: null,
+          endPeriod: null,
+          startInvestedPct: 0,
+          currentInvestedPct: 0,
+          shiftPct: 0,
+        },
+        contributionsByHolding: [],
+        contributionsByPortfolioGroup: [],
+      };
+    }
+    return computeNetWorthDrivers({
+      monthlySnapshots,
+      accounts,
+      holdings,
+      accountSnapshots,
+      holdingSnapshots: resolvedHoldingSnapshots,
+      granularity: 'monthly',
+    });
+  }, [activeView, monthlySnapshots, accounts, holdings, accountSnapshots, resolvedHoldingSnapshots]);
 
   const cashAccumulatedDelta = useMemo(() => {
     if (timeline.length < 2) return 0;
@@ -529,12 +641,22 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   const [simWrPct, setSimWrPct] = useState<string>(
     String((parsedSettings.fireDesiredWr * 100).toFixed(2).replace(/\.?0+$/, '')),
   );
+  useEffect(() => {
+    setSimMonthlyTarget(String(parsedSettings.fireMonthlyTarget));
+  }, [parsedSettings.fireMonthlyTarget]);
+  useEffect(() => {
+    setSimWrPct(
+      String((parsedSettings.fireDesiredWr * 100).toFixed(2).replace(/\.?0+$/, '')),
+    );
+  }, [parsedSettings.fireDesiredWr]);
+
   const [projReturnPct, setProjReturnPct] = useState<number>(5);
   const [projMaxYears, setProjMaxYears] = useState<'5' | '10' | '20' | '30'>('30');
   const [projMonthlySavingsOverride, setProjMonthlySavingsOverride] =
     useState<string>('');
   const [savingFire, setSavingFire] = useState(false);
   const [fireSavedMsg, setFireSavedMsg] = useState<string | null>(null);
+  const [fireError, setFireError] = useState<string | null>(null);
 
   const fireMetrics = useMemo(() => {
     const monthlyTarget =
@@ -567,6 +689,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   }, [projMonthlySavingsOverride, fireMetrics.avgMonthlySavings]);
 
   const compoundHorizons = useMemo(() => {
+    if (activeView !== 'projection' && activeView !== 'fire') return [];
     const maxY = Number(projMaxYears);
     const allHorizons = [5, 10, 20, 30].filter((y) => y <= maxY);
     return computeCompoundProjection({
@@ -575,7 +698,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       annualRealReturn: projReturnPct / 100,
       horizons: allHorizons,
     });
-  }, [latestNw, effectiveProjSavings, projReturnPct, projMaxYears]);
+  }, [activeView, latestNw, effectiveProjSavings, projReturnPct, projMaxYears]);
 
   const runway = useMemo(
     () =>
@@ -589,12 +712,17 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
     if (!onSaveSetting) return;
     setSavingFire(true);
     setFireSavedMsg(null);
+    setFireError(null);
     try {
       const targetNum = Math.max(1, Number.parseFloat(simMonthlyTarget) || 1400);
       const wrDec = Math.max(0.001, (Number.parseFloat(simWrPct) || 3) / 100);
       await onSaveSetting('fire_monthly_target_allowance', String(targetNum));
       await onSaveSetting('fire_desired_wr', String(wrDec));
       setFireSavedMsg('Saved as default FIRE settings.');
+    } catch (err) {
+      setFireError(
+        err instanceof Error ? err.message : 'Failed to save FIRE default settings.',
+      );
     } finally {
       setSavingFire(false);
     }
@@ -1066,7 +1194,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
                     <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                       Income
@@ -1242,9 +1370,10 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
+                    <div className="relative" ref={pivotViewsRef}>
                       <button
                         type="button"
+                        aria-expanded={pivotViewsOpen}
                         onClick={() => setPivotViewsOpen((v) => !v)}
                         className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
                       >
@@ -1257,6 +1386,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                           <div className="flex items-center gap-1.5">
                             <input
                               type="text"
+                              aria-label="Saved pivot view name"
                               value={pivotViewName}
                               onChange={(e) => setPivotViewName(e.target.value)}
                               placeholder="Save pivot preset…"
@@ -1294,6 +1424,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                               </button>
                               <button
                                 type="button"
+                                aria-label={`Delete saved view ${v.name}`}
                                 onClick={() => {
                                   const next = savedPivotViews.filter((x) => x.id !== v.id);
                                   setSavedPivotViews(next);
@@ -1793,10 +1924,14 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="text-xs text-ink-muted-light dark:text-ink-muted-dark block mb-1">
+                    <label
+                      htmlFor="insights-fire-monthly-target"
+                      className="text-xs text-ink-muted-light dark:text-ink-muted-dark block mb-1"
+                    >
                       Monthly Target Allowance ({currency})
                     </label>
                     <input
+                      id="insights-fire-monthly-target"
                       type="number"
                       min="100"
                       step="50"
@@ -1806,10 +1941,14 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-ink-muted-light dark:text-ink-muted-dark block mb-1">
+                    <label
+                      htmlFor="insights-fire-wr-pct"
+                      className="text-xs text-ink-muted-light dark:text-ink-muted-dark block mb-1"
+                    >
                       Safe Withdrawal Rate (%)
                     </label>
                     <input
+                      id="insights-fire-wr-pct"
                       type="number"
                       min="0.5"
                       max="10"
@@ -1832,6 +1971,9 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     )}
                   </div>
                 </div>
+                {fireError && (
+                  <p className="text-xs text-coral font-medium">{fireError}</p>
+                )}
                 {fireSavedMsg && (
                   <p className="text-xs text-sage-mint">{fireSavedMsg}</p>
                 )}
@@ -1918,7 +2060,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 </div>
 
                 {/* Safe Withdrawal Allowance */}
-                <div className="grid grid-cols-3 gap-2.5 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                   <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] p-3">
                     <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                       Safe Yearly Allowance

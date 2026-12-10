@@ -605,11 +605,23 @@ export async function revokeAccessToken(): Promise<void> {
   const token = currentSession?.accessToken ?? getStoredRefreshToken();
   invalidateAccessToken();
   setStoredRefreshToken(null);
-  if (!token || typeof window === 'undefined') return;
-  const revoke = window.google?.accounts?.oauth2?.revoke;
+  if (!token) return;
+  const revoke =
+    typeof window !== 'undefined' ? window.google?.accounts?.oauth2?.revoke : undefined;
   if (typeof revoke === 'function') {
     await new Promise<void>((resolve) => {
       revoke(token, () => resolve());
     });
+    return;
+  }
+  if (typeof fetch === 'function') {
+    try {
+      await fetch(
+        `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`,
+        { method: 'POST' },
+      );
+    } catch {
+      // best-effort non-blocking revocation
+    }
   }
 }

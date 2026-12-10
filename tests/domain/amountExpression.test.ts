@@ -37,4 +37,23 @@ describe('evaluateAmountExpression', () => {
     expect(evaluateAmountExpression('1.7+').value).toBeNull();
     expect(evaluateAmountExpression('').value).toBeNull();
   });
+
+  it('handles US thousands separators and European decimal formats accurately', () => {
+    expect(evaluateAmountExpression('1,200')).toEqual({
+      value: 1200,
+      isExpression: false,
+    });
+    expect(evaluateAmountExpression('1,200,000')).toEqual({
+      value: 1200000,
+      isExpression: false,
+    });
+    expect(evaluateAmountExpression('1,234.56 + 12,50')).toEqual({
+      value: 1247.06,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('1.234,56')).toEqual({
+      value: 1234.56,
+      isExpression: false,
+    });
+  });
 });

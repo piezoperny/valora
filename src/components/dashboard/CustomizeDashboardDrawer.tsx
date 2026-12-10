@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, RotateCcw, X } from 'lucide-react';
 import {
   DEFAULT_DASHBOARD_LAYOUT,
@@ -19,6 +19,17 @@ export const CustomizeDashboardDrawer: React.FC<CustomizeDashboardDrawerProps> =
   layout,
   onChangeLayout,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const toggleVisibility = (id: DashboardWidgetId) => {
@@ -44,6 +55,9 @@ export const CustomizeDashboardDrawer: React.FC<CustomizeDashboardDrawerProps> =
     <div
       className="fixed inset-0 z-50 flex justify-end"
       data-testid="customize-dashboard-drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Customize dashboard"
     >
       <div
         className="fixed inset-0 bg-black/40 backdrop-blur-xs"
@@ -56,7 +70,7 @@ export const CustomizeDashboardDrawer: React.FC<CustomizeDashboardDrawerProps> =
               Customize dashboard
             </h2>
             <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
-              Show, hide, or reorder your MoneyMatter widgets.
+              Show, hide, or reorder your Valora widgets.
             </p>
           </div>
           <button
@@ -119,7 +133,7 @@ export const CustomizeDashboardDrawer: React.FC<CustomizeDashboardDrawerProps> =
                   className={[
                     'p-1.5 rounded-lg cursor-pointer transition-colors',
                     widget.visible
-                      ? 'bg-sage-mint/15 text-sage-mint'
+                      ? 'bg-sage-mint/15 text-sage-mint dark:text-[#4EB889]'
                       : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark',
                   ].join(' ')}
                 >

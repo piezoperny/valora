@@ -64,11 +64,15 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
           : null;
 
       // Build 6-month trend points ending at period anchor
+      const now = new Date();
+      const currentLocalYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
       const anchorYm =
         period.mode === 'month'
           ? period.yearMonth
           : period.mode === 'year'
-            ? `${period.year}-12`
+            ? period.year === currentLocalYm.slice(0, 4)
+              ? currentLocalYm
+              : `${period.year}-12`
             : Array.from(ledger.monthlyTotals.keys()).sort().pop() ??
               period.yearMonth;
 
@@ -130,12 +134,19 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
       </div>
 
       {/* Horizontal proportional Income vs Expenses bar */}
-      <div className="h-2.5 w-full rounded-full bg-coral/75 overflow-hidden flex mb-3">
+      {totalFlow > 0 ? (
+        <div className="h-2.5 w-full rounded-full bg-coral/75 overflow-hidden flex mb-3">
+          <div
+            className="h-full bg-sage-mint transition-all duration-300"
+            style={{ width: `${incomeWidthPct.toFixed(1)}%` }}
+          />
+        </div>
+      ) : (
         <div
-          className="h-full bg-sage-mint transition-all duration-300"
-          style={{ width: `${incomeWidthPct.toFixed(1)}%` }}
+          className="h-2.5 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden mb-3"
+          data-testid="cashflow-empty-track"
         />
-      </div>
+      )}
 
       {/* Income / Expenses / Saved % tiles */}
       <div className="grid grid-cols-3 gap-2 mb-4">
@@ -144,7 +155,7 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
             Income
           </p>
           {privacyMask ? (
-            <p className="text-xs font-semibold tabular-nums text-sage-mint mt-0.5">
+            <p className="text-xs font-semibold tabular-nums text-sage-mint dark:text-[#4EB889] mt-0.5">
               {currency}••••
             </p>
           ) : (
@@ -152,7 +163,7 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
               amount={income}
               currency={currency}
               decimals={0}
-              className="text-xs font-semibold text-sage-mint block mt-0.5"
+              className="text-xs font-semibold text-sage-mint dark:text-[#4EB889] block mt-0.5"
             />
           )}
         </div>

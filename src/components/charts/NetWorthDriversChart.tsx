@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import type { NetWorthDriversResult } from '../../domain/drivers';
 import { TabularAmount } from '../ui/TabularAmount';
 
@@ -42,6 +42,9 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
   privacyMask = false,
   className = '',
 }) => {
+  const uid = useId().replace(/:/g, '');
+  const savedGradId = `driversSavedGrad-${uid}`;
+  const grownGradId = `driversGrownGrad-${uid}`;
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const periods = drivers.periods;
   const groups = drivers.portfolioGroups;
@@ -254,6 +257,14 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
     return { zeroY, slotW, barW, bars };
   }, [periods, groups]);
 
+  const hasRevaluedAssets = useMemo(
+    () =>
+      botGeometry.bars.some((b) =>
+        b.grownSegments.some((s) => s.group === 'Revalued Assets'),
+      ),
+    [botGeometry],
+  );
+
   const activePeriod =
     hoverIdx !== null && periods[hoverIdx]
       ? periods[hoverIdx]
@@ -348,14 +359,17 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
         <svg
           viewBox={`0 0 ${CHART_W} ${TOP_H}`}
           className="w-full h-auto overflow-visible"
+          role="img"
+          aria-label="Cumulative saved vs grown net worth chart"
           onMouseLeave={() => setHoverIdx(null)}
+          onPointerCancel={() => setHoverIdx(null)}
         >
           <defs>
-            <linearGradient id="driversSavedGrad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={savedGradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={SAVED_COLOR} stopOpacity="0.28" />
               <stop offset="100%" stopColor={SAVED_COLOR} stopOpacity="0.02" />
             </linearGradient>
-            <linearGradient id="driversGrownGrad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={grownGradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={GROWN_COLOR} stopOpacity="0.28" />
               <stop offset="100%" stopColor={GROWN_COLOR} stopOpacity="0.02" />
             </linearGradient>
@@ -374,10 +388,10 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
 
           {/* Areas & Lines */}
           {topGeometry.savedArea && (
-            <path d={topGeometry.savedArea} fill="url(#driversSavedGrad)" />
+            <path d={topGeometry.savedArea} fill={`url(#${savedGradId})`} />
           )}
           {topGeometry.grownArea && (
-            <path d={topGeometry.grownArea} fill="url(#driversGrownGrad)" />
+            <path d={topGeometry.grownArea} fill={`url(#${grownGradId})`} />
           )}
           {topGeometry.savedLine && (
             <path
@@ -417,7 +431,7 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
                 cy={topGeometry.pts[hoverIdx].savedY}
                 r="4"
                 fill={SAVED_COLOR}
-                stroke="#FFFFFF"
+                className="stroke-surface-light dark:stroke-surface-dark"
                 strokeWidth="1.5"
               />
               <circle
@@ -425,7 +439,7 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
                 cy={topGeometry.pts[hoverIdx].grownY}
                 r="4"
                 fill={GROWN_COLOR}
-                stroke="#FFFFFF"
+                className="stroke-surface-light dark:stroke-surface-dark"
                 strokeWidth="1.5"
               />
             </g>
@@ -433,7 +447,10 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
 
           {/* X-axis labels & invisible hit targets */}
           {topGeometry.pts.map((pt, i) => {
-            const showLabel = i % labelStep === 0 || i === periods.length - 1;
+            const showLabel =
+              i === periods.length - 1 ||
+              (i % labelStep === 0 &&
+                (labelStep === 1 || periods.length - 1 - i > labelStep / 2));
             const hitW = (CHART_W - PAD_X * 2) / Math.max(1, periods.length);
             return (
               <g key={periods[i].period}>
@@ -453,7 +470,9 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
                   width={hitW}
                   height={TOP_H}
                   fill="transparent"
+                  className="cursor-pointer"
                   onMouseEnter={() => setHoverIdx(i)}
+                  onClick={() => setHoverIdx(hoverIdx === i ? null : i)}
                 />
               </g>
             );
@@ -481,13 +500,22 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
                 {g}
               </span>
             ))}
+            {hasRevaluedAssets ? (
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-xs" style={{ backgroundColor: '#5E8B7E' }} />
+                Revalued Assets
+              </span>
+            ) : null}
           </div>
         </div>
 
         <svg
           viewBox={`0 0 ${CHART_W} ${BOT_H}`}
           className="w-full h-auto overflow-visible"
+          role="img"
+          aria-label="Per-period net worth drivers breakdown chart"
           onMouseLeave={() => setHoverIdx(null)}
+          onPointerCancel={() => setHoverIdx(null)}
         >
           <line
             x1={PAD_X}
@@ -500,12 +528,17 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
 
           {botGeometry.bars.map((bar, i) => {
             const isActive = hoverIdx === i;
-            const showLabel = i % labelStep === 0 || i === periods.length - 1;
+            const showLabel =
+              i === periods.length - 1 ||
+              (i % labelStep === 0 &&
+                (labelStep === 1 || periods.length - 1 - i > labelStep / 2));
             return (
               <g
                 key={periods[i].period}
                 opacity={hoverIdx === null || isActive ? 1 : 0.45}
                 onMouseEnter={() => setHoverIdx(i)}
+                onClick={() => setHoverIdx(hoverIdx === i ? null : i)}
+                className="cursor-pointer"
               >
                 <rect
                   x={bar.savedRect.x}

@@ -155,7 +155,7 @@ export const PortfolioPerformanceChart: React.FC<
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [series.length > 0]);
 
   const firstPoint = series[0] ?? null;
   const lastPoint = series[series.length - 1] ?? null;
@@ -373,7 +373,7 @@ export const PortfolioPerformanceChart: React.FC<
               className={[
                 'text-2xl sm:text-3xl font-bold tabular-nums',
                 (displayPoint?.twrPct ?? 0) >= 0
-                  ? 'text-[#2D7A59] dark:text-[#48A87E]'
+                  ? 'text-[#2D7A59] dark:text-[#4EB889]'
                   : 'text-[#E57373]',
               ].join(' ')}
             >
@@ -469,7 +469,7 @@ export const PortfolioPerformanceChart: React.FC<
                 className={[
                   'tabular-nums font-medium',
                   unrealizedGainPct >= 0
-                    ? 'text-[#2D7A59] dark:text-[#48A87E]'
+                    ? 'text-[#2D7A59] dark:text-[#4EB889]'
                     : 'text-[#C84B31] dark:text-[#E56B52]',
                 ].join(' ')}
               >
@@ -486,7 +486,7 @@ export const PortfolioPerformanceChart: React.FC<
                 className={[
                   'tabular-nums font-semibold',
                   (displayPoint?.twrPct ?? 0) >= 0
-                    ? 'text-[#2D7A59] dark:text-[#48A87E]'
+                    ? 'text-[#2D7A59] dark:text-[#4EB889]'
                     : 'text-[#C84B31] dark:text-[#E56B52]',
                 ].join(' ')}
               >
@@ -528,6 +528,7 @@ export const PortfolioPerformanceChart: React.FC<
                 style={{ height }}
                 onPointerDown={handlePointerMove}
                 onPointerMove={handlePointerMove}
+                onPointerUp={() => setActiveIndex(null)}
                 onPointerLeave={() => setActiveIndex(null)}
                 onPointerCancel={() => setActiveIndex(null)}
                 role="img"

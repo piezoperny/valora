@@ -22,13 +22,18 @@ export const BottomSheetOrModal: React.FC<BottomSheetOrModalProps> = ({
 }) => {
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -54,7 +59,7 @@ export const BottomSheetOrModal: React.FC<BottomSheetOrModalProps> = ({
           <div className="h-1 w-10 rounded-full bg-black/15 dark:bg-white/20" />
         </div>
 
-        {(title || subtitle) && (
+        {(title || subtitle) ? (
           <div className="flex items-start justify-between gap-3 px-5 pt-3 pb-3 sm:pt-5 border-b border-black/[0.05] dark:border-white/[0.06]">
             <div>
               {title ? (
@@ -68,6 +73,17 @@ export const BottomSheetOrModal: React.FC<BottomSheetOrModalProps> = ({
                 </p>
               ) : null}
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close dialog"
+              className="rounded-full p-1.5 text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex justify-end px-5 pt-3 sm:pt-4">
             <button
               type="button"
               onClick={onClose}

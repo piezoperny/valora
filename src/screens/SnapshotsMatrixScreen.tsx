@@ -58,6 +58,7 @@ export interface SnapshotsMatrixScreenProps {
   holdingTrades?: readonly HoldingTrade[];
   transactions: readonly Transaction[];
   currency?: string;
+  privacyMask?: boolean;
   onSaveAccountSnapshot: (
     yearMonth: string,
     accountId: string,
@@ -111,6 +112,12 @@ const MONTH_LABELS = [
 
 const CASH_SAVINGS_GROUPS = new Set(['cash_liquidity', 'savings', 'cash_on_hand']);
 const OTHER_ASSET_GROUPS = new Set(['real_estate', 'vehicle', 'venture', 'pension']);
+const CURRENCY_CODE_BY_SYMBOL: Record<string, string> = {
+  '€': 'EUR',
+  '$': 'USD',
+  '£': 'GBP',
+  CHF: 'CHF',
+};
 
 function getCurrentYearMonth(): string {
   const d = new Date();
@@ -151,6 +158,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   holdingTrades = EMPTY_HOLDING_TRADES,
   transactions,
   currency = '€',
+  privacyMask = false,
   onSaveAccountSnapshot,
   onDeleteAccountSnapshot,
   onDeleteMonthlySnapshot,
@@ -161,6 +169,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   onUpdateAccountMetadata,
   onUpdateHoldingMetadata,
 }) => {
+  const defaultCurrencyCode = CURRENCY_CODE_BY_SYMBOL[currency] ?? 'EUR';
   const resolvedHoldingSnapshots =
     holdingSnapshots ?? etfSnapshots ?? EMPTY_HOLDING_SNAPSHOTS;
   const currentYm = getCurrentYearMonth();
@@ -170,6 +179,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   const [retireTarget, setRetireTarget] = useState<RetireEntityTarget | null>(null);
   const [confirmDeleteMonth, setConfirmDeleteMonth] = useState<string | null>(null);
   const [deletingMonth, setDeletingMonth] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const monthsWithSnapshotData = useMemo(() => {
     const set = new Set<string>();
@@ -526,11 +536,103 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     return cols;
   }, [selectedYear, matrixView, currentYm, currentMonth, currentYear]);
 
+  const mobileYear = Number.parseInt(mobileMonth.slice(0, 4), 10) || currentYear;
+
+  const mobileVisibleAccounts = useMemo(() => {
+    const prefix = `${mobileYear}-`;
+    const nonZeroInMobileYear = new Set<string>();
+    for (const s of accountSnapshots) {
+      if (s.deleted_at_ms === null && s.year_month.startsWith(prefix) && s.balance !== 0) {
+        nonZeroInMobileYear.add(s.account_id);
+      }
+    }
+    return activeAccounts.filter((a) => {
+      if (showRetired || nonZeroInMobileYear.has(a.id)) return true;
+      const inferred =
+        mobileYear < currentYear ? earliestAccSnapYm.get(a.id) ?? null : null;
+      return (
+        isEntityActiveInYear(a.metadata_json, mobileYear, inferred) &&
+        isActiveInCol(a.metadata_json, mobileMonth, inferred)
+      );
+    });
+  }, [
+    activeAccounts,
+    accountSnapshots,
+    mobileYear,
+    mobileMonth,
+    currentYear,
+    showRetired,
+    earliestAccSnapYm,
+  ]);
+
+  const mobileVisibleHoldings = useMemo(() => {
+    const prefix = `${mobileYear}-`;
+    const nonZeroInMobileYear = new Set<string>();
+    for (const s of resolvedHoldingSnapshots) {
+      if (
+        s.deleted_at_ms === null &&
+        s.year_month.startsWith(prefix) &&
+        s.shares * s.unit_price !== 0
+      ) {
+        nonZeroInMobileYear.add(s.holding_id);
+      }
+    }
+    return activeHoldings.filter((h) => {
+      if (showRetired || nonZeroInMobileYear.has(h.id)) return true;
+      const inferred =
+        mobileYear < currentYear ? earliestHoldingSnapYm.get(h.id) ?? null : null;
+      return (
+        isEntityActiveInYear(h.metadata_json, mobileYear, inferred) &&
+        isActiveInCol(h.metadata_json, mobileMonth, inferred)
+      );
+    });
+  }, [
+    activeHoldings,
+    resolvedHoldingSnapshots,
+    mobileYear,
+    mobileMonth,
+    currentYear,
+    showRetired,
+    earliestHoldingSnapYm,
+  ]);
+
+  const mobileCashSavingsAccounts = useMemo(
+    () =>
+      mobileVisibleAccounts.filter(
+        (a) => !isLiabilityAccount(a) && CASH_SAVINGS_GROUPS.has(a.group_type),
+      ),
+    [mobileVisibleAccounts],
+  );
+
+  const mobileAssetAccounts = useMemo(
+    () =>
+      mobileVisibleAccounts.filter(
+        (a) => !isLiabilityAccount(a) && OTHER_ASSET_GROUPS.has(a.group_type),
+      ),
+    [mobileVisibleAccounts],
+  );
+
+  const mobileLiabilityAccounts = useMemo(
+    () => mobileVisibleAccounts.filter((a) => isLiabilityAccount(a)),
+    [mobileVisibleAccounts],
+  );
+
+  const mobileHoldingsByPortfolio = useMemo(() => {
+    const groups = new Map<string, Holding[]>();
+    for (const h of mobileVisibleHoldings) {
+      const groupName = h.portfolio_group?.trim() || 'Core Portfolio';
+      const list = groups.get(groupName) ?? [];
+      list.push(h);
+      groups.set(groupName, list);
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [mobileVisibleHoldings]);
+
   // Pre-fill mobile drafts when mobileMonth or snapshots change
   useEffect(() => {
     const prevYm = addMonthsToYearMonth(mobileMonth, -1);
     const nextAcc: Record<string, string> = {};
-    for (const acc of activeAccounts) {
+    for (const acc of mobileVisibleAccounts) {
       const curr = accSnapMap.get(`${mobileMonth}:${acc.id}`);
       const prev = accSnapMap.get(`${prevYm}:${acc.id}`);
       const val = curr ? curr.balance : prev ? prev.balance : 0;
@@ -539,7 +641,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     setMobileAccDraft(nextAcc);
 
     const nextEtf: Record<string, { shares: string; unitPrice: string }> = {};
-    for (const h of activeHoldings) {
+    for (const h of mobileVisibleHoldings) {
       const curr = holdingSnapMap.get(`${mobileMonth}:${h.id}`);
       const prev = holdingSnapMap.get(`${prevYm}:${h.id}`);
       const shares = holdingsWithTrades.has(h.id)
@@ -564,8 +666,8 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     setMobileSavedBanner(false);
   }, [
     mobileMonth,
-    activeAccounts,
-    activeHoldings,
+    mobileVisibleAccounts,
+    mobileVisibleHoldings,
     accSnapMap,
     holdingSnapMap,
     holdingsWithTrades,
@@ -576,14 +678,14 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   const handlePrefillFromPrevMonth = () => {
     const prevYm = addMonthsToYearMonth(mobileMonth, -1);
     const nextAcc: Record<string, string> = {};
-    for (const acc of activeAccounts) {
+    for (const acc of mobileVisibleAccounts) {
       const prev = accSnapMap.get(`${prevYm}:${acc.id}`);
       nextAcc[acc.id] = String(prev ? prev.balance : 0);
     }
     setMobileAccDraft(nextAcc);
 
     const nextEtf: Record<string, { shares: string; unitPrice: string }> = {};
-    for (const h of activeHoldings) {
+    for (const h of mobileVisibleHoldings) {
       const prev = holdingSnapMap.get(`${prevYm}:${h.id}`);
       const shares = holdingsWithTrades.has(h.id)
         ? getHoldingSharesAtMonth(
@@ -605,19 +707,19 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
   const mobileTotals = useMemo(() => {
     let cashAndSavings = 0;
-    for (const acc of cashSavingsAccounts) {
+    for (const acc of mobileCashSavingsAccounts) {
       cashAndSavings += Number.parseFloat(mobileAccDraft[acc.id] || '0') || 0;
     }
     let otherAssets = 0;
-    for (const acc of assetAccounts) {
+    for (const acc of mobileAssetAccounts) {
       otherAssets += Number.parseFloat(mobileAccDraft[acc.id] || '0') || 0;
     }
     let liabilities = 0;
-    for (const acc of liabilityAccounts) {
+    for (const acc of mobileLiabilityAccounts) {
       liabilities += Math.abs(Number.parseFloat(mobileAccDraft[acc.id] || '0') || 0);
     }
     let portfolios = 0;
-    for (const h of activeHoldings) {
+    for (const h of mobileVisibleHoldings) {
       const d = mobileEtfDraft[h.id];
       const sh = Number.parseFloat(d?.shares || '0') || 0;
       const pr = Number.parseFloat(d?.unitPrice || '0') || 0;
@@ -631,22 +733,23 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       nw: cashAndSavings + portfolios + otherAssets - liabilities,
     };
   }, [
-    cashSavingsAccounts,
-    assetAccounts,
-    liabilityAccounts,
-    activeHoldings,
+    mobileCashSavingsAccounts,
+    mobileAssetAccounts,
+    mobileLiabilityAccounts,
+    mobileVisibleHoldings,
     mobileAccDraft,
     mobileEtfDraft,
   ]);
 
-  const handleSaveMobileCheckIn = async () => {
+  const handleSaveMobileCheckIn = async (): Promise<boolean> => {
     setSavingMobile(true);
+    setSaveError(null);
     try {
-      const accPayload = activeAccounts.map((acc) => ({
+      const accPayload = mobileVisibleAccounts.map((acc) => ({
         accountId: acc.id,
         balance: Number.parseFloat(mobileAccDraft[acc.id] || '0') || 0,
       }));
-      const etfPayload = activeHoldings.map((h) => {
+      const etfPayload = mobileVisibleHoldings.map((h) => {
         const d = mobileEtfDraft[h.id];
         return {
           holdingId: h.id,
@@ -676,6 +779,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         }
       }
       setMobileSavedBanner(true);
+      return true;
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Failed to save monthly check-in.',
+      );
+      return false;
     } finally {
       setSavingMobile(false);
     }
@@ -685,16 +794,23 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     if (!editingAccCell) return;
     const { yearMonth, accountId, value, hadExisting } = editingAccCell;
     setEditingAccCell(null);
+    setSaveError(null);
     const trimmed = value.trim();
-    if (trimmed === '') {
-      if (hadExisting && onDeleteAccountSnapshot) {
-        await onDeleteAccountSnapshot(yearMonth, accountId);
+    try {
+      if (trimmed === '') {
+        if (hadExisting && onDeleteAccountSnapshot) {
+          await onDeleteAccountSnapshot(yearMonth, accountId);
+        }
+        return;
       }
-      return;
-    }
-    const val = Number.parseFloat(trimmed.replace(',', '.'));
-    if (Number.isFinite(val)) {
-      await onSaveAccountSnapshot(yearMonth, accountId, val);
+      const val = Number.parseFloat(trimmed.replace(',', '.'));
+      if (Number.isFinite(val)) {
+        await onSaveAccountSnapshot(yearMonth, accountId, val);
+      }
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Failed to save account balance.',
+      );
     }
   };
 
@@ -712,7 +828,14 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     const pr = Number.parseFloat(editingEtfCell.unitPrice) || 0;
     const { yearMonth, holding } = editingEtfCell;
     setEditingEtfCell(null);
-    await onSaveEtfSnapshot(yearMonth, holding.id, sh, pr, sh * pr);
+    setSaveError(null);
+    try {
+      await onSaveEtfSnapshot(yearMonth, holding.id, sh, pr, sh * pr);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : `Failed to save ${holding.symbol} snapshot.`,
+      );
+    }
   };
 
   // Helper to compute Avg across the displayed months
@@ -779,6 +902,9 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
               <td
                 key={col.key}
                 data-testid={`acc-cell-${acc.id}-${col.key}`}
+                tabIndex={isEditing ? undefined : 0}
+                role={isEditing ? undefined : 'button'}
+                aria-label={`Edit ${acc.name} balance for ${col.key}`}
                 onClick={() => {
                   if (!isEditing) {
                     setEditingAccCell({
@@ -789,7 +915,18 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     });
                   }
                 }}
-                className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
+                onKeyDown={(e) => {
+                  if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    setEditingAccCell({
+                      yearMonth: col.key,
+                      accountId: acc.id,
+                      value: snap ? String(snap.balance) : '',
+                      hadExisting: Boolean(snap),
+                    });
+                  }
+                }}
+                className="group px-1.5 py-1 text-right tabular-nums cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-mint/60 rounded-lg"
               >
                 {isEditing ? (
                   <input
@@ -806,7 +943,8 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     }
                     onBlur={commitAccCell}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') commitAccCell();
+                      e.stopPropagation();
+                      if (e.key === 'Enter') void commitAccCell();
                       if (e.key === 'Escape') setEditingAccCell(null);
                     }}
                     className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
@@ -819,6 +957,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                         amount={isLiability ? -Math.abs(snap.balance) : snap.balance}
                         currency={currency}
                         decimals={0}
+                        privacyMask={privacyMask}
                         className={isLiability ? 'text-coral' : undefined}
                       />
                     ) : (
@@ -843,6 +982,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   amount={isLiability ? -Math.abs(avg) : avg}
                   currency={currency}
                   decimals={0}
+                  privacyMask={privacyMask}
                   className={isLiability ? 'text-coral' : undefined}
                 />
               );
@@ -902,19 +1042,28 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   resolvedHoldingSnapshots,
                 )
               : (snap?.shares ?? 0);
+            const openHoldingEditor = () =>
+              setEditingEtfCell({
+                yearMonth: col.key,
+                holding: h,
+                shares: formatShareQty(effectiveShares),
+                unitPrice: String(snap?.unit_price ?? 0),
+              });
             return (
               <td
                 key={col.key}
                 data-testid={`holding-cell-${h.id}-${col.key}`}
-                onClick={() =>
-                  setEditingEtfCell({
-                    yearMonth: col.key,
-                    holding: h,
-                    shares: formatShareQty(effectiveShares),
-                    unitPrice: String(snap?.unit_price ?? 0),
-                  })
-                }
-                className="group px-1.5 py-1 text-right tabular-nums cursor-pointer"
+                tabIndex={0}
+                role="button"
+                aria-label={`Edit ${h.symbol} position for ${col.key}`}
+                onClick={openHoldingEditor}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openHoldingEditor();
+                  }
+                }}
+                className="group px-1.5 py-1 text-right tabular-nums cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-mint/60 rounded-lg"
                 title={
                   isTradeTracked
                     ? 'Click to edit unit price (shares auto-derived from trades)'
@@ -928,6 +1077,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                       amount={snapValue}
                       currency={currency}
                       decimals={0}
+                      privacyMask={privacyMask}
                     />
                   ) : (
                     <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
@@ -948,7 +1098,14 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 .filter((v): v is number => v !== undefined);
               if (vals.length === 0) return '—';
               const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-              return <TabularAmount amount={avg} currency={currency} decimals={0} />;
+              return (
+                <TabularAmount
+                  amount={avg}
+                  currency={currency}
+                  decimals={0}
+                  privacyMask={privacyMask}
+                />
+              );
             })()}
           </td>
         </tr>
@@ -965,8 +1122,17 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     return (
       <tr
         key={`sec-${sectionKey}`}
+        tabIndex={0}
+        role="button"
+        aria-expanded={!isCollapsed}
         onClick={() => toggleSection(sectionKey)}
-        className="bg-surface-muted-light/55 dark:bg-surface-muted-dark/55 cursor-pointer hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleSection(sectionKey);
+          }
+        }}
+        className="bg-surface-muted-light/55 dark:bg-surface-muted-dark/55 cursor-pointer hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sage-mint/60"
       >
         <td
           colSpan={yearColumns.length + 2}
@@ -1023,6 +1189,22 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
           </button>
         </div>
       </div>
+
+      {saveError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-2xl border border-coral/30 bg-coral/10 px-3.5 py-2.5 text-xs text-coral font-medium"
+        >
+          <span>{saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError(null)}
+            className="underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* DESKTOP (>= 1024px): Spreadsheet Year Matrix                         */}
@@ -1184,6 +1366,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             amount={p.totalNetWorth}
                             currency={currency}
                             decimals={0}
+                            privacyMask={privacyMask}
                           />
                         ) : (
                           <span className="opacity-30">—</span>
@@ -1195,7 +1378,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     {(() => {
                       const avg = avgForMetric((p) => p.totalNetWorth);
                       return avg !== null ? (
-                        <TabularAmount amount={avg} currency={currency} decimals={0} />
+                        <TabularAmount amount={avg} currency={currency} decimals={0} privacyMask={privacyMask} />
                       ) : (
                         '—'
                       );
@@ -1218,6 +1401,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             decimals={0}
                             showSign
                             colorize
+                            privacyMask={privacyMask}
                           />
                         ) : (
                           <span className="opacity-30">—</span>
@@ -1235,6 +1419,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                           decimals={0}
                           showSign
                           colorize
+                          privacyMask={privacyMask}
                         />
                       ) : (
                         '—'
@@ -1262,7 +1447,11 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             : 'opacity-30',
                         ].join(' ')}
                       >
-                        {pct !== null ? `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%` : '—'}
+                        {pct !== null
+                          ? privacyMask
+                            ? '••%'
+                            : `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`
+                          : '—'}
                       </td>
                     );
                   })}
@@ -1270,7 +1459,9 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     {(() => {
                       const avg = avgForMetric((p) => p.momChangePct);
                       return avg !== null
-                        ? `${avg >= 0 ? '+' : ''}${avg.toFixed(1)}%`
+                        ? privacyMask
+                          ? '••%'
+                          : `${avg >= 0 ? '+' : ''}${avg.toFixed(1)}%`
                         : '—';
                     })()}
                   </td>
@@ -1289,6 +1480,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             amount={p.totalStocks}
                             currency={currency}
                             decimals={0}
+                            privacyMask={privacyMask}
                           />
                         ) : (
                           <span className="opacity-30">—</span>
@@ -1300,7 +1492,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     {(() => {
                       const avg = avgForMetric((p) => p.totalStocks);
                       return avg !== null ? (
-                        <TabularAmount amount={avg} currency={currency} decimals={0} />
+                        <TabularAmount amount={avg} currency={currency} decimals={0} privacyMask={privacyMask} />
                       ) : (
                         '—'
                       );
@@ -1321,6 +1513,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             amount={p.totalLiquidity}
                             currency={currency}
                             decimals={0}
+                            privacyMask={privacyMask}
                           />
                         ) : (
                           <span className="opacity-30">—</span>
@@ -1332,7 +1525,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     {(() => {
                       const avg = avgForMetric((p) => p.totalLiquidity);
                       return avg !== null ? (
-                        <TabularAmount amount={avg} currency={currency} decimals={0} />
+                        <TabularAmount amount={avg} currency={currency} decimals={0} privacyMask={privacyMask} />
                       ) : (
                         '—'
                       );
@@ -1354,6 +1547,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                               amount={p.totalOtherAssets}
                               currency={currency}
                               decimals={0}
+                              privacyMask={privacyMask}
                             />
                           ) : (
                             <span className="opacity-30">—</span>
@@ -1365,7 +1559,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                       {(() => {
                         const avg = avgForMetric((p) => p.totalOtherAssets);
                         return avg !== null ? (
-                          <TabularAmount amount={avg} currency={currency} decimals={0} />
+                          <TabularAmount amount={avg} currency={currency} decimals={0} privacyMask={privacyMask} />
                         ) : (
                           '—'
                         );
@@ -1388,6 +1582,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                               amount={-Math.abs(p.totalLiabilities)}
                               currency={currency}
                               decimals={0}
+                              privacyMask={privacyMask}
                               className="text-coral"
                             />
                           ) : (
@@ -1404,6 +1599,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             amount={-Math.abs(avg)}
                             currency={currency}
                             decimals={0}
+                            privacyMask={privacyMask}
                             className="text-coral"
                           />
                         ) : (
@@ -1428,6 +1624,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             amount={p.income}
                             currency={currency}
                             decimals={0}
+                            privacyMask={privacyMask}
                           />
                         ) : (
                           <span className="opacity-30">—</span>
@@ -1439,7 +1636,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     {(() => {
                       const avg = avgForMetric((p) => p.income);
                       return avg !== null ? (
-                        <TabularAmount amount={avg} currency={currency} decimals={0} />
+                        <TabularAmount amount={avg} currency={currency} decimals={0} privacyMask={privacyMask} />
                       ) : (
                         '—'
                       );
@@ -1460,6 +1657,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             amount={p.expenses}
                             currency={currency}
                             decimals={0}
+                            privacyMask={privacyMask}
                           />
                         ) : (
                           <span className="opacity-30">—</span>
@@ -1471,7 +1669,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     {(() => {
                       const avg = avgForMetric((p) => p.expenses);
                       return avg !== null ? (
-                        <TabularAmount amount={avg} currency={currency} decimals={0} />
+                        <TabularAmount amount={avg} currency={currency} decimals={0} privacyMask={privacyMask} />
                       ) : (
                         '—'
                       );
@@ -1494,6 +1692,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             decimals={0}
                             showSign
                             colorize
+                            privacyMask={privacyMask}
                           />
                         ) : (
                           <span className="opacity-30">—</span>
@@ -1511,6 +1710,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                           decimals={0}
                           showSign
                           colorize
+                          privacyMask={privacyMask}
                         />
                       ) : (
                         '—'
@@ -1528,7 +1728,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     return (
                       <td key={col.key} className="px-2.5 py-1.5 text-right tabular-nums cursor-default">
                         {p && p.income > 0 ? (
-                          <span>{p.savingsRatePct.toFixed(0)}%</span>
+                          <span>{privacyMask ? '••%' : `${p.savingsRatePct.toFixed(0)}%`}</span>
                         ) : (
                           <span className="opacity-30">—</span>
                         )}
@@ -1540,7 +1740,11 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                       const avg = avgForMetric((p) =>
                         p.income > 0 ? p.savingsRatePct : null,
                       );
-                      return avg !== null ? `${avg.toFixed(0)}%` : '—';
+                      return avg !== null
+                        ? privacyMask
+                          ? '••%'
+                          : `${avg.toFixed(0)}%`
+                        : '—';
                     })()}
                   </td>
                 </tr>
@@ -1648,7 +1852,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 p-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 p-3">
             <div>
               <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                 Cash &amp; Savings
@@ -1657,6 +1861,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 amount={mobileTotals.cashAndSavings}
                 currency={currency}
                 decimals={0}
+                privacyMask={privacyMask}
                 className="block text-sm font-semibold mt-0.5"
               />
             </div>
@@ -1668,33 +1873,33 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 amount={mobileTotals.portfolios}
                 currency={currency}
                 decimals={0}
+                privacyMask={privacyMask}
                 className="block text-sm font-semibold mt-0.5"
               />
             </div>
-            {mobileTotals.liabilities > 0 ? (
-              <div>
-                <span className="text-[11px] text-coral">Liabilities</span>
-                <TabularAmount
-                  amount={-mobileTotals.liabilities}
-                  currency={currency}
-                  decimals={0}
-                  className="block text-sm font-semibold text-coral mt-0.5"
-                />
-              </div>
-            ) : (
-              <div>
-                <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                  Assets
-                </span>
-                <TabularAmount
-                  amount={mobileTotals.otherAssets}
-                  currency={currency}
-                  decimals={0}
-                  className="block text-sm font-semibold mt-0.5"
-                />
-              </div>
-            )}
             <div>
+              <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                Other Assets
+              </span>
+              <TabularAmount
+                amount={mobileTotals.otherAssets}
+                currency={currency}
+                decimals={0}
+                privacyMask={privacyMask}
+                className="block text-sm font-semibold mt-0.5"
+              />
+            </div>
+            <div>
+              <span className="text-[11px] text-coral">Liabilities</span>
+              <TabularAmount
+                amount={mobileTotals.liabilities > 0 ? -mobileTotals.liabilities : 0}
+                currency={currency}
+                decimals={0}
+                privacyMask={privacyMask}
+                className="block text-sm font-semibold text-coral mt-0.5"
+              />
+            </div>
+            <div className="col-span-2 sm:col-span-1">
               <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                 Net Worth
               </span>
@@ -1702,6 +1907,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 amount={mobileTotals.nw}
                 currency={currency}
                 decimals={0}
+                privacyMask={privacyMask}
                 className="block text-sm font-semibold text-sage-mint mt-0.5"
               />
             </div>
@@ -1720,11 +1926,11 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         {/* Mobile Section 1: Cash & Savings */}
         <CollapsibleMobileCard
           title="Cash & Savings"
-          count={cashSavingsAccounts.length}
+          count={mobileCashSavingsAccounts.length}
           collapsed={Boolean(collapsedSections['cash_savings'])}
           onToggle={() => toggleSection('cash_savings')}
         >
-          {cashSavingsAccounts.length === 0 ? (
+          {mobileCashSavingsAccounts.length === 0 ? (
             <button
               type="button"
               onClick={() => setAddAccountOpen(true)}
@@ -1735,7 +1941,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </button>
           ) : (
             <div className="space-y-2.5">
-              {cashSavingsAccounts.map((acc) => (
+              {mobileCashSavingsAccounts.map((acc) => (
                 <MobileAccountInputRow
                   key={acc.id}
                   account={acc}
@@ -1752,7 +1958,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         </CollapsibleMobileCard>
 
         {/* Mobile Section 2: Per-Portfolio Holdings */}
-        {holdingsByPortfolio.length === 0 ? (
+        {mobileHoldingsByPortfolio.length === 0 ? (
           <CollapsibleMobileCard
             title="Portfolios"
             count={0}
@@ -1769,7 +1975,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </button>
           </CollapsibleMobileCard>
         ) : (
-          holdingsByPortfolio.map(([groupName, groupHoldings]) => {
+          mobileHoldingsByPortfolio.map(([groupName, groupHoldings]) => {
             const secKey = `portfolio:${groupName}`;
             return (
               <CollapsibleMobileCard
@@ -1818,6 +2024,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                           <TabularAmount
                             amount={total}
                             currency={currency}
+                            privacyMask={privacyMask}
                             className="text-sm font-semibold shrink-0"
                           />
                         </div>
@@ -1879,15 +2086,15 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         )}
 
         {/* Mobile Section 3: Other Assets */}
-        {assetAccounts.length > 0 && (
+        {mobileAssetAccounts.length > 0 && (
           <CollapsibleMobileCard
             title="Assets"
-            count={assetAccounts.length}
+            count={mobileAssetAccounts.length}
             collapsed={Boolean(collapsedSections['assets'])}
             onToggle={() => toggleSection('assets')}
           >
             <div className="space-y-2.5">
-              {assetAccounts.map((acc) => (
+              {mobileAssetAccounts.map((acc) => (
                 <MobileAccountInputRow
                   key={acc.id}
                   account={acc}
@@ -1904,16 +2111,16 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         )}
 
         {/* Mobile Section 4: Liabilities */}
-        {liabilityAccounts.length > 0 && (
+        {mobileLiabilityAccounts.length > 0 && (
           <CollapsibleMobileCard
             title="Liabilities"
-            count={liabilityAccounts.length}
+            count={mobileLiabilityAccounts.length}
             tone="coral"
             collapsed={Boolean(collapsedSections['liabilities'])}
             onToggle={() => toggleSection('liabilities')}
           >
             <div className="space-y-2.5">
-              {liabilityAccounts.map((acc) => (
+              {mobileLiabilityAccounts.map((acc) => (
                 <MobileAccountInputRow
                   key={acc.id}
                   account={acc}
@@ -2028,6 +2235,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     (Number.parseFloat(editingEtfCell.unitPrice) || 0)
                   }
                   currency={currency}
+                  privacyMask={privacyMask}
                   className="text-base font-semibold"
                 />
               </div>
@@ -2056,7 +2264,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             <input
               type="month"
               value={mobileMonth}
-              onChange={(e) => setMobileMonth(e.target.value)}
+              aria-label="Check-in month"
+              onChange={(e) => {
+                if (/^\d{4}-\d{2}$/.test(e.target.value)) {
+                  setMobileMonth(e.target.value);
+                }
+              }}
               className="rounded-2xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
             />
             <button
@@ -2075,11 +2288,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             <TabularAmount
               amount={mobileTotals.nw}
               currency={currency}
+              privacyMask={privacyMask}
               className="text-lg font-bold"
             />
           </div>
 
-          {holdingsByPortfolio.map(([groupName, groupHoldings]) => (
+          {mobileHoldingsByPortfolio.map(([groupName, groupHoldings]) => (
             <div key={groupName} className="space-y-2">
               <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
                 {groupName}
@@ -2142,12 +2356,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </div>
           ))}
 
-          {cashSavingsAccounts.length > 0 && (
+          {mobileCashSavingsAccounts.length > 0 && (
             <div className="space-y-2">
               <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
                 Cash &amp; Savings
               </span>
-              {cashSavingsAccounts.map((acc) => (
+              {mobileCashSavingsAccounts.map((acc) => (
                 <div key={acc.id} className="flex items-center justify-between gap-3">
                   <span className="text-xs font-medium truncate">{acc.name}</span>
                   <input
@@ -2167,12 +2381,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </div>
           )}
 
-          {assetAccounts.length > 0 && (
+          {mobileAssetAccounts.length > 0 && (
             <div className="space-y-2">
               <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
                 Assets
               </span>
-              {assetAccounts.map((acc) => (
+              {mobileAssetAccounts.map((acc) => (
                 <div key={acc.id} className="flex items-center justify-between gap-3">
                   <span className="text-xs font-medium truncate">{acc.name}</span>
                   <input
@@ -2192,12 +2406,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             </div>
           )}
 
-          {liabilityAccounts.length > 0 && (
+          {mobileLiabilityAccounts.length > 0 && (
             <div className="space-y-2">
               <span className="block text-xs font-semibold text-coral">
                 Liabilities (owed balance)
               </span>
-              {liabilityAccounts.map((acc) => (
+              {mobileLiabilityAccounts.map((acc) => (
                 <div key={acc.id} className="flex items-center justify-between gap-3">
                   <span className="text-xs font-medium text-coral truncate">{acc.name}</span>
                   <input
@@ -2221,8 +2435,8 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             type="button"
             disabled={savingMobile}
             onClick={async () => {
-              await handleSaveMobileCheckIn();
-              setDesktopCheckInOpen(false);
+              const ok = await handleSaveMobileCheckIn();
+              if (ok) setDesktopCheckInOpen(false);
             }}
             className="w-full rounded-full py-3 text-sm font-semibold bg-sage-mint text-white shadow-sm hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
           >
@@ -2235,11 +2449,13 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       <AddAccountModal
         open={addAccountOpen}
         onClose={() => setAddAccountOpen(false)}
+        defaultCurrency={defaultCurrencyCode}
         onSubmit={onAddAccount}
       />
       <AddEtfModal
         open={addEtfOpen}
         onClose={() => setAddEtfOpen(false)}
+        defaultCurrency={defaultCurrencyCode}
         existingPortfolioGroups={existingPortfolioGroups}
         onSubmit={onAddEtf}
       />

@@ -125,6 +125,8 @@ export const ManageCategoriesModal: React.FC<ManageCategoriesModalProps> = ({
     const sNorm = secondaryName.trim().toLowerCase();
     return categories.find(
       (c) =>
+        c.deleted_at_ms === null &&
+        c.type === activeType &&
         c.primary_name.trim().toLowerCase() === pNorm &&
         c.secondary_name.trim().toLowerCase() === sNorm,
     );
@@ -316,10 +318,14 @@ export const ManageCategoriesModal: React.FC<ManageCategoriesModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+                <label
+                  htmlFor="manage-cat-primary-name"
+                  className="block text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+                >
                   Primary name
                 </label>
                 <input
+                  id="manage-cat-primary-name"
                   type="text"
                   placeholder="e.g. Subscriptions, Pets"
                   value={newPrimaryName}
@@ -328,10 +334,14 @@ export const ManageCategoriesModal: React.FC<ManageCategoriesModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+                <label
+                  htmlFor="manage-cat-sub-name"
+                  className="block text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+                >
                   First subcategory (optional)
                 </label>
                 <input
+                  id="manage-cat-sub-name"
                   type="text"
                   placeholder="General"
                   value={newPrimarySubName}

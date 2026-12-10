@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { NetWorthTimelinePoint } from '../../domain/analytics';
 import { TabularAmount } from '../ui/TabularAmount';
 
@@ -11,7 +11,7 @@ export interface CashflowBarChartProps {
   className?: string;
 }
 
-const CHART_WIDTH = 640;
+const DEFAULT_CHART_WIDTH = 640;
 const PAD_X = 16;
 const PAD_TOP = 16;
 const PAD_BOTTOM = 24;
@@ -25,41 +25,64 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
   className = '',
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [chartWidth, setChartWidth] = useState<number>(DEFAULT_CHART_WIDTH);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const visible = useMemo(
     () => timeline.slice(-Math.max(1, maxMonths)),
     [timeline, maxMonths],
   );
 
-  const { maxVal, bars, trendPath } = useMemo(() => {
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 200) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [visible.length > 0]);
+
+  const { maxVal, bars, trendPath, slotW } = useMemo(() => {
     if (visible.length === 0) {
-      return { maxVal: 1, bars: [], trendPath: '' };
+      return { maxVal: 1, bars: [], trendPath: '', slotW: 40 };
     }
 
     let max = 0;
     for (const p of visible) {
-      if (p.income > max) max = p.income;
-      if (p.expenses > max) max = p.expenses;
-      if (p.movingAvg12m !== null && p.movingAvg12m > max) {
-        max = p.movingAvg12m;
-      }
+      const inc = Number.isFinite(p.income) ? Math.max(0, p.income) : 0;
+      const exp = Number.isFinite(p.expenses) ? Math.max(0, p.expenses) : 0;
+      const avg =
+        p.movingAvg12m !== null && Number.isFinite(p.movingAvg12m)
+          ? Math.max(0, p.movingAvg12m)
+          : null;
+      if (inc > max) max = inc;
+      if (exp > max) max = exp;
+      if (avg !== null && avg > max) max = avg;
     }
     if (max <= 0) max = 100;
 
-    const innerW = CHART_WIDTH - PAD_X * 2;
+    const innerW = chartWidth - PAD_X * 2;
     const innerH = height - PAD_TOP - PAD_BOTTOM;
-    const slotW = innerW / visible.length;
-    const barW = Math.min(18, Math.max(5, slotW * 0.32));
+    const slot = innerW / visible.length;
+    const barW = Math.min(18, Math.max(4, slot * 0.32));
     const gap = Math.max(2, barW * 0.25);
 
     const mappedBars = visible.map((p, i) => {
-      const centerX = PAD_X + i * slotW + slotW / 2;
-      const incomeH = (p.income / max) * innerH;
-      const expenseH = (p.expenses / max) * innerH;
-      const avgY =
-        p.movingAvg12m !== null
-          ? PAD_TOP + innerH - (p.movingAvg12m / max) * innerH
+      const inc = Number.isFinite(p.income) ? Math.max(0, p.income) : 0;
+      const exp = Number.isFinite(p.expenses) ? Math.max(0, p.expenses) : 0;
+      const avg =
+        p.movingAvg12m !== null && Number.isFinite(p.movingAvg12m)
+          ? Math.max(0, p.movingAvg12m)
           : null;
+      const centerX = PAD_X + i * slot + slot / 2;
+      const incomeH = (inc / max) * innerH;
+      const expenseH = (exp / max) * innerH;
+      const avgY =
+        avg !== null ? PAD_TOP + innerH - (avg / max) * innerH : null;
 
       return {
         point: p,
@@ -83,8 +106,8 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
       )
       .join(' ');
 
-    return { maxVal: max, bars: mappedBars, trendPath: path };
-  }, [visible, height]);
+    return { maxVal: max, bars: mappedBars, trendPath: path, slotW: slot };
+  }, [visible, height, chartWidth]);
 
   const activePoint =
     hoveredIdx !== null && bars[hoveredIdx]
@@ -119,7 +142,7 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
             </span>
             {privacyMask ? (
               <>
-                <span className="text-sage-mint font-semibold">
+                <span className="text-sage-mint dark:text-[#4EB889] font-semibold">
                   {currency}••••
                 </span>
                 <span className="text-coral font-semibold">
@@ -132,7 +155,7 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
                   amount={activePoint.income}
                   currency={currency}
                   decimals={0}
-                  className="text-sage-mint font-semibold"
+                  className="text-sage-mint dark:text-[#4EB889] font-semibold"
                 />
                 <TabularAmount
                   amount={activePoint.expenses}
@@ -155,106 +178,107 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
       </div>
 
       {/* SVG */}
-      <svg
-        viewBox={`0 0 ${CHART_WIDTH} ${height}`}
-        className="w-full overflow-visible"
-        style={{ height }}
-        onMouseLeave={() => setHoveredIdx(null)}
-        role="img"
-        aria-label="Monthly cashflow bar chart"
-      >
-        {/* Baseline */}
-        <line
-          x1={PAD_X}
-          y1={height - PAD_BOTTOM}
-          x2={CHART_WIDTH - PAD_X}
-          y2={height - PAD_BOTTOM}
-          stroke="currentColor"
-          strokeOpacity={0.1}
-          strokeWidth={1}
-        />
+      <div ref={containerRef} className="w-full">
+        <svg
+          viewBox={`0 0 ${chartWidth} ${height}`}
+          className="w-full overflow-visible"
+          style={{ height }}
+          onMouseLeave={() => setHoveredIdx(null)}
+          onPointerCancel={() => setHoveredIdx(null)}
+          role="img"
+          aria-label="Monthly cashflow bar chart"
+        >
+          {/* Baseline */}
+          <line
+            x1={PAD_X}
+            y1={height - PAD_BOTTOM}
+            x2={chartWidth - PAD_X}
+            y2={height - PAD_BOTTOM}
+            stroke="currentColor"
+            strokeOpacity={0.1}
+            strokeWidth={1}
+          />
 
-        {/* Bars */}
-        {bars.map((b, i) => {
-          const isActive = hoveredIdx === i;
-          return (
-            <g
-              key={b.point.yearMonth}
-              onMouseEnter={() => setHoveredIdx(i)}
-              onClick={() => setHoveredIdx(i)}
-              className="cursor-pointer"
-            >
-              {isActive ? (
+          {/* Bars */}
+          {bars.map((b, i) => {
+            const isActive = hoveredIdx === i;
+            return (
+              <g
+                key={b.point.yearMonth}
+                onMouseEnter={() => setHoveredIdx(i)}
+                onClick={() => setHoveredIdx(hoveredIdx === i ? null : i)}
+                className="cursor-pointer"
+              >
                 <rect
-                  x={b.centerX - b.barW * 1.4}
+                  x={b.centerX - slotW / 2}
                   y={PAD_TOP}
-                  width={b.barW * 2.8}
+                  width={slotW}
                   height={height - PAD_TOP - PAD_BOTTOM}
                   rx={6}
                   fill="currentColor"
-                  fillOpacity={0.04}
+                  fillOpacity={isActive ? 0.04 : 0}
                 />
-              ) : null}
-              <rect
-                x={b.incomeX}
-                y={b.incomeY}
-                width={b.barW}
-                height={Math.max(1, b.incomeH)}
-                rx={4}
-                fill="#2D7A59"
-                fillOpacity={hoveredIdx !== null && !isActive ? 0.55 : 0.9}
-              />
-              <rect
-                x={b.expenseX}
-                y={b.expenseY}
-                width={b.barW}
-                height={Math.max(1, b.expenseH)}
-                rx={4}
-                fill="#E57373"
-                fillOpacity={hoveredIdx !== null && !isActive ? 0.55 : 0.9}
-              />
-              {(visible.length <= 12 || i % 2 === 0) && (
-                <text
-                  x={b.centerX}
-                  y={height - 6}
-                  textAnchor="middle"
-                  fontSize={9.5}
-                  fill="currentColor"
-                  fillOpacity={isActive ? 0.9 : 0.45}
-                >
-                  {b.point.yearMonth.slice(2)}
-                </text>
-              )}
-            </g>
-          );
-        })}
+                <rect
+                  x={b.incomeX}
+                  y={b.incomeY}
+                  width={b.barW}
+                  height={Math.max(1, b.incomeH)}
+                  rx={4}
+                  fill="#2D7A59"
+                  fillOpacity={hoveredIdx !== null && !isActive ? 0.55 : 0.9}
+                />
+                <rect
+                  x={b.expenseX}
+                  y={b.expenseY}
+                  width={b.barW}
+                  height={Math.max(1, b.expenseH)}
+                  rx={4}
+                  fill="#E57373"
+                  fillOpacity={hoveredIdx !== null && !isActive ? 0.55 : 0.9}
+                />
+                {(visible.length <= 12 || i % 2 === 0) && (
+                  <text
+                    x={b.centerX}
+                    y={height - 6}
+                    textAnchor="middle"
+                    fontSize={9.5}
+                    fill="currentColor"
+                    fillOpacity={isActive ? 0.9 : 0.45}
+                  >
+                    {b.point.yearMonth.slice(2)}
+                  </text>
+                )}
+              </g>
+            );
+          })}
 
-        {/* 12M Moving Average Trendline */}
-        {trendPath ? (
-          <path
-            d={trendPath}
-            fill="none"
-            stroke="#8C9EFF"
-            strokeWidth={2.25}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="pointer-events-none"
-          />
-        ) : null}
+          {/* 12M Moving Average Trendline */}
+          {trendPath ? (
+            <path
+              d={trendPath}
+              fill="none"
+              stroke="#8C9EFF"
+              strokeWidth={2.25}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="pointer-events-none"
+            />
+          ) : null}
 
-        {/* Max label */}
-        <text
-          x={PAD_X}
-          y={11}
-          fontSize={9.5}
-          fill="currentColor"
-          fillOpacity={0.4}
-        >
-          {privacyMask
-            ? `${currency}••••`
-            : `${currency}${Math.round(maxVal).toLocaleString('en-US')}`}
-        </text>
-      </svg>
+          {/* Max label */}
+          <text
+            x={PAD_X}
+            y={11}
+            fontSize={9.5}
+            fill="currentColor"
+            fillOpacity={0.4}
+          >
+            {privacyMask
+              ? `${currency}••••`
+              : `${currency}${Math.round(maxVal).toLocaleString('en-US')}`}
+          </text>
+        </svg>
+      </div>
     </div>
   );
 };

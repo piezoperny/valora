@@ -13,6 +13,7 @@
   --color-pine: #2D7A59;
   --color-pine-deep: #1F5C42;
   --color-pine-bright: #3B966E;
+  --color-pine-text: #2D7A59;
   --color-coral: #E57373;
   --color-lavender: #8C9EFF;
   --color-amber-pastel: #E6A23C;
@@ -23,6 +24,11 @@
 }
 
 @layer base {
+  :root,
+  html {
+    color-scheme: light;
+  }
+
   html,
   body {
     background-color: var(--color-canvas-light);
@@ -31,10 +37,31 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  html.dark {
+    color-scheme: dark;
+    --color-pine-text: #4EB889;
+  }
+
   html.dark,
   html.dark body {
     background-color: var(--color-canvas-dark);
     color: var(--color-ink-dark);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-pine-text);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 
   * {

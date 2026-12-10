@@ -29,12 +29,13 @@ import {
   type UpsertCategoryBudgetInput,
   type UpsertMonthlySnapshotInput,
 } from './repositories';
-import type {
-  RepoName,
-  SqlStatement,
-  WorkerRequest,
-  WorkerRequestPayload,
-  WorkerResponse,
+import {
+  isMutatingRepoMethod,
+  type RepoName,
+  type SqlStatement,
+  type WorkerRequest,
+  type WorkerRequestPayload,
+  type WorkerResponse,
 } from './rpcTypes';
 import { REQUIRED_TABLES } from './schema.sql';
 import {
@@ -50,14 +51,6 @@ type PendingRequest = {
 };
 
 export type DbMutationListener = (changedTables: readonly string[]) => void;
-
-const MUTATING_METHOD_PREFIXES = ['create', 'update', 'upsert', 'softDelete', 'restore', 'hardDelete'];
-
-function isMutatingRepoMethod(repo: RepoName, method: string): boolean {
-  if (repo === 'syncMeta') return false;
-  if (method === 'set') return true;
-  return MUTATING_METHOD_PREFIXES.some((prefix) => method.startsWith(prefix));
-}
 
 function getChangedTablesForRepoCall(repo: RepoName, method: string): string[] {
   switch (repo) {
@@ -142,7 +135,10 @@ export class ValoraDbClient {
     if (this.initPromise) {
       return this.initPromise;
     }
-    this.initPromise = this.doInit();
+    this.initPromise = this.doInit().catch((err) => {
+      this.initPromise = null;
+      throw err;
+    });
     return this.initPromise;
   }
 
@@ -221,8 +217,8 @@ export class ValoraDbClient {
         (...a: unknown[]) => unknown
       >;
       const result = instance[method].apply(instance, args) as T;
-      await this.directEngine.flush();
       if (isMutatingRepoMethod(repo, method)) {
+        await this.directEngine.flush();
         this.emitMutate(getChangedTablesForRepoCall(repo, method));
       }
       return result;

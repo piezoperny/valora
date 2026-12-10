@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { hashPin, verifyPin } from '../../src/security/pinLock';
 import {
   decryptBackupJson,
@@ -65,5 +65,94 @@ describe('Security: AES-256-GCM Encrypted JSON Backup', () => {
     await expect(
       decryptBackupJson(tampered, 'right-pass'),
     ).rejects.toThrow();
+  });
+
+  it('verifyBiometricLock strictly verifies clientDataJSON (type, challenge, origin) and authenticatorData (UP/UV flags)', async () => {
+    const { verifyBiometricLock } = await import('../../src/security/webAuthn');
+
+    const storage = new Map<string, string>([['valora_webauthn_cred_id', 'AQIDBA']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v),
+      removeItem: (k: string) => storage.delete(k),
+    });
+    vi.stubGlobal('window', {
+      location: { hostname: 'valora.app', origin: 'https://valora.app' },
+    });
+    vi.stubGlobal('PublicKeyCredential', function PublicKeyCredential() {});
+
+    const toB64u = (bytes: Uint8Array) => {
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    };
+
+    const makeAuthData = (flags: number) => {
+      const buf = new Uint8Array(37);
+      buf[32] = flags;
+      return buf.buffer;
+    };
+
+    // 1. Valid assertion (UP=0x01 + UV=0x04 = 0x05)
+    vi.stubGlobal('navigator', {
+      credentials: {
+        create: async () => null,
+        get: async (opts: { publicKey: { challenge: Uint8Array } }) => ({
+          response: {
+            clientDataJSON: new TextEncoder().encode(
+              JSON.stringify({
+                type: 'webauthn.get',
+                challenge: toB64u(opts.publicKey.challenge),
+                origin: 'https://valora.app',
+              }),
+            ).buffer,
+            authenticatorData: makeAuthData(0x05),
+          },
+        }),
+      },
+    });
+    expect(await verifyBiometricLock()).toBe(true);
+
+    // 2. Wrong origin -> rejected
+    vi.stubGlobal('navigator', {
+      credentials: {
+        create: async () => null,
+        get: async (opts: { publicKey: { challenge: Uint8Array } }) => ({
+          response: {
+            clientDataJSON: new TextEncoder().encode(
+              JSON.stringify({
+                type: 'webauthn.get',
+                challenge: toB64u(opts.publicKey.challenge),
+                origin: 'https://evil.example',
+              }),
+            ).buffer,
+            authenticatorData: makeAuthData(0x05),
+          },
+        }),
+      },
+    });
+    expect(await verifyBiometricLock()).toBe(false);
+
+    // 3. Missing UV flag (only UP=0x01) -> rejected
+    vi.stubGlobal('navigator', {
+      credentials: {
+        create: async () => null,
+        get: async (opts: { publicKey: { challenge: Uint8Array } }) => ({
+          response: {
+            clientDataJSON: new TextEncoder().encode(
+              JSON.stringify({
+                type: 'webauthn.get',
+                challenge: toB64u(opts.publicKey.challenge),
+                origin: 'https://valora.app',
+              }),
+            ).buffer,
+            authenticatorData: makeAuthData(0x01),
+          },
+        }),
+      },
+    });
+    expect(await verifyBiometricLock()).toBe(false);
+
+    vi.unstubAllGlobals();
   });
 });

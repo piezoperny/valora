@@ -1,9 +1,103 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="116" fill="#2D7A59"/>
-  <rect x="28" y="28" width="456" height="456" rx="96" fill="none" stroke="#FAF8F5" stroke-opacity="0.22" stroke-width="8"/>
-  <!-- Left folded ribbon / leaf facet -->
-  <path d="M114 148C114 139.2 121.2 132 130 132H184C194.2 132 203.4 138.1 207.4 147.5L256 262L218 354C211.8 369 190.5 369 184.3 354L116.2 192.5C114.7 189 114 185.2 114 181.4V148Z" fill="#FAF8F5"/>
-  <!-- Right deeper folded facet -->
-  <path d="M398 148C398 139.2 390.8 132 382 132H328C317.8 132 308.6 138.1 304.6 147.5L218 354C228 377.8 254.1 388 256 388C265.7 388 274.5 382.2 278.4 373.1L395.8 192.5C397.3 189 398 185.2 398 181.4V148Z" fill="#1F5C42"/>
-  <path d="M256 262L304.6 147.5C308.6 138.1 317.8 132 328 132H382C390.8 132 398 139.2 398 148V181.4C398 185.2 397.3 189 395.8 192.5L278.4 373.1C274.5 382.2 265.7 388 256 388V262Z" fill="#FAF8F5" fill-opacity="0.28"/>
+  <defs>
+    <!-- Slightly darker Botanical Pine vertical background gradient -->
+    <linearGradient id="bgPine" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#276E50"/>
+      <stop offset="52%" stop-color="#1B523A"/>
+      <stop offset="100%" stop-color="#0F3324"/>
+    </linearGradient>
+
+    <!-- Subtle top-center radial ambient glow -->
+    <radialGradient id="topGlow" cx="256" cy="48" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#409D74" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#2B7555" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0F3324" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Warm ivory satin left arm -->
+    <linearGradient id="ivorySatin" x1="120" y1="118" x2="256" y2="370" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCFBF8"/>
+      <stop offset="65%" stop-color="#F5F2EC"/>
+      <stop offset="100%" stop-color="#EAE6DF"/>
+    </linearGradient>
+
+    <!-- Crisp top-left specular rim on ivory arm -->
+    <linearGradient id="ivoryRim" x1="96" y1="118" x2="220" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Layered jade-emerald satin right arm -->
+    <linearGradient id="jadeSatin" x1="390" y1="120" x2="240" y2="394" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6BC099"/>
+      <stop offset="48%" stop-color="#459A74"/>
+      <stop offset="100%" stop-color="#2B7756"/>
+    </linearGradient>
+
+    <!-- Satin sheen & top-right specular rim on jade arm -->
+    <linearGradient id="jadeSheen" x1="256" y1="118" x2="380" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B4ECD1" stop-opacity="0.45"/>
+      <stop offset="45%" stop-color="#6BC099" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#194D36" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Soft fold crease shadow where jade wraps over ivory -->
+    <linearGradient id="foldShadow" x1="220" y1="318" x2="256" y2="368" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B291C" stop-opacity="0"/>
+      <stop offset="65%" stop-color="#0B291C" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0B291C" stop-opacity="0.34"/>
+    </linearGradient>
+
+    <!-- Diffused dark-pine elevation shadow beneath the V emblem -->
+    <filter id="vElevation" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#071C13" flood-opacity="0.42"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#071C13" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+
+  <!-- Rounded-squircle SVG favicon tile (zero inner hairline ring) -->
+  <rect width="512" height="512" rx="116" fill="url(#bgPine)"/>
+  <rect width="512" height="512" rx="116" fill="url(#topGlow)"/>
+
+  <!-- Folded V emblem centered in 62.5% safe zone (x: 96..416, y: 118..394) -->
+  <g filter="url(#vElevation)">
+    <!-- Left warm-ivory satin arm -->
+    <path
+      d="M 96 132 L 110 118 H 164 C 173 118 181 123 185 131 L 260 258 L 236 376 L 100 176 C 97.4 172.2 96 167.7 96 163.1 V 132 Z"
+      fill="url(#ivorySatin)"
+    />
+    <!-- Top-left specular highlight on ivory arm -->
+    <path
+      d="M 97.5 132.5 L 110.5 119.5 H 164 C 172 119.5 179.5 124 183.5 131.5 L 258 258"
+      fill="none"
+      stroke="url(#ivoryRim)"
+      stroke-width="2.5"
+      stroke-linecap="round"
+    />
+
+    <!-- Soft fold crease shadow cast onto ivory arm near the wrap -->
+    <path
+      d="M 192 311 L 254 248 L 262 262 L 236 376 L 192 311 Z"
+      fill="url(#foldShadow)"
+    />
+
+    <!-- Right jade-emerald satin arm wrapping cleanly around the apex -->
+    <path
+      d="M 196 318 C 209 337 228 340 241 320 L 327 131 C 331 123 339 118 348 118 H 402 L 416 132 V 163.1 C 416 167.7 414.6 172.2 412 176 L 274.5 381.2 C 265.7 394.3 246.3 394.3 237.5 381.2 L 196 318 Z"
+      fill="url(#jadeSatin)"
+    />
+    <!-- Satin sheen & subtle specular rim on jade arm -->
+    <path
+      d="M 196 318 C 209 337 228 340 241 320 L 327 131 C 331 123 339 118 348 118 H 402 L 416 132 V 163.1 C 416 167.7 414.6 172.2 412 176 L 274.5 381.2 C 265.7 394.3 246.3 394.3 237.5 381.2 L 196 318 Z"
+      fill="url(#jadeSheen)"
+    />
+    <path
+      d="M 242 320 L 328 131.5 C 332 124 339.5 119.5 348 119.5 H 401.5 L 414.5 132.5"
+      fill="none"
+      stroke="#B9F0D6"
+      stroke-opacity="0.45"
+      stroke-width="2"
+      stroke-linecap="round"
+    />
+  </g>
 </svg>

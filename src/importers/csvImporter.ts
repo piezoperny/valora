@@ -210,8 +210,10 @@ export function parseCsvNumber(raw: string): number | null {
     s = s.slice(1, -1).trim();
   }
 
-  // Strip currency symbols and spaces/NBSP
-  s = s.replace(/[€$£¥CHF\s\u00A0]/gi, '');
+  // Strip currency tokens/symbols and spaces/NBSP
+  s = s
+    .replace(/(?<![A-Za-z])(?:EUR|USD|GBP|CHF|JPY|CAD|AUD)(?![A-Za-z])/gi, '')
+    .replace(/[€$£¥\s\u00A0]/g, '');
   if (!s) return null;
 
   if (s.startsWith('-')) {
@@ -424,7 +426,7 @@ export function detectDuplicateTransaction(
     if (Math.abs(txDay - candDay) > 1) continue;
 
     const txNotes = normalizeNotes(tx.notes);
-    if (candNotes === txNotes) {
+    if (candNotes.length > 0 && candNotes === txNotes) {
       return tx;
     }
     if (
@@ -505,12 +507,19 @@ export function mapCsvRowsToTransactions(
     const type: TransactionType =
       parsedAmount !== null && parsedAmount > 0 ? 'deposit' : 'withdrawal';
 
+    const stripNeutralization = (v: string) => v.replace(/^'(?=[=+\-@\t\r])/, '');
     const rawCat =
-      mapping.categoryCol !== null ? (rawRow[mapping.categoryCol] ?? '').trim() : '';
+      mapping.categoryCol !== null
+        ? stripNeutralization((rawRow[mapping.categoryCol] ?? '').trim())
+        : '';
     const rawSub =
-      mapping.subcategoryCol !== null ? (rawRow[mapping.subcategoryCol] ?? '').trim() : '';
+      mapping.subcategoryCol !== null
+        ? stripNeutralization((rawRow[mapping.subcategoryCol] ?? '').trim())
+        : '';
     const notes =
-      mapping.notesCol !== null ? (rawRow[mapping.notesCol] ?? '').trim() : '';
+      mapping.notesCol !== null
+        ? stripNeutralization((rawRow[mapping.notesCol] ?? '').trim())
+        : '';
 
     const primaryCategory =
       rawCat || (type === 'deposit' ? defaultIncomeCategory : defaultExpenseCategory);

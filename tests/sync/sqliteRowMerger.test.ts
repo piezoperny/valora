@@ -472,4 +472,254 @@ describe('Smart Row-Level SQLite Merge & Sync Engine (M1 v2)', () => {
     expect(allTrades.some((t) => t.shares === 6)).toBe(true);
     expect(allTrades.some((t) => t.shares === 7)).toBe(true);
   });
+
+  it('handles split_parent FK ordering, secondary UNIQUE LWW collisions, and clock-skewed remote inserts', async () => {
+    const devA = createDirectDbClient();
+    await devA.init();
+    const devB = createDirectDbClient();
+    await devB.init();
+
+    // Both devices independently create an account with the same name -> secondary UNIQUE collision
+    await devA.accounts.create({ name: 'Joint Checking', group_type: 'cash_liquidity' });
+    await new Promise((r) => setTimeout(r, 5));
+    await devB.accounts.create({ name: 'Joint Checking', group_type: 'savings' });
+
+    // devB creates a split_parent + child (child created_at_ms ensures both exist in remote)
+    const parent = await devB.transactions.create({
+      date: '2026-12-05',
+      type: 'split_parent',
+      amount: -100,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Split parent',
+    });
+    await devB.transactions.create({
+      date: '2026-12-05',
+      type: 'withdrawal',
+      amount: 100,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      parent_tx_id: parent.id,
+      notes: 'Split child',
+    });
+
+    // Simulate clock skew: lastSyncedAtMs is far in the future relative to devB's rows
+    const futureSyncTime = Date.now() + 60_000;
+    const mergeRes = await mergeRemoteDatabase(
+      devA,
+      await devB.exportDatabaseBytes(),
+      futureSyncTime,
+    );
+
+    expect(mergeRes.conflicts).toHaveLength(0);
+    // Secondary UNIQUE collision resolved via LWW (devB is newer -> 'savings')
+    const mergedAccs = await devA.accounts.list();
+    expect(mergedAccs).toHaveLength(1);
+    expect(mergedAccs[0].group_type).toBe('savings');
+
+    // Split parent + child both inserted despite clock skew and FK order
+    const mergedTxs = await devA.transactions.list();
+    expect(mergedTxs.map((t) => t.notes).sort()).toEqual(['Split child', 'Split parent']);
+
+    await devA.close();
+    await devB.close();
+  });
+
+  it('remaps child FKs when parent natural-key collision resolves to surviving local ID', async () => {
+    const devA = createDirectDbClient();
+    await devA.init();
+    const devB = createDirectDbClient();
+    await devB.init();
+
+    // Local parent entities created first
+    const localAcc = await devA.accounts.create({ name: 'Main Bank', group_type: 'cash_liquidity' });
+    const localHold = await devA.holdings.create({ symbol: 'IWDA', name: 'Local IWDA' });
+    const localCat = await devA.categories.create({
+      primary_name: 'Custom',
+      secondary_name: 'Coffee',
+      type: 'expense',
+    });
+
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Remote creates independent entities with the same natural keys -> different UUIDs
+    const remoteAcc = await devB.accounts.create({ name: 'Main Bank', group_type: 'savings' });
+    const remoteHold = await devB.holdings.create({ symbol: 'IWDA', name: 'Remote IWDA' });
+    const remoteCat = await devB.categories.create({
+      primary_name: 'Custom',
+      secondary_name: 'Coffee',
+      type: 'expense',
+    });
+
+    // Remote creates child rows referencing the remote parent IDs
+    await devB.snapshots.upsertAccountSnapshot('2026-10', remoteAcc.id, 4200);
+    await devB.snapshots.upsertHoldingSnapshot('2026-10', remoteHold.id, 10, 95);
+    await devB.holdingTrades.create({
+      holding_id: remoteHold.id,
+      date: '2026-10-05',
+      type: 'buy',
+      shares: 10,
+      unit_price: 95,
+      notes: 'Remote trade',
+    });
+    await devB.transactions.create({
+      date: '2026-10-06',
+      type: 'withdrawal',
+      amount: -3.5,
+      category_id: remoteCat.id,
+      primary_category: 'Custom',
+      secondary_category: 'Coffee',
+      notes: 'Remote coffee',
+    });
+
+    const res = await mergeRemoteDatabase(devA, await devB.exportDatabaseBytes(), 0);
+    expect(res.conflicts).toHaveLength(0);
+
+    const accSnaps = await devA.snapshots.listAccountSnapshots('2026-10');
+    expect(accSnaps).toHaveLength(1);
+    expect(accSnaps[0].account_id).toBe(localAcc.id);
+    expect(accSnaps[0].id).toBe(`2026-10:${localAcc.id}`);
+    expect(accSnaps[0].balance).toBe(4200);
+
+    const holdSnaps = await devA.snapshots.listHoldingSnapshots('2026-10');
+    expect(holdSnaps).toHaveLength(1);
+    expect(holdSnaps[0].holding_id).toBe(localHold.id);
+    expect(holdSnaps[0].id).toBe(`2026-10:${localHold.id}`);
+
+    const trades = await devA.holdingTrades.list({ holdingId: localHold.id });
+    expect(trades).toHaveLength(1);
+    expect(trades[0].holding_id).toBe(localHold.id);
+    expect(trades[0].notes).toBe('Remote trade');
+
+    const txs = await devA.transactions.list();
+    expect(txs).toHaveLength(1);
+    expect(txs[0].category_id).toBe(localCat.id);
+    expect(txs[0].notes).toBe('Remote coffee');
+
+    await devA.close();
+    await devB.close();
+  });
+
+  it('evicts stale natural keys on same-ID soft-delete so a recreated entity in the same batch is preserved', async () => {
+    const base = createDirectDbClient();
+    await base.init();
+
+    const cat1 = await base.categories.create({
+      primary_name: 'ProbeCat',
+      secondary_name: 'Sub',
+      type: 'expense',
+      color_hex: '#000000',
+    });
+    const baseBytes = await base.exportDatabaseBytes();
+    const lastSyncedAtMs = Date.now();
+
+    const devA = createDirectDbClient();
+    await devA.importDatabaseBytes(baseBytes);
+    const devB = createDirectDbClient();
+    await devB.importDatabaseBytes(baseBytes);
+
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Remote soft-deletes cat1 and creates cat2 with the same natural key
+    await devB.categories.softDelete(cat1.id);
+    const cat2 = await devB.categories.create({
+      primary_name: 'ProbeCat',
+      secondary_name: 'Sub',
+      type: 'expense',
+      color_hex: '#111111',
+    });
+
+    const res = await mergeRemoteDatabase(devA, await devB.exportDatabaseBytes(), lastSyncedAtMs);
+    expect(res.conflicts).toHaveLength(0);
+
+    const rows = await devA.query<{ id: string; deleted_at_ms: number | null; color_hex: string }>(
+      `SELECT id, deleted_at_ms, color_hex FROM categories WHERE primary_name = 'ProbeCat' ORDER BY color_hex ASC`,
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0].id).toBe(cat1.id);
+    expect(rows[0].deleted_at_ms).not.toBeNull();
+    expect(rows[0].color_hex).toBe('#000000');
+    expect(rows[1].id).toBe(cat2.id);
+    expect(rows[1].deleted_at_ms).toBeNull();
+    expect(rows[1].color_hex).toBe('#111111');
+
+    await base.close();
+    await devA.close();
+    await devB.close();
+  });
+
+  it('evicts stale natural keys regardless of remote row scan order (new row precedes same-ID soft-delete)', async () => {
+    const base = createDirectDbClient();
+    await base.init();
+
+    const cat1 = await base.categories.create({
+      primary_name: 'ProbeCatOrder',
+      secondary_name: 'Sub',
+      type: 'expense',
+      color_hex: '#000000',
+    });
+    const baseBytes = await base.exportDatabaseBytes();
+    const lastSyncedAtMs = Date.now();
+
+    const devA = createDirectDbClient();
+    await devA.importDatabaseBytes(baseBytes);
+    const devB = createDirectDbClient();
+    await devB.importDatabaseBytes(baseBytes);
+
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Arrange devB so cat2 (active, reusing the natural key) has an earlier rowid
+    // than soft-deleted cat1, causing SELECT * FROM categories to yield cat2 before cat1.
+    await devB.executeBatch([
+      { sql: 'DELETE FROM categories WHERE id = ?', bind: [cat1.id] },
+    ]);
+    const cat2 = await devB.categories.create({
+      primary_name: 'ProbeCatOrder',
+      secondary_name: 'Sub',
+      type: 'expense',
+      color_hex: '#111111',
+    });
+    const deletedAt = Date.now() + 10;
+    await devB.executeBatch([
+      {
+        sql: `INSERT INTO categories (id, primary_name, secondary_name, type, icon_key, color_hex, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        bind: [
+          cat1.id,
+          'ProbeCatOrder',
+          'Sub',
+          'expense',
+          cat1.icon_key,
+          '#000000',
+          cat1.sort_order,
+          0,
+          deletedAt,
+          deletedAt,
+        ],
+      },
+    ]);
+
+    const remoteOrder = await devB.query<{ id: string }>(
+      `SELECT id FROM categories WHERE primary_name = 'ProbeCatOrder'`,
+    );
+    expect(remoteOrder.map((r) => r.id)).toEqual([cat2.id, cat1.id]);
+
+    const res = await mergeRemoteDatabase(devA, await devB.exportDatabaseBytes(), lastSyncedAtMs);
+    expect(res.conflicts).toHaveLength(0);
+
+    const rows = await devA.query<{ id: string; deleted_at_ms: number | null; color_hex: string }>(
+      `SELECT id, deleted_at_ms, color_hex FROM categories WHERE primary_name = 'ProbeCatOrder' ORDER BY color_hex ASC`,
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0].id).toBe(cat1.id);
+    expect(rows[0].deleted_at_ms).toBe(deletedAt);
+    expect(rows[0].color_hex).toBe('#000000');
+    expect(rows[1].id).toBe(cat2.id);
+    expect(rows[1].deleted_at_ms).toBeNull();
+    expect(rows[1].color_hex).toBe('#111111');
+
+    await base.close();
+    await devA.close();
+    await devB.close();
+  });
 });

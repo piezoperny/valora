@@ -34,9 +34,16 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
 
     let maxVal = 0;
     for (const d of days) {
-      if (d.threeMonthAvgCumulative > maxVal) maxVal = d.threeMonthAvgCumulative;
-      if (d.currentCumulative !== null && d.currentCumulative > maxVal) {
-        maxVal = d.currentCumulative;
+      const avg = Number.isFinite(d.threeMonthAvgCumulative)
+        ? Math.max(0, d.threeMonthAvgCumulative)
+        : 0;
+      const cur =
+        d.currentCumulative !== null && Number.isFinite(d.currentCumulative)
+          ? Math.max(0, d.currentCumulative)
+          : null;
+      if (avg > maxVal) maxVal = avg;
+      if (cur !== null && cur > maxVal) {
+        maxVal = cur;
       }
     }
     if (maxVal <= 0) maxVal = 100;
@@ -49,10 +56,17 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
         days.length === 1
           ? PAD_X + innerW / 2
           : PAD_X + (i / (days.length - 1)) * innerW;
-      const avgY = PAD_TOP + innerH - (d.threeMonthAvgCumulative / maxVal) * innerH;
+      const avg = Number.isFinite(d.threeMonthAvgCumulative)
+        ? Math.max(0, d.threeMonthAvgCumulative)
+        : 0;
+      const cur =
+        d.currentCumulative !== null && Number.isFinite(d.currentCumulative)
+          ? Math.max(0, d.currentCumulative)
+          : null;
+      const avgY = PAD_TOP + innerH - (avg / maxVal) * innerH;
       const curY =
-        d.currentCumulative !== null
-          ? PAD_TOP + innerH - (d.currentCumulative / maxVal) * innerH
+        cur !== null
+          ? PAD_TOP + innerH - (cur / maxVal) * innerH
           : null;
       return {
         point: d,
@@ -157,6 +171,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
         role="img"
         aria-label="Spending pace cumulative curve versus 3-month average"
         onMouseLeave={() => setHoveredDay(null)}
+        onPointerCancel={() => setHoveredDay(null)}
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -210,15 +225,28 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
         ) : null}
 
         {activeCoord ? (
-          <line
-            x1={activeCoord.x}
-            y1={PAD_TOP}
-            x2={activeCoord.x}
-            y2={height - PAD_BOTTOM}
-            stroke="currentColor"
-            strokeOpacity={0.15}
-            strokeDasharray="2 3"
-          />
+          <g className="pointer-events-none">
+            <line
+              x1={activeCoord.x}
+              y1={PAD_TOP}
+              x2={activeCoord.x}
+              y2={height - PAD_BOTTOM}
+              stroke="currentColor"
+              strokeOpacity={0.15}
+              strokeDasharray="2 3"
+            />
+            {activeCoord.curY !== null ? (
+              <circle
+                cx={activeCoord.x}
+                cy={activeCoord.curY}
+                r={4}
+                fill={strokeColor}
+                className="stroke-surface-light dark:stroke-surface-dark"
+                strokeWidth={1.5}
+                data-testid="spending-pace-active-dot"
+              />
+            ) : null}
+          </g>
         ) : null}
 
         {/* Invisible hover columns for each day */}
@@ -228,6 +256,9 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
             <g
               key={c.point.day}
               onMouseEnter={() => setHoveredDay(c.point.day)}
+              onClick={() =>
+                setHoveredDay(hoveredDay === c.point.day ? null : c.point.day)
+              }
               className="cursor-crosshair"
             >
               <rect

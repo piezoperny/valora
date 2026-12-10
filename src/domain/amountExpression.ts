@@ -13,11 +13,44 @@ type Token =
   | { type: 'num'; value: number }
   | { type: 'op'; value: '+' | '-' | '*' | '/' };
 
+function normalizeLocaleNumberToken(token: string): string {
+  const lastComma = token.lastIndexOf(',');
+  const lastDot = token.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    // Both present: last separator is decimal
+    if (lastComma > lastDot) {
+      return token.replace(/\./g, '').replace(',', '.');
+    }
+    return token.replace(/,/g, '');
+  }
+  if (lastComma !== -1) {
+    const parts = token.split(',');
+    if (parts.length > 2) {
+      // Multiple commas -> thousands separators (e.g. 1,200,000)
+      return parts.join('');
+    }
+    const intPart = parts[0] ?? '';
+    const fracPart = parts[1] ?? '';
+    if (
+      fracPart.length === 3 &&
+      intPart.length >= 1 &&
+      intPart.length <= 3 &&
+      intPart !== '0'
+    ) {
+      // US thousands separator (e.g. 1,200 or 25,000)
+      return parts.join('');
+    }
+    return token.replace(',', '.');
+  }
+  return token;
+}
+
 export function evaluateAmountExpression(raw: string): AmountExpressionResult {
-  const normalized = raw.replace(/,/g, '.').replace(/\s+/g, '');
-  if (!normalized) {
+  const compact = raw.replace(/\s+/g, '');
+  if (!compact) {
     return { value: null, isExpression: false };
   }
+  const normalized = compact.replace(/[0-9.,]+/g, normalizeLocaleNumberToken);
 
   // Plain number fast-path
   if (/^\d*(\.\d*)?$/.test(normalized)) {

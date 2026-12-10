@@ -97,29 +97,13 @@ export const ExpensesStructureWidget: React.FC<ExpensesStructureWidgetProps> = (
           No expenses recorded for this period.
         </div>
       ) : viewMode === 'donut' ? (
-        <div className="relative">
-          <CategoryDonutChart
-            categories={current.categories}
-            totalExpenses={current.totalExpenses}
-            currency={currency}
-            size={196}
-          />
-          {privacyMask ? (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-[196px] h-[196px] flex items-center justify-center"
-            >
-              <div className="w-[106px] h-[106px] rounded-full bg-surface-light dark:bg-surface-dark flex flex-col items-center justify-center text-center">
-                <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                  Total Spent
-                </span>
-                <span className="text-lg font-bold tabular-nums text-ink-light dark:text-ink-dark mt-0.5">
-                  {currency}••••
-                </span>
-              </div>
-            </div>
-          ) : null}
-        </div>
+        <CategoryDonutChart
+          categories={current.categories}
+          totalExpenses={current.totalExpenses}
+          currency={currency}
+          privacyMask={privacyMask}
+          size={196}
+        />
       ) : (
         <div className="space-y-2.5">
           {current.categories.slice(0, 7).map((cat) => (

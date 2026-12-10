@@ -51,6 +51,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
   const [selectedPrimary, setSelectedPrimary] = useState('');
   const [budgetInput, setBudgetInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [trailingMonths, setTrailingMonths] = useState<6 | 12>(() =>
     settings?.watchlist_trailing_months === '12' ? 12 : 6,
   );
@@ -111,6 +112,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
         ? String(currentBudget)
         : '',
     );
+    setActionError(null);
     setEditorOpen(true);
   };
 
@@ -125,6 +127,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
 
     try {
       setSaving(true);
+      setActionError(null);
       const existing = categoryBudgets.find(
         (b) =>
           b.deleted_at_ms === null &&
@@ -144,22 +147,29 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
         await onDataReload?.();
       }
       setEditorOpen(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save watchlist');
     } finally {
       setSaving(false);
     }
   };
 
   const handleRemoveWatch = async (primaryCategory: string, monthlyBudget: number | null) => {
-    const payload = {
-      primary_category: primaryCategory,
-      is_watchlisted: 0,
-      monthly_budget: monthlyBudget,
-    };
-    if (onUpsertCategoryBudget) {
-      await onUpsertCategoryBudget(payload);
-    } else {
-      await getDbClient().categoryBudgets.upsert(payload);
-      await onDataReload?.();
+    try {
+      setActionError(null);
+      const payload = {
+        primary_category: primaryCategory,
+        is_watchlisted: 0,
+        monthly_budget: monthlyBudget,
+      };
+      if (onUpsertCategoryBudget) {
+        await onUpsertCategoryBudget(payload);
+      } else {
+        await getDbClient().categoryBudgets.upsert(payload);
+        await onDataReload?.();
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update watchlist');
     }
   };
 
@@ -169,14 +179,19 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
     const orderedIds = items.map((item) => item.budget.id);
     const [moved] = orderedIds.splice(index, 1);
     orderedIds.splice(targetIndex, 0, moved);
-    if (onReorderCategoryBudgets) {
-      await onReorderCategoryBudgets(orderedIds);
-    } else {
-      const repo = getDbClient().categoryBudgets as {
-        reorder?: (ids: string[]) => Promise<void>;
-      };
-      await repo.reorder?.(orderedIds);
-      await onDataReload?.();
+    try {
+      setActionError(null);
+      if (onReorderCategoryBudgets) {
+        await onReorderCategoryBudgets(orderedIds);
+      } else {
+        const repo = getDbClient().categoryBudgets as {
+          reorder?: (ids: string[]) => Promise<void>;
+        };
+        await repo.reorder?.(orderedIds);
+        await onDataReload?.();
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to reorder watchlist');
     }
   };
 
@@ -210,13 +225,22 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
             type="button"
             onClick={() => openEditorFor()}
             data-testid="watch-category-btn"
-            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint dark:text-[#4EB889] hover:bg-sage-mint/20 cursor-pointer"
           >
             <BookmarkPlus className="w-3.5 h-3.5" />
             <span>Watch category</span>
           </button>
         </div>
       </div>
+
+      {actionError ? (
+        <div
+          role="alert"
+          className="mb-3 rounded-xl bg-coral/12 px-3 py-2 text-xs text-coral"
+        >
+          {actionError}
+        </div>
+      ) : null}
 
       {editorOpen ? (
         <form
@@ -280,7 +304,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
 
       {items.length === 0 ? (
         <div className="py-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
-          Pin key categories to track 6-month sparklines and monthly budget caps.
+          Pin key categories to track {trailingMonths}-month sparklines and monthly budget caps.
         </div>
       ) : (
         <div className="space-y-3">

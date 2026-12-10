@@ -7,23 +7,24 @@
 ## Key Features
 
 - **Offline-First SQLite-WASM (`valora.db`)**: Runs `@sqlite.org/sqlite-wasm` in a dedicated Web Worker using `opfs-sahpool` (with automatic IndexedDB fallback) — zero backend server, zero COOP/COEP headers required, works in Airplane Mode via Workbox precaching.
-- **Desktop Spreadsheet Year Matrix + Mobile Check-In**:
-  - **Desktop (`>= 1024px`)**: Left navigation rail, keyboard shortcuts (`N` Quick-Add, `/` search), and a full **Jan–Dec Spreadsheet Year Matrix** with inline-editable ETF & Cash Account cells and live `NW`, `NW Change`, `Change %`, `Stocks`, `Liquidity`, `Income`, `Expenses`, `Saving`, and `Saving %` rows.
-  - **Mobile / Android (`< 1024px`)**: Floating M3 Expressive bottom pill navigation, tactile `+` Quick-Add FAB with numpad, and guided **Monthly Check-In** cards.
+- **Botanical Pine & Apple-Satin Adaptive PWA**:
+  - Custom Apple-satin folded-V icon crafted for **Samsung One UI / Android adaptive masks** (`icon-maskable-512.png`, `apple-touch-icon.png`), with WCAG AA+ dark-mode pine contrast and native dark-mode form controls.
+  - **Desktop (`>= 1024px`)**: Collapsible sidebar with live wealth tree, keyboard shortcuts (`N` Quick-Add, `/` search), Privacy Mode (`privacyMask`), and a full **Jan–Dec / H1–H2 Spreadsheet Year Matrix** with inline-editable ETF & Cash Account cells.
+  - **Mobile / Android (`< 1024px`)**: Floating bottom pill navigation, tactile `+` Quick-Add FAB with expression calculator & split/refund support, touch-scrubbable charts, and guided **Monthly Check-In** cards.
+- **Portfolio & Hybrid Trade Ledger**:
+  - Track ETF/stock holdings via monthly snapshots and/or logged buy/sell/split trades with hybrid continuity, Modified Dietz TWR %, and BG Saxo-inspired `Return %` performance chart.
 - **Insights & FIRE Analytics**:
-  - Interactive Net Worth scrub chart (`6M`, `1Y`, `ALL`, `+1Y Runway`)
-  - Expenses Breakdown (`YYYY-MM`, `YYYY`, `ALL`) with Donut chart & Primary → Secondary drilldown
-  - Monthly Category Recap Matrix (`Category × Month`)
-  - 12M Moving Average, 18M Burn Rate & 1Y No-Income Runway, and live **FIRE Simulator**
+  - Interactive Net Worth scrub chart (`6M`, `1Y`, `ALL`, `+1Y Runway`), Net Worth Drivers (`Saved vs Grown`), Stacked Wealth breakdown, and Cash & Money Flow (`YYYY-MM`, `YYYY`, `ALL`).
+  - Monthly Category Pivot Matrix (`Category × Month`), Spending Pace, Categories Watchlist, and live **FIRE Simulator** (Lean / Regular / Fat FIRE + multi-horizon projection).
 - **Google Drive Smart Row-Level Sync**:
   - Client-side Google Identity Services (`drive.file` scope) + Google Picker API (see [`GDRIVE_SETUP.md`](./GDRIVE_SETUP.md))
   - In-place `PATCH` updates by `fileId` to preserve Google Drive Version History + `transactions.csv` mirror
-  - Automatic row-by-row `ATTACH DATABASE` merge with side-by-side Conflict Resolution modal
-- **Portable Backup & Export**:
-  - Direct drag-and-drop `valora.db` load/download (with SQLite integrity check & rollback)
-  - Formula-injection-safe `transactions.csv` export
+  - Automatic row-by-row `ATTACH DATABASE` merge with topological FK ordering, secondary-key conflict handling, and side-by-side Conflict Resolution modal
+- **Recursive GFS Backups & Portable Export**:
+  - Automatic local Grandfather-Father-Son backups (OPFS / IndexedDB: 30 daily, 24 monthly, unlimited yearly) + Google Drive mirroring
+  - Direct `valora.db` load/download (with SQLite integrity check & rollback) and RFC-4180 / formula-injection-safe `transactions.csv` import & export
 - **Live ETF Quotes**: Optional **TwelveData** or **Finnhub** API key stored strictly in `localStorage` (never in `valora.db`), plus manual unit price override anytime.
-- **Local Security**: Optional PBKDF2-SHA256 device PIN lock, **WebAuthn** biometric unlock (Android fingerprint / Touch ID / Windows Hello), and **AES-256-GCM** passphrase-encrypted JSON backup export/import.
+- **Local Security**: Optional PBKDF2-SHA256 device PIN lock, verified **WebAuthn** biometric unlock (Android fingerprint / Touch ID / Windows Hello), and **AES-256-GCM** passphrase-encrypted JSON backup export/import (including full trade history).
 
 ---
 

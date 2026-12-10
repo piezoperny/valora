@@ -118,7 +118,7 @@ export async function verifyBiometricLock(): Promise<boolean> {
   const rawId = fromBase64Url(storedCredId);
 
   try {
-    const assertion = await navigator.credentials.get({
+    const assertion = (await navigator.credentials.get({
       publicKey: {
         challenge: challenge as BufferSource,
         rpId: window.location.hostname || 'localhost',
@@ -131,8 +131,42 @@ export async function verifyBiometricLock(): Promise<boolean> {
         userVerification: 'required',
         timeout: 60_000,
       },
-    });
-    return Boolean(assertion);
+    })) as PublicKeyCredential | null;
+
+    if (!assertion) {
+      return false;
+    }
+
+    const response = assertion.response as AuthenticatorAssertionResponse | undefined;
+    if (!response || !response.clientDataJSON || !response.authenticatorData) {
+      return false;
+    }
+
+    const clientDataBytes = new Uint8Array(response.clientDataJSON);
+    const clientDataJson = new TextDecoder().decode(clientDataBytes);
+    const clientData = JSON.parse(clientDataJson) as {
+      type?: unknown;
+      challenge?: unknown;
+      origin?: unknown;
+    };
+
+    const expectedChallenge = toBase64Url(challenge);
+    if (
+      clientData.type !== 'webauthn.get' ||
+      clientData.challenge !== expectedChallenge ||
+      clientData.origin !== window.location.origin
+    ) {
+      return false;
+    }
+
+    const authData = new Uint8Array(response.authenticatorData);
+    if (authData.byteLength < 37) {
+      return false;
+    }
+    const flags = authData[32];
+    const userPresent = (flags & 0x01) !== 0;
+    const userVerified = (flags & 0x04) !== 0;
+    return userPresent && userVerified;
   } catch {
     return false;
   }

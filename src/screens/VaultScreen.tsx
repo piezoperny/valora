@@ -20,6 +20,7 @@ import { getDbClient } from '../db';
 import type { BackupManager } from '../backup/backupManager';
 import type { BackupMetadata, BackupTier } from '../backup/localBackupStore';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
+import { getCurrentYearMonth } from '../domain/analytics';
 import { parseLifecycleMeta } from '../domain/wealth';
 import { RetireEntityModal, type RetireEntityTarget } from '../components/forms';
 import { decodeSetupBundle, encodeSetupBundle } from '../sync/setupBundle';
@@ -59,6 +60,7 @@ import type {
   FinancialSetting,
   Holding,
   HoldingSnapshot,
+  HoldingTrade,
   MonthlySnapshot,
   Transaction,
 } from '../types/models';
@@ -75,6 +77,14 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 const GDRIVE_CLIENT_ID_KEY = 'valora_gdrive_client_id';
 const GDRIVE_PICKER_KEY = 'valora_gdrive_picker_key';
 const AUTO_SYNC_KEY = 'valora_auto_sync';
+const EMPTY_HOLDING_TRADES: readonly HoldingTrade[] = [];
+
+const CURRENCY_CODE_BY_SYMBOL: Record<string, string> = {
+  '€': 'EUR',
+  '$': 'USD',
+  '£': 'GBP',
+  CHF: 'CHF',
+};
 
 export interface VaultScreenProps {
   storageBackend: StorageBackend | null;
@@ -85,6 +95,7 @@ export interface VaultScreenProps {
   categories: readonly Category[];
   accounts: readonly Account[];
   holdings: readonly Holding[];
+  holdingTrades?: readonly HoldingTrade[];
   transactions: readonly Transaction[];
   monthlySnapshots: readonly MonthlySnapshot[];
   accountSnapshots: readonly AccountSnapshot[];
@@ -105,6 +116,11 @@ export interface VaultScreenProps {
     holdingId: string,
     metadataJson: string,
   ) => Promise<void> | void;
+  onUpdateHoldingPrice?: (
+    holdingId: string,
+    yearMonth: string,
+    unitPrice: number,
+  ) => Promise<void> | void;
 }
 
 interface BackupBundle {
@@ -119,6 +135,7 @@ interface BackupBundle {
     last_unit_price?: number;
     ytd_start_price?: number;
   })[];
+  holdingTrades?: readonly HoldingTrade[];
   monthlySnapshots: readonly MonthlySnapshot[];
   accountSnapshots: readonly AccountSnapshot[];
   holdingSnapshots?: readonly HoldingSnapshot[];
@@ -147,6 +164,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   categories,
   accounts,
   holdings,
+  holdingTrades = EMPTY_HOLDING_TRADES,
   transactions,
   monthlySnapshots,
   accountSnapshots,
@@ -161,6 +179,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   onDataReload,
   onUpdateAccountMetadata,
   onUpdateHoldingMetadata,
+  onUpdateHoldingPrice,
 }) => {
   // Google Drive state (localStorage only)
   const [driveClientId, setDriveClientId] = useState<string>(() => {
@@ -250,6 +269,26 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const [newCatSecondary, setNewCatSecondary] = useState('');
   const [newCatType, setNewCatType] = useState<'expense' | 'income'>('expense');
   const [priceEdits, setPriceEdits] = useState<Record<string, string>>({});
+  const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
+  const [manageError, setManageError] = useState<string | null>(null);
+  const [manageMsg, setManageMsg] = useState<string | null>(null);
+
+  const visibleHoldings = useMemo(
+    () => holdings.filter((h) => h.deleted_at_ms === null),
+    [holdings],
+  );
+  const visibleAccounts = useMemo(
+    () => accounts.filter((a) => a.deleted_at_ms === null),
+    [accounts],
+  );
+  const visibleCategories = useMemo(
+    () => categories.filter((c) => c.deleted_at_ms === null),
+    [categories],
+  );
+  const activeTransactions = useMemo(
+    () => transactions.filter((t) => t.deleted_at_ms === null),
+    [transactions],
+  );
 
   useEffect(() => {
     setCurrencyInput(settings.currency_symbol || '€');
@@ -271,6 +310,10 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+  const [pendingRestoreBackup, setPendingRestoreBackup] = useState<{
+    tier: BackupTier;
+    fileName: string;
+  } | null>(null);
 
   const refreshBackupsList = async () => {
     if (!backupManager) return;
@@ -530,6 +573,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       last_unit_price?: number;
       ytd_start_price?: number;
     })[];
+    holdingTrades?: readonly HoldingTrade[];
     monthlySnapshots: readonly MonthlySnapshot[];
     accountSnapshots: readonly AccountSnapshot[];
     holdingSnapshots: readonly HoldingSnapshot[];
@@ -660,6 +704,37 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           e.is_archived,
           e.updated_at_ms,
           e.deleted_at_ms,
+        ],
+      });
+    }
+
+    for (const ht of payload.holdingTrades ?? []) {
+      statements.push({
+        sql: `INSERT INTO holding_trades (id, holding_id, date, type, shares, unit_price, fees, notes, created_at_ms, updated_at_ms, deleted_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                holding_id=excluded.holding_id,
+                date=excluded.date,
+                type=excluded.type,
+                shares=excluded.shares,
+                unit_price=excluded.unit_price,
+                fees=excluded.fees,
+                notes=excluded.notes,
+                created_at_ms=excluded.created_at_ms,
+                updated_at_ms=excluded.updated_at_ms,
+                deleted_at_ms=excluded.deleted_at_ms`,
+        bind: [
+          ht.id,
+          ht.holding_id,
+          ht.date,
+          ht.type,
+          ht.shares,
+          ht.unit_price,
+          ht.fees ?? 0,
+          ht.notes ?? '',
+          ht.created_at_ms,
+          ht.updated_at_ms,
+          ht.deleted_at_ms,
         ],
       });
     }
@@ -825,12 +900,12 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const handleExportCsv = () => {
     setIoMsg(null);
     setIoError(null);
-    const csv = exportTransactionsToCsv([...transactions]);
+    const csv = exportTransactionsToCsv([...activeTransactions]);
     triggerDownload(
       new Blob([csv], { type: 'text/csv;charset=utf-8' }),
       'transactions.csv',
     );
-    setIoMsg(`Exported ${transactions.length} transactions to transactions.csv.`);
+    setIoMsg(`Exported ${activeTransactions.length} transactions to transactions.csv.`);
   };
 
   const handleEncryptedBackupSubmit = async (e: React.FormEvent) => {
@@ -845,16 +920,21 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     setIoBusy(true);
     try {
       if (backupModalMode === 'export') {
-        const categoryBudgets = await getDbClient().categoryBudgets.list({
+        const client = getDbClient();
+        const categoryBudgets = await client.categoryBudgets.list({
           includeDeleted: true,
         });
+        const allHoldingTrades = await client.holdingTrades
+          .list({ includeDeleted: true })
+          .catch(() => holdingTrades);
         const bundle: BackupBundle = {
-          version: 2,
+          version: 3,
           exportedAt: new Date().toISOString(),
           categories,
           categoryBudgets,
           accounts,
           holdings,
+          holdingTrades: allHoldingTrades,
           monthlySnapshots,
           accountSnapshots,
           holdingSnapshots,
@@ -887,6 +967,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           categoryBudgets: bundle.categoryBudgets ?? [],
           accounts: bundle.accounts ?? [],
           holdings: bundle.holdings ?? bundle.etfHoldings ?? [],
+          holdingTrades: bundle.holdingTrades ?? [],
           monthlySnapshots: bundle.monthlySnapshots ?? [],
           accountSnapshots: bundle.accountSnapshots ?? [],
           holdingSnapshots: bundle.holdingSnapshots ?? bundle.etfSnapshots ?? [],
@@ -968,25 +1049,87 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const handleSaveEtfPrice = async (holding: Holding) => {
     const raw = priceEdits[holding.id];
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0) return;
-    setPriceEdits((prev) => {
-      const next = { ...prev };
-      delete next[holding.id];
-      return next;
-    });
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setManageError(`Enter a valid positive unit price for ${holding.symbol}.`);
+      return;
+    }
+    setManageError(null);
+    setManageMsg(null);
+    setSavingPriceId(holding.id);
+    const currentYm = getCurrentYearMonth();
+    try {
+      if (onUpdateHoldingPrice) {
+        await onUpdateHoldingPrice(holding.id, currentYm, parsed);
+      } else {
+        const client = getDbClient();
+        const priorSnaps = holdingSnapshots
+          .filter(
+            (s) =>
+              s.deleted_at_ms === null &&
+              s.holding_id === holding.id &&
+              s.year_month <= currentYm,
+          )
+          .sort((a, b) => b.year_month.localeCompare(a.year_month));
+        const currentShares = priorSnaps[0]?.shares ?? 0;
+        await client.snapshots.upsertHoldingSnapshot(
+          currentYm,
+          holding.id,
+          currentShares,
+          parsed,
+        );
+        let metaObj: Record<string, unknown> = {};
+        try {
+          const parsedMeta = JSON.parse(holding.metadata_json || '{}');
+          if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta)) {
+            metaObj = { ...(parsedMeta as Record<string, unknown>) };
+          }
+        } catch {
+          metaObj = {};
+        }
+        metaObj.manualUnitPrice = parsed;
+        metaObj.manualPriceUpdatedAt = new Date().toISOString();
+        await client.holdings.update(holding.id, {
+          metadata_json: JSON.stringify(metaObj),
+        });
+        await onDataReload();
+      }
+      setPriceEdits((prev) => {
+        const next = { ...prev };
+        delete next[holding.id];
+        return next;
+      });
+      setManageMsg(`Updated ${holding.symbol} price for ${currentYm}.`);
+    } catch (err) {
+      setManageError(
+        err instanceof Error
+          ? err.message
+          : `Failed to save price for ${holding.symbol}.`,
+      );
+    } finally {
+      setSavingPriceId(null);
+    }
   };
 
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatPrimary.trim() || !newCatSecondary.trim()) return;
-    await getDbClient().categories.create({
-      primary_name: newCatPrimary.trim().toLowerCase(),
-      secondary_name: newCatSecondary.trim().toLowerCase(),
-      type: newCatType,
-      sort_order: categories.length,
-    });
-    setNewCatPrimary('');
-    setNewCatSecondary('');
+    setManageError(null);
+    setManageMsg(null);
+    try {
+      await getDbClient().categories.create({
+        primary_name: newCatPrimary.trim().toLowerCase(),
+        secondary_name: newCatSecondary.trim().toLowerCase(),
+        type: newCatType,
+        sort_order: visibleCategories.length,
+      });
+      setNewCatPrimary('');
+      setNewCatSecondary('');
+      await onDataReload();
+    } catch (err) {
+      setManageError(
+        err instanceof Error ? err.message : 'Failed to create category.',
+      );
+    }
   };
 
   const syncStatusBadge = () => {
@@ -1732,6 +1875,10 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   onClick={() => {
                     setCurrencyInput(sym);
                     void onSaveSetting('currency_symbol', sym);
+                    void onSaveSetting(
+                      'currency_code',
+                      CURRENCY_CODE_BY_SYMBOL[sym] ?? 'EUR',
+                    );
                   }}
                   className={[
                     'px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer',
@@ -1935,7 +2082,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   <button
                     type="button"
                     disabled={backupBusy}
-                    onClick={() => void handleRestoreRecursiveBackup(b.tier, b.fileName)}
+                    onClick={() =>
+                      setPendingRestoreBackup({ tier: b.tier, fileName: b.fileName })
+                    }
                     className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
                   >
                     Restore
@@ -1958,23 +2107,38 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           <SegmentedControl<'etfs' | 'accounts' | 'categories'>
             size="sm"
             value={manageTab}
-            onChange={setManageTab}
+            onChange={(tab) => {
+              setManageTab(tab);
+              setManageError(null);
+              setManageMsg(null);
+            }}
             options={[
-              { value: 'etfs', label: `Holdings (${holdings.length})` },
-              { value: 'accounts', label: `Accounts (${accounts.length})` },
-              { value: 'categories', label: `Categories (${categories.length})` },
+              { value: 'etfs', label: `Holdings (${visibleHoldings.length})` },
+              { value: 'accounts', label: `Accounts (${visibleAccounts.length})` },
+              { value: 'categories', label: `Categories (${visibleCategories.length})` },
             ]}
           />
         </div>
 
+        {manageError && (
+          <div className="rounded-xl border border-coral/30 bg-coral/10 px-3 py-2 text-xs text-coral font-medium">
+            {manageError}
+          </div>
+        )}
+        {manageMsg && !manageError && (
+          <div className="rounded-xl border border-sage-mint/30 bg-sage-mint/10 px-3 py-2 text-xs text-sage-mint font-medium">
+            {manageMsg}
+          </div>
+        )}
+
         {manageTab === 'etfs' && (
           <div className="space-y-2">
-            {holdings.length === 0 ? (
+            {visibleHoldings.length === 0 ? (
               <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
                 No investment holdings yet. Add one from Snapshots.
               </p>
             ) : (
-              holdings.map((h) => {
+              visibleHoldings.map((h) => {
                 const { retiredAfterYm } = parseLifecycleMeta(h.metadata_json);
                 return (
                   <div
@@ -2010,10 +2174,11 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                       {priceEdits[h.id] !== undefined && (
                         <button
                           type="button"
+                          disabled={savingPriceId === h.id}
                           onClick={() => void handleSaveEtfPrice(h)}
-                          className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-sage-mint text-white cursor-pointer"
+                          className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-sage-mint text-white cursor-pointer disabled:opacity-50"
                         >
-                          Save
+                          {savingPriceId === h.id ? 'Saving…' : 'Save'}
                         </button>
                       )}
                       <button
@@ -2025,11 +2190,22 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          void getDbClient().holdings.update(h.id, {
-                            is_archived: h.is_archived ? 0 : 1,
-                          })
-                        }
+                        onClick={async () => {
+                          setManageError(null);
+                          setManageMsg(null);
+                          try {
+                            await getDbClient().holdings.update(h.id, {
+                              is_archived: h.is_archived ? 0 : 1,
+                            });
+                            await onDataReload();
+                          } catch (err) {
+                            setManageError(
+                              err instanceof Error
+                                ? err.message
+                                : `Failed to update ${h.symbol}.`,
+                            );
+                          }
+                        }}
                         className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
                       >
                         <Archive className="w-3 h-3" />
@@ -2045,7 +2221,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
         {manageTab === 'accounts' && (
           <div className="space-y-2">
-            {accounts.map((a) => {
+            {visibleAccounts.map((a) => {
               const { retiredAfterYm } = parseLifecycleMeta(a.metadata_json);
               return (
                 <div
@@ -2073,11 +2249,22 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        void getDbClient().accounts.update(a.id, {
-                          is_archived: a.is_archived ? 0 : 1,
-                        })
-                      }
+                      onClick={async () => {
+                        setManageError(null);
+                        setManageMsg(null);
+                        try {
+                          await getDbClient().accounts.update(a.id, {
+                            is_archived: a.is_archived ? 0 : 1,
+                          });
+                          await onDataReload();
+                        } catch (err) {
+                          setManageError(
+                            err instanceof Error
+                              ? err.message
+                              : `Failed to update ${a.name}.`,
+                          );
+                        }
+                      }}
                       className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] bg-surface-light dark:bg-surface-dark cursor-pointer"
                     >
                       <Archive className="w-3 h-3" />
@@ -2101,6 +2288,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 value={newCatPrimary}
                 onChange={(e) => setNewCatPrimary(e.target.value)}
                 placeholder="Primary (e.g. food)"
+                aria-label="New category primary name"
                 className="rounded-xl px-3 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
               />
               <input
@@ -2108,6 +2296,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 value={newCatSecondary}
                 onChange={(e) => setNewCatSecondary(e.target.value)}
                 placeholder="Secondary (e.g. bakery)"
+                aria-label="New category secondary name"
                 className="rounded-xl px-3 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
               />
               <select
@@ -2115,6 +2304,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 onChange={(e) =>
                   setNewCatType(e.target.value as 'expense' | 'income')
                 }
+                aria-label="New category type"
                 className="rounded-xl px-3 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
               >
                 <option value="expense">Expense</option>
@@ -2130,7 +2320,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             </form>
 
             <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
-              {categories.map((c) => (
+              {visibleCategories.map((c) => (
                 <div
                   key={c.id}
                   className="flex items-center justify-between rounded-xl px-3 py-1.5 bg-surface-muted-light/50 dark:bg-surface-muted-dark/50 text-xs"
@@ -2146,11 +2336,22 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      void getDbClient().categories.update(c.id, {
-                        is_archived: c.is_archived ? 0 : 1,
-                      })
-                    }
+                    onClick={async () => {
+                      setManageError(null);
+                      setManageMsg(null);
+                      try {
+                        await getDbClient().categories.update(c.id, {
+                          is_archived: c.is_archived ? 0 : 1,
+                        });
+                        await onDataReload();
+                      } catch (err) {
+                        setManageError(
+                          err instanceof Error
+                            ? err.message
+                            : `Failed to update ${c.primary_name}.`,
+                        );
+                      }
+                    }}
                     className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark hover:underline cursor-pointer"
                   >
                     {c.is_archived ? 'Unarchive' : 'Archive'}
@@ -2162,10 +2363,56 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         )}
       </Card>
 
+      {/* GFS Backup Restore Confirmation Modal */}
+      <BottomSheetOrModal
+        open={pendingRestoreBackup !== null}
+        onClose={() => setPendingRestoreBackup(null)}
+        title="Restore Local Backup?"
+        subtitle="This will overwrite your current local database."
+        maxWidthClass="sm:max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-coral/30 bg-coral/10 p-3 text-xs text-coral">
+            Restoring{' '}
+            <span className="font-mono font-semibold">
+              {pendingRestoreBackup?.fileName}
+            </span>{' '}
+            will replace all current local transactions, snapshots, accounts,
+            and holdings with the backup state.
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={() => setPendingRestoreBackup(null)}
+              className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={async () => {
+                if (!pendingRestoreBackup) return;
+                const { tier, fileName } = pendingRestoreBackup;
+                setPendingRestoreBackup(null);
+                await handleRestoreRecursiveBackup(tier, fileName);
+              }}
+              className="rounded-full px-5 py-2 text-xs font-semibold bg-coral text-white disabled:opacity-50 cursor-pointer"
+            >
+              {backupBusy ? 'Restoring…' : 'Confirm Restore'}
+            </button>
+          </div>
+        </div>
+      </BottomSheetOrModal>
+
       {/* Encrypted Backup Passphrase Modal */}
       <BottomSheetOrModal
         open={backupModalMode !== null}
-        onClose={() => setBackupModalMode(null)}
+        onClose={() => {
+          setBackupModalMode(null);
+          setIoError(null);
+        }}
         title={
           backupModalMode === 'export'
             ? 'Encrypt Backup (AES-256-GCM)'
@@ -2183,13 +2430,20 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             value={backupPassphrase}
             onChange={(e) => setBackupPassphrase(e.target.value)}
             placeholder="Passphrase"
+            aria-label="Backup passphrase"
             autoFocus
             className="w-full rounded-xl px-3 py-2.5 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
           />
+          {ioError && (
+            <p className="text-xs text-coral font-medium">{ioError}</p>
+          )}
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setBackupModalMode(null)}
+              onClick={() => {
+                setBackupModalMode(null);
+                setIoError(null);
+              }}
               className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
             >
               Cancel

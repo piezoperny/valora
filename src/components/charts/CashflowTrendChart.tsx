@@ -37,8 +37,10 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
 
     let maxAmount = 0;
     for (const p of points) {
-      if (p.income > maxAmount) maxAmount = p.income;
-      if (p.expenses > maxAmount) maxAmount = p.expenses;
+      const inc = Number.isFinite(p.income) ? Math.max(0, p.income) : 0;
+      const exp = Number.isFinite(p.expenses) ? Math.max(0, p.expenses) : 0;
+      if (inc > maxAmount) maxAmount = inc;
+      if (exp > maxAmount) maxAmount = exp;
     }
     if (maxAmount <= 0) maxAmount = 100;
 
@@ -49,10 +51,13 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
     const gap = Math.max(2, barW * 0.25);
 
     const mapped = points.map((p, i) => {
+      const inc = Number.isFinite(p.income) ? Math.max(0, p.income) : 0;
+      const exp = Number.isFinite(p.expenses) ? Math.max(0, p.expenses) : 0;
+      const rawRate = Number.isFinite(p.savingsRatePct) ? p.savingsRatePct : 0;
       const centerX = PAD_X + i * slotW + slotW / 2;
-      const incomeH = (Math.max(0, p.income) / maxAmount) * innerH;
-      const expenseH = (Math.max(0, p.expenses) / maxAmount) * innerH;
-      const clampedRate = Math.max(-25, Math.min(100, p.savingsRatePct));
+      const incomeH = (inc / maxAmount) * innerH;
+      const expenseH = (exp / maxAmount) * innerH;
+      const clampedRate = Math.max(-25, Math.min(100, rawRate));
       const rateNorm = (clampedRate + 25) / 125;
       const rateY = PAD_TOP + innerH - rateNorm * innerH;
 
@@ -83,7 +88,7 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
       rateDots: mapped.map((b) => ({
         x: b.centerX,
         y: b.rateY,
-        rate: b.point.savingsRatePct,
+        rate: Number.isFinite(b.point.savingsRatePct) ? b.point.savingsRatePct : 0,
       })),
     };
   }, [points, height]);
@@ -94,6 +99,8 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
       : points.length > 0
         ? points[points.length - 1]
         : null;
+
+  const labelStep = bars.length <= 6 ? 1 : Math.ceil(bars.length / 6);
 
   if (points.length === 0) {
     return (
@@ -127,13 +134,15 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
               {activePoint.yearMonth}
             </span>
             {privacyMask ? (
-              <span className="font-medium text-sage-mint">{currency}••••</span>
+              <span className="font-medium text-sage-mint dark:text-[#4EB889]">
+                {currency}••••
+              </span>
             ) : (
               <TabularAmount
                 amount={activePoint.income}
                 currency={currency}
                 decimals={0}
-                className="text-sage-mint"
+                className="text-sage-mint dark:text-[#4EB889]"
               />
             )}
             <span className="text-ink-muted-light dark:text-ink-muted-dark">/</span>
@@ -148,7 +157,9 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
               />
             )}
             <span className="text-amber-pastel font-medium">
-              {privacyMask ? '••%' : `${activePoint.savingsRatePct.toFixed(0)}%`}
+              {privacyMask
+                ? '••%'
+                : `${(Number.isFinite(activePoint.savingsRatePct) ? activePoint.savingsRatePct : 0).toFixed(0)}%`}
             </span>
           </div>
         ) : null}
@@ -160,6 +171,7 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
         role="img"
         aria-label="Previous periods cashflow trend and savings rate"
         onMouseLeave={() => setHoveredIdx(null)}
+        onPointerCancel={() => setHoveredIdx(null)}
       >
         <line
           x1={PAD_X}
@@ -173,10 +185,15 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
 
         {bars.map((b, idx) => {
           const isHovered = hoveredIdx === idx;
+          const showLabel =
+            idx === bars.length - 1 ||
+            (idx % labelStep === 0 &&
+              (labelStep === 1 || bars.length - 1 - idx > labelStep / 2));
           return (
             <g
               key={b.point.yearMonth}
               onMouseEnter={() => setHoveredIdx(idx)}
+              onClick={() => setHoveredIdx(hoveredIdx === idx ? null : idx)}
               className="cursor-pointer"
             >
               <rect
@@ -206,10 +223,7 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
                 fill="#E57373"
                 fillOpacity={isHovered ? 1 : 0.85}
               />
-              {(idx === 0 ||
-                idx === bars.length - 1 ||
-                bars.length <= 6 ||
-                idx % Math.ceil(bars.length / 6) === 0) ? (
+              {showLabel ? (
                 <text
                   x={b.centerX}
                   y={height - 6}

@@ -19,12 +19,35 @@ export function formatAmountParts(
     compact?: boolean;
   },
 ): { sign: string; integerPart: string; decimalPart: string; formatted: string } {
+  if (!Number.isFinite(amount)) {
+    return {
+      sign: '',
+      integerPart: '—',
+      decimalPart: '',
+      formatted: '—',
+    };
+  }
+
   const decimals = options?.decimals ?? 2;
-  const sign = amount < 0 ? '-' : amount > 0 ? '+' : '';
-  const abs = Math.abs(amount);
+  const factor = 10 ** decimals;
+  const rawRounded = Math.round(amount * factor) / factor;
+  const rounded = rawRounded === 0 ? 0 : rawRounded;
+  const sign = rounded < 0 ? '-' : rounded > 0 ? '+' : '';
+  const abs = Math.abs(rounded);
 
   if (options?.compact && abs >= 1000) {
+    if (abs >= 1_000_000) {
+      const mVal = abs / 1_000_000;
+      const formatted =
+        mVal >= 100
+          ? `${Math.round(mVal)}M`
+          : `${mVal.toFixed(1).replace(/\.0$/, '')}M`;
+      return { sign, integerPart: formatted, decimalPart: '', formatted };
+    }
     const kVal = abs / 1000;
+    if (Math.round(kVal) >= 1000) {
+      return { sign, integerPart: '1M', decimalPart: '', formatted: '1M' };
+    }
     const formatted =
       kVal >= 100
         ? `${Math.round(kVal)}k`
@@ -69,18 +92,32 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
     );
   }
 
+  if (!Number.isFinite(amount)) {
+    return (
+      <span
+        className={['tabular-nums font-medium tracking-tight', className]
+          .filter(Boolean)
+          .join(' ')}
+        data-sign=""
+        {...rest}
+      >
+        —
+      </span>
+    );
+  }
+
   const { sign, integerPart, decimalPart } = formatAmountParts(amount, {
     decimals,
     compact,
   });
 
   const displaySign =
-    amount < 0 ? '-' : showSign && amount > 0 ? '+' : '';
+    sign === '-' ? '-' : showSign && sign === '+' ? '+' : '';
 
   const colorClass = colorize
-    ? amount > 0
-      ? 'text-sage-mint'
-      : amount < 0
+    ? sign === '+'
+      ? 'text-pine-text'
+      : sign === '-'
         ? 'text-coral'
         : ''
     : '';

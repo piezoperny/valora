@@ -116,4 +116,15 @@ describe('paceAndWatchlist.ts', () => {
     const dining = items.find((i) => i.primaryCategory === 'Dining Out')!;
     expect(dining.budgetProgressPct).toBeCloseTo(125, 5);
   });
+
+  it('divides spending pace trailing average by populatedMonthCount for new users', () => {
+    const txs: Transaction[] = [
+      // Only 1 trailing month (2026-03) has data; 2026-01 and 2026-02 are empty
+      makeTx('m1', '2026-03-05', -300, 'food'),
+      makeTx('a1', '2026-04-10', -300, 'food'),
+    ];
+    const pace = computeSpendingPace(txs, '2026-04', { asOfDay: 15 });
+    expect(pace.threeMonthAvgAtSameDay).toBe(300);
+    expect(pace.pctVsThreeMonthAvg).toBeCloseTo(0, 5);
+  });
 });

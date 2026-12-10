@@ -52,11 +52,18 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
     if (totalExpenses <= 0 || categories.length === 0) return [];
     const radius = 76;
     const circumference = 2 * Math.PI * radius;
+    const gapPx = categories.length <= 1 ? 0 : 2;
     let cumulativeFraction = 0;
 
     return categories.map((cat, idx) => {
-      const fraction = cat.amount / totalExpenses;
-      const dashLength = Math.max(0, fraction * circumference - 2);
+      const fraction = Math.max(0, cat.amount / totalExpenses);
+      const rawLen = fraction * circumference;
+      const dashLength =
+        fraction >= 0.999
+          ? circumference
+          : fraction > 0
+            ? Math.max(2, rawLen - gapPx)
+            : 0;
       const dashOffset = -cumulativeFraction * circumference;
       cumulativeFraction += fraction;
 
@@ -142,7 +149,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
             />
           )}
           {activeItem ? (
-            <span className="text-xs font-medium text-sage-mint tabular-nums">
+            <span className="text-xs font-medium text-sage-mint dark:text-[#4EB889] tabular-nums">
               {activeItem.percentage.toFixed(1)}%
             </span>
           ) : null}
@@ -177,6 +184,11 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
               </button>
             );
           })}
+          {segments.length > 8 ? (
+            <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs text-ink-muted-light dark:text-ink-muted-dark border border-black/[0.06] dark:border-white/[0.08]">
+              +{segments.length - 8} more
+            </span>
+          ) : null}
         </div>
       ) : null}
     </div>

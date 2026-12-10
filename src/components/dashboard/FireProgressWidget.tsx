@@ -59,7 +59,7 @@ export const FireProgressWidget: React.FC<FireProgressWidgetProps> = ({
     <Card padding="md" data-testid="widget-fire-progress">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-xl bg-sage-mint/14 flex items-center justify-center text-sage-mint">
+          <div className="w-7 h-7 rounded-xl bg-sage-mint/14 flex items-center justify-center text-sage-mint dark:text-[#4EB889]">
             <Flame className="w-4 h-4" />
           </div>
           <div>
@@ -149,7 +149,7 @@ export const FireProgressWidget: React.FC<FireProgressWidgetProps> = ({
             <button
               type="button"
               onClick={onOpenAnalytics}
-              className="text-[11px] font-medium text-sage-mint hover:underline cursor-pointer px-1"
+              className="text-[11px] font-medium text-sage-mint dark:text-[#4EB889] hover:underline cursor-pointer px-1"
             >
               Open full FIRE & Runway simulator →
             </button>

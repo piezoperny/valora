@@ -69,3 +69,38 @@ Every Hydrogen Plan feature assigned a milestone (none unassigned).
 | M2b | Snapshots Matrix Overhaul | `src/screens/SnapshotsMatrixScreen.tsx`, `src/components/forms/RetireEntityModal.tsx`, `src/db/repositories.ts`, `src/db/dbClient.ts`, `src/App.tsx`, tests | M1 | DONE |
 | M3 | Integration QA & Playwright E2E Verification | `tests/e2e/playwright_pwa_e2e.py`, `PROJECT.md` | M2a, M2b | DONE |
 
+
+---
+
+# Project: Valora v4 — Reliability, Analytics Polish & Apple-Satin Brand Refresh (Hydrogen Plan)
+
+## v4 Feature Inventory
+Every Hydrogen v4 Plan feature assigned a milestone (none unassigned).
+
+| # | Feature | Description | Milestone | Source |
+|---|---------|-------------|-----------|--------|
+| 1 | SQLite Engine, Worker & Repositories Fixes | `SnapshotsRepo.upsertMonthly` null vs undefined & notes preservation, `split_parent` soft-delete/restore cascade, worker request serialization & read-only flush skip, `reorder` mutating prefix, `initPromise`/`idbWriteQueue` recovery, `AccountsRepo.update` `is_liability` sync, schema v4 partial unique indexes for soft-deleted name/symbol reuse | M1 | Hydrogen v4 §1.1 |
+| 2 | Pure Domain Engine Fixes | Unified `computeEffectiveSharesSeries` hybrid snapshot+trade math + `activeAtYearMonth` bounds, `includeArchived: true` in `buildNetWorthTimeline`, sold/missing-snapshot handling in `computeNetWorthDrivers`, `computeFireMetrics` 12M pace & `estimateMonthsToTarget` continuity, `computeSpendingPace` divisor, `evaluateAmountExpression` US thousands separator | M1 | Hydrogen v4 §1.2 |
+| 3 | Sync, Backup, Security & CSV Hardening | `sqliteRowMerger` FK topo-sort/defer + secondary UNIQUE LWW + clock-skew insert safety, `SyncOrchestrator` `localMutationSeq` + mutex + internal merge debounce suppression + full-table `treatAsCleanPull` + 403/5xx/429 classification, `BackupManager` retry/`force:true`/OPFS `createWritable` check, Google OAuth direct revoke fallback + strict WebAuthn assertion verification, CSV currency regex/empty-notes/split_parent round-trip fixes | M1 | Hydrogen v4 §1.3 |
+| 4 | Apple-Satin Logo & Samsung One UI Adaptive PWA Icons | Redesign `public/icon.svg` + opaque full-bleed `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png` (slightly darker pine background than approved mockup, 62–64% safe zone), `vite.config.ts` & `index.html` manifest/theme-color updates, `ValoraLogo.tsx` `tile`/`mark` variants with `useId()` | M2a | Hydrogen v4 §2a.1, User Request |
+| 5 | Dark-Mode Tokens, UI Primitives & Sidebar | `color-scheme: light/dark`, `#4EB889` dark pine text token, `prefers-reduced-motion` & `:focus-visible`, `TabularAmount` NaN/sign/M-suffix fixes, `FilterChip` nested button fix, `BottomSheetOrModal` scroll lock & close button, `PwaUpdateBanner` pine tokens & cleanup, `Card` dark hover, `AppSidebar` ARIA/drawer/scroll-lock/`+N more` | M2a | Hydrogen v4 §2a.2 |
+| 6 | Dashboard Widgets & Interactive Charts Polish | Fixes in `LatestTransactionsWidget`, `NetWorthScrubChart`, `PortfolioPerformanceChart`, `ExpensesStructureWidget`, `FireRingGauge`, `CustomizeDashboardDrawer`; mobile touch inspection, responsive aspect ratios, `useId()` gradients, x-axis tick collision suppression, dark-mode contrast & edge-case polish across all charts/widgets | M2b | Hydrogen v4 §2b.1, §2b.2 |
+| 7 | Screens & Forms Bugfixes, UX & Performance | `VaultScreen` manual price save + `holdingTrades` in `.enc.json` + GFS restore confirm + modal error + `currency_code` sync + soft-delete filter; `SnapshotsMatrixScreen` `privacyMask` + mobile check-in entity/total parity + KPI strip + keyboard a11y; `InsightsScreen` All-Time income + future-snapshot filter + FIRE sync + tab-gated `useMemo`; `PortfolioScreen` & `LedgerScreen` fixes; `QuickAddTransactionModal`, `LogTradeModal`, `AddEtfModal`, `EditEtfPositionModal`, `CsvImportModal`, `ManageCategoriesModal` fixes | M2c | Hydrogen v4 §2c.1 |
+| 8 | Root App Integration, ErrorBoundary & Full QA | React `ErrorBoundary`, `App.tsx` wiring (`privacyMask`, `onUpdateHoldingPrice`, `holdingTrades`), `handleLogTrade` date-move sync, fresh DB read in `handleUpdateHoldingPrice`, atomic `handleSaveBatchCheckIn`, sequenced `reloadChangedTables`, `conflictChoices` key & busy state, global shortcut & unlock error guards, `<ValoraLogo variant="tile" />` lock screen, full `typecheck`/`test`/`build` + Playwright E2E (`1440x900` & `390x844` Light/Dark) | M3 | Hydrogen v4 §3 |
+
+## v4 Milestones
+
+| # | Name | Scope | Dependencies | Status |
+|---|------|-------|-------------|--------|
+| M1 | Data Engine, Domain Math, Sync, Backup & Security | `src/types/models.ts`, `src/db/*`, `src/domain/*`, `src/sync/*`, `src/backup/*`, `src/security/*`, `src/importers/*`, `tests/{db,domain,sync,backup,security,importers}/*` | none | DONE (22 test files, 152 tests passed) |
+| M2a | Apple-Satin Logo, Samsung One UI PWA Icons, Tokens & UI | `public/icon*`, `public/apple-touch-icon.png`, `index.html`, `vite.config.ts`, `src/styles/index.css`, `src/components/ui/*`, `src/components/layout/AppSidebar.tsx`, `tests/ui/*` | M1 | DONE |
+| M2b | Dashboard Widgets & Interactive Charts Polish | `src/components/charts/*`, `src/components/dashboard/*`, `tests/dashboard/*` | M1 | DONE |
+| M2c | Screens & Forms Bugfixes, UX & Performance | `src/components/forms/*`, `src/screens/*` | M1 | DONE |
+| M3 | Root App Integration, ErrorBoundary & Full QA | `src/main.tsx`, `src/App.tsx`, `tests/e2e/playwright_pwa_e2e.py`, `PROJECT.md` | M2a, M2b, M2c | DONE |
+
+## v4 Interface Contracts
+- `ValoraLogo` (M2a -> M2a `AppSidebar`, M3 `App.tsx`): `variant?: 'tile' | 'mark'` (default `'tile'`).
+- `SnapshotsMatrixScreenProps` (M2c -> M3 `App.tsx`): add `privacyMask?: boolean`.
+- `VaultScreenProps` (M2c -> M3 `App.tsx`): add `holdingTrades: HoldingTrade[]` and `onUpdateHoldingPrice?: (holdingId: string, yearMonth: string, unitPrice: number) => Promise<void>`.
+- `NetWorthScrubChart` (M2b): add `privacyMask?: boolean`.
+- `HOLDING_TRADE_TYPES` (M1 `src/types/models.ts` -> M1 `src/domain/portfolio.ts`, M2c `LogTradeModal`): support `'buy' | 'sell' | 'split'` if needed by `computeEffectiveSharesSeries`.

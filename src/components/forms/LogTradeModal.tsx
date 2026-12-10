@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   Holding,
   HoldingTrade,
@@ -53,6 +53,7 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
   currency = '€',
   onSave,
 }) => {
+  const uid = useId();
   const activeHoldings = useMemo(
     () => holdings.filter((h) => h.deleted_at_ms === null && h.is_archived === 0),
     [holdings],
@@ -76,8 +77,22 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
     return map;
   }, [positions]);
 
+  const wasOpenRef = useRef(false);
+  const prevInitKeyRef = useRef<string | null>(null);
+  const initKey = open ? `${editingTrade?.id ?? 'new'}::${initialHoldingId ?? ''}` : null;
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      prevInitKeyRef.current = null;
+      return;
+    }
+    if (wasOpenRef.current && prevInitKeyRef.current === initKey) {
+      return;
+    }
+    wasOpenRef.current = true;
+    prevInitKeyRef.current = initKey;
+
     setError(null);
     if (editingTrade) {
       setType(editingTrade.type);
@@ -102,7 +117,7 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
       setFeesStr('0');
       setNotes('');
     }
-  }, [open, editingTrade, initialHoldingId, activeHoldings, positionByHoldingId]);
+  }, [open, initKey, editingTrade, initialHoldingId, activeHoldings, positionByHoldingId]);
 
   const handleHoldingChange = (nextId: string) => {
     setHoldingId(nextId);
@@ -115,7 +130,7 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
   };
 
   const sharesNum = Number(sharesStr);
-  const unitPriceNum = Number(unitPriceStr);
+  const unitPriceNum = type === 'split' && unitPriceStr.trim() === '' ? 0 : Number(unitPriceStr);
   const feesNum = feesStr.trim() === '' ? 0 : Number(feesStr);
 
   const isValid =
@@ -129,22 +144,35 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
     feesNum >= 0;
 
   const grossTotal =
-    Number.isFinite(sharesNum) &&
-    sharesNum > 0 &&
-    Number.isFinite(unitPriceNum) &&
-    unitPriceNum >= 0
-      ? sharesNum * unitPriceNum
-      : 0;
+    type === 'split'
+      ? 0
+      : Number.isFinite(sharesNum) &&
+          sharesNum > 0 &&
+          Number.isFinite(unitPriceNum) &&
+          unitPriceNum >= 0
+        ? sharesNum * unitPriceNum
+        : 0;
   const safeFees = Number.isFinite(feesNum) && feesNum >= 0 ? feesNum : 0;
   const tradeTotal =
-    type === 'buy' ? grossTotal + safeFees : Math.max(0, grossTotal - safeFees);
+    type === 'buy'
+      ? grossTotal + safeFees
+      : type === 'sell'
+        ? Math.max(0, grossTotal - safeFees)
+        : safeFees;
 
   const currentShares = positionByHoldingId.get(holdingId)?.shares ?? 0;
+  const oldDelta =
+    editingTrade && editingTrade.holding_id === holdingId
+      ? editingTrade.type === 'sell'
+        ? -editingTrade.shares
+        : editingTrade.shares
+      : 0;
+  const baseShares = currentShares - oldDelta;
   const deltaShares = Number.isFinite(sharesNum) && sharesNum > 0 ? sharesNum : 0;
   const newShareBalance =
-    type === 'buy'
-      ? currentShares + deltaShares
-      : Math.max(0, currentShares - deltaShares);
+    type === 'sell'
+      ? Math.max(0, baseShares - deltaShares)
+      : Math.max(0, baseShares + deltaShares);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -183,22 +211,33 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
           <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
             Trade type
           </span>
-          <SegmentedControl
+          <SegmentedControl<HoldingTradeType>
+            ariaLabel="Trade type"
             value={type}
-            onChange={setType}
+            onChange={(nextType) => {
+              setType(nextType);
+              if (nextType === 'split' && unitPriceStr.trim() === '') {
+                setUnitPriceStr('0');
+              }
+            }}
             size="sm"
             options={[
               { value: 'buy', label: 'Buy' },
               { value: 'sell', label: 'Sell' },
+              { value: 'split', label: 'Split' },
             ]}
           />
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+          <label
+            htmlFor={`${uid}-holding`}
+            className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+          >
             Holding
           </label>
           <select
+            id={`${uid}-holding`}
             value={holdingId}
             onChange={(e) => handleHoldingChange(e.target.value)}
             disabled={Boolean(editingTrade)}
@@ -218,10 +257,14 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-date`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Date
             </label>
             <input
+              id={`${uid}-date`}
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
@@ -231,10 +274,14 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
-              Shares
+            <label
+              htmlFor={`${uid}-shares`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
+              {type === 'split' ? 'Bonus shares (+)' : 'Shares'}
             </label>
             <input
+              id={`${uid}-shares`}
               type="number"
               step="any"
               min="0.0001"
@@ -249,26 +296,34 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-price`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Price per share ({currency})
             </label>
             <input
+              id={`${uid}-price`}
               type="number"
               step="any"
               min="0"
               placeholder="0.00"
               value={unitPriceStr}
               onChange={(e) => setUnitPriceStr(e.target.value)}
-              required
+              required={type !== 'split'}
               className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3 py-2 text-sm tabular-nums text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-[#2D7A59]/40"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-fees`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Fee ({currency})
             </label>
             <input
+              id={`${uid}-fees`}
               type="number"
               step="any"
               min="0"
@@ -281,10 +336,14 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+          <label
+            htmlFor={`${uid}-notes`}
+            className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+          >
             Notes (optional)
           </label>
           <input
+            id={`${uid}-notes`}
             type="text"
             placeholder="e.g. Monthly DCA"
             value={notes}

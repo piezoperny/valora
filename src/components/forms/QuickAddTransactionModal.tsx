@@ -102,6 +102,10 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     mode ?? (initialTransaction ? 'edit' : 'create');
   const isEditing = Boolean(initialTransaction) && resolvedMode === 'edit';
   const isDuplicating = Boolean(initialTransaction) && resolvedMode === 'duplicate';
+  const currentInitKey = open
+    ? `${resolvedMode}:${initialTransaction?.id ?? 'new'}`
+    : null;
+  const [initializedFor, setInitializedFor] = useState<string | null>(null);
 
   const [txType, setTxType] = useState<'withdrawal' | 'deposit'>('withdrawal');
   const [amountStr, setAmountStr] = useState<string>('');
@@ -113,7 +117,11 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [splitPeopleEnabled, setSplitPeopleEnabled] = useState<boolean>(false);
-  const [splitPeopleCount, setSplitPeopleCount] = useState<number>(2);
+  const [splitPeopleStr, setSplitPeopleStr] = useState<string>('2');
+  const parsedPeople = Number.parseInt(splitPeopleStr, 10);
+  const splitPeopleCount = Number.isFinite(parsedPeople)
+    ? Math.max(2, Math.min(99, parsedPeople))
+    : 2;
 
   // v2 advanced options (collapsible, leaving 2-tap top flow untouched)
   const [splitOpen, setSplitOpen] = useState<boolean>(false);
@@ -193,7 +201,10 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
 
   // Reset form when modal opens or initialTransaction changes
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setInitializedFor(null);
+      return;
+    }
     setErrorMsg(null);
     setCreatingPrimary(false);
     setNewPrimaryName('');
@@ -203,7 +214,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     setInlineCatError(null);
     setRefundSearch('');
     setSplitPeopleEnabled(false);
-    setSplitPeopleCount(2);
+    setSplitPeopleStr('2');
 
     if (initialTransaction) {
       const inferredBaseType: 'withdrawal' | 'deposit' =
@@ -249,11 +260,26 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       setRefundOfTxId(null);
       setExcludeFromStats(false);
     }
-  }, [open, initialTransaction, initialSplits, isDuplicating]);
+    setInitializedFor(currentInitKey);
+  }, [open, initialTransaction, initialSplits, isDuplicating, currentInitKey]);
 
   // Ensure valid default primary/secondary when type switches or categories load
   useEffect(() => {
-    if (!open) return;
+    if (!open || initializedFor !== currentInitKey) return;
+    const initialBaseType: 'withdrawal' | 'deposit' | null = initialTransaction
+      ? initialTransaction.type === 'deposit' || initialTransaction.amount > 0
+        ? 'deposit'
+        : 'withdrawal'
+      : null;
+    if (
+      isEditing &&
+      initialTransaction &&
+      txType === initialBaseType &&
+      primaryCategory === initialTransaction.primary_category &&
+      secondaryCategory === initialTransaction.secondary_category
+    ) {
+      return;
+    }
     if (primaryList.length === 0) {
       setPrimaryCategory('');
       setSecondaryCategory('');
@@ -277,6 +303,11 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     }
   }, [
     open,
+    initializedFor,
+    currentInitKey,
+    isEditing,
+    initialTransaction,
+    txType,
     primaryList,
     secondaryList,
     primaryCategory,
@@ -301,8 +332,11 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       return;
     }
     const trimmedSub = newPrimarySubName.trim() || 'General';
+    const categoryType = txType === 'deposit' ? 'income' : 'expense';
     const dup = categories.find(
       (c) =>
+        c.deleted_at_ms === null &&
+        c.type === categoryType &&
         c.primary_name.trim().toLowerCase() === trimmedPrimary.toLowerCase() &&
         c.secondary_name.trim().toLowerCase() === trimmedSub.toLowerCase(),
     );
@@ -311,7 +345,6 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       return;
     }
 
-    const categoryType = txType === 'deposit' ? 'income' : 'expense';
     const colorHex = pickNextCategoryColor(categories, trimmedPrimary);
     const iconKey = suggestIconKeyForName(trimmedPrimary);
 
@@ -346,8 +379,11 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       setInlineCatError('Enter a subcategory name.');
       return;
     }
+    const categoryType = txType === 'deposit' ? 'income' : 'expense';
     const dup = categories.find(
       (c) =>
+        c.deleted_at_ms === null &&
+        c.type === categoryType &&
         c.primary_name.trim().toLowerCase() === primaryCategory.trim().toLowerCase() &&
         c.secondary_name.trim().toLowerCase() === trimmedSub.toLowerCase(),
     );
@@ -357,7 +393,6 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     }
 
     const parent = primaryList.find((p) => p.name === primaryCategory);
-    const categoryType = txType === 'deposit' ? 'income' : 'expense';
     const colorHex = getCategoryColor(primaryCategory, parent?.colorHex);
     const iconKey = parent?.iconKey || suggestIconKeyForName(primaryCategory);
 
@@ -565,7 +600,14 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         (c) =>
           c.primary_name === chosenPrimary &&
           c.secondary_name === secondaryCategory,
-      ) ?? activeCategories.find((c) => c.primary_name === chosenPrimary);
+      ) ??
+      activeCategories.find((c) => c.primary_name === chosenPrimary) ??
+      categories.find(
+        (c) =>
+          c.deleted_at_ms === null &&
+          c.primary_name === chosenPrimary &&
+          c.secondary_name === secondaryCategory,
+      );
 
     try {
       setSubmitting(true);
@@ -574,7 +616,13 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         date,
         type: txType,
         amount: signedAmount,
-        category_id: matchedCat?.id ?? null,
+        category_id:
+          matchedCat?.id ??
+          (isEditing &&
+          initialTransaction &&
+          chosenPrimary === initialTransaction.primary_category
+            ? initialTransaction.category_id
+            : null),
         primary_category: chosenPrimary,
         secondary_category: secondaryCategory,
         notes: finalNotes,
@@ -765,7 +813,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
                     <button
                       key={n}
                       type="button"
-                      onClick={() => setSplitPeopleCount(n)}
+                      onClick={() => setSplitPeopleStr(String(n))}
                       className={[
                         'px-2.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer',
                         splitPeopleCount === n
@@ -782,11 +830,9 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
                     max={99}
                     aria-label="Custom number of people"
                     data-testid="tx-split-people-custom"
-                    value={splitPeopleCount}
-                    onChange={(e) => {
-                      const n = Number.parseInt(e.target.value, 10);
-                      setSplitPeopleCount(Number.isFinite(n) ? Math.max(2, Math.min(99, n)) : 2);
-                    }}
+                    value={splitPeopleStr}
+                    onChange={(e) => setSplitPeopleStr(e.target.value)}
+                    onBlur={() => setSplitPeopleStr(String(splitPeopleCount))}
                     className="w-14 rounded-full px-2.5 py-1 text-xs font-semibold text-center tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] focus:outline-none"
                   />
                 </div>

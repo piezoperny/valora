@@ -396,6 +396,7 @@ export function buildNetWorthTimeline(
         accountSnapshots: wealthInputs.accountSnapshots,
         holdingSnapshots: wealthInputs.holdingSnapshots,
         yearMonth: snap.year_month,
+        includeArchived: true,
       });
       totalLiquidity = w.totalLiquidity;
       totalStocks = w.totalHoldings;
@@ -928,29 +929,25 @@ export function computeCompoundProjection(input: {
 function estimateMonthsToTarget(params: {
   currentNw: number;
   targetAmount: number;
-  avgMonthlyNwChange: number;
   avgMonthlySavings: number;
   annualRealReturn: number;
 }): number | null {
   const {
     currentNw,
     targetAmount,
-    avgMonthlyNwChange,
     avgMonthlySavings,
     annualRealReturn,
   } = params;
   if (targetAmount <= 0) return null;
   if (currentNw >= targetAmount) return 0;
-  if (avgMonthlyNwChange > 0) {
-    return Math.ceil((targetAmount - currentNw) / avgMonthlyNwChange);
-  }
   const monthlyRate = annualRealReturn / 12;
-  if ((currentNw > 0 && monthlyRate > 0) || avgMonthlySavings > 0) {
+  const monthlyContribution = avgMonthlySavings;
+  if ((currentNw > 0 && monthlyRate > 0) || monthlyContribution > 0) {
     let nw = currentNw;
     for (let m = 1; m <= 1200; m++) {
-      const next = nw * (1 + monthlyRate) + avgMonthlySavings;
+      const next = nw * (1 + monthlyRate) + monthlyContribution;
       if (next >= targetAmount) return m;
-      if (next <= nw && avgMonthlySavings <= 0) return null;
+      if (next <= nw && monthlyContribution <= 0) return null;
       nw = next;
     }
   }
@@ -963,7 +960,6 @@ function buildFireTierSummary(params: {
   multiplier: number;
   baseFuNumber: number;
   currentNw: number;
-  avgMonthlyNwChange: number;
   avgMonthlySavings: number;
   annualRealReturn: number;
   baseYearMonth: string;
@@ -975,7 +971,6 @@ function buildFireTierSummary(params: {
   const monthsLeft = estimateMonthsToTarget({
     currentNw: params.currentNw,
     targetAmount: fuNumber,
-    avgMonthlyNwChange: params.avgMonthlyNwChange,
     avgMonthlySavings: params.avgMonthlySavings,
     annualRealReturn: params.annualRealReturn,
   });
@@ -1076,7 +1071,6 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     multiplier: 1.0,
     baseFuNumber: fuNumber,
     currentNw,
-    avgMonthlyNwChange,
     avgMonthlySavings,
     annualRealReturn,
     baseYearMonth: baseYm,
@@ -1088,7 +1082,6 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     multiplier: leanMultiplier,
     baseFuNumber: fuNumber,
     currentNw,
-    avgMonthlyNwChange,
     avgMonthlySavings,
     annualRealReturn,
     baseYearMonth: baseYm,
@@ -1100,7 +1093,6 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     multiplier: fatMultiplier,
     baseFuNumber: fuNumber,
     currentNw,
-    avgMonthlyNwChange,
     avgMonthlySavings,
     annualRealReturn,
     baseYearMonth: baseYm,
@@ -1135,7 +1127,6 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
         const m = estimateMonthsToTarget({
           currentNw,
           targetAmount,
-          avgMonthlyNwChange,
           avgMonthlySavings,
           annualRealReturn,
         });
@@ -1171,7 +1162,12 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     };
   } else {
     const delta12m = currentNw - nw12mAgo;
-    const expectedDelta12m = avgMonthlyNwChange * 12;
+    const monthlyRate = annualRealReturn / 12;
+    let expectedEndNw = nw12mAgo;
+    for (let m = 0; m < 12; m++) {
+      expectedEndNw = expectedEndNw * (1 + monthlyRate) + avgMonthlySavings;
+    }
+    const expectedDelta12m = expectedEndNw - nw12mAgo;
     let status: OnPaceStatus['status'] = 'on_pace';
     if (expectedDelta12m > 0) {
       if (delta12m > expectedDelta12m * 1.02) {

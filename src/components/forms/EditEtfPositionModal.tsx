@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Holding, HoldingSnapshot } from '../../types/models';
 import { BottomSheetOrModal, SegmentedControl, TabularAmount } from '../ui';
 
@@ -38,22 +38,21 @@ export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
   const baseShares = initialShares ?? latestSnapshot?.shares ?? 0;
   const basePrice = initialUnitPrice ?? latestSnapshot?.unit_price ?? 0;
 
+  const prevOpenKeyRef = useRef<string | null>(null);
+  const openKey = open && holding ? holding.id : null;
+
   useEffect(() => {
-    if (!open || !holding) return;
+    if (!openKey) {
+      prevOpenKeyRef.current = null;
+      return;
+    }
+    if (prevOpenKeyRef.current === openKey) return;
+    prevOpenKeyRef.current = openKey;
     setMode('exact');
     setSharesInput(String(baseShares));
     setPriceInput(String(basePrice));
     setErrorMsg(null);
-  }, [open, holding, baseShares, basePrice]);
-
-  useEffect(() => {
-    if (!holding) return;
-    if (mode === 'delta') {
-      setSharesInput('');
-    } else {
-      setSharesInput(String(baseShares));
-    }
-  }, [mode, holding, baseShares]);
+  }, [openKey, baseShares, basePrice]);
 
   if (!holding) return null;
 
@@ -101,7 +100,10 @@ export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
           fullWidth
           ariaLabel="Share edit mode"
           value={mode}
-          onChange={setMode}
+          onChange={(nextMode) => {
+            setMode(nextMode);
+            setSharesInput(nextMode === 'delta' ? '' : String(baseShares));
+          }}
           options={[
             { value: 'exact', label: 'Set Exact Shares' },
             { value: 'delta', label: '+ Buy / - Sell' },

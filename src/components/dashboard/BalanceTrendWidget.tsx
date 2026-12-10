@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { TrendingDown, TrendingUp } from 'lucide-react';
 import type { NetWorthTimelinePoint, RunwayProjectionPoint } from '../../domain/analytics';
 import { computeWealthSnapshot } from '../../domain/wealth';
@@ -57,6 +57,8 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
   privacyMask = false,
   onAddSnapshot,
 }) => {
+  const uid = useId().replace(/:/g, '');
+  const gradId = `balanceTrendGrad-${uid}`;
   const [filter, setFilter] = useState<BalanceTrendFilter>('net_worth');
   const [showProjection, setShowProjection] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -91,6 +93,13 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
     return timeline;
   }, [timeline, period]);
 
+  const now = new Date();
+  const currentLocalYear = String(now.getFullYear());
+  const currentLocalYm = `${currentLocalYear}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const isHistoricalPeriod =
+    (period.mode === 'month' && period.yearMonth < currentLocalYm) ||
+    (period.mode === 'year' && period.year < currentLocalYear);
+
   const series = useMemo<SeriesPoint[]>(() => {
     const base: SeriesPoint[] = periodTimeline.map((pt) => {
       if (filter === 'net_worth') {
@@ -124,7 +133,13 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       };
     });
 
-    if (showProjection && filter === 'net_worth' && projection12m.length > 0 && base.length > 0) {
+    if (
+      !isHistoricalPeriod &&
+      showProjection &&
+      filter === 'net_worth' &&
+      projection12m.length > 0 &&
+      base.length > 0
+    ) {
       return [
         ...base,
         ...projection12m.map((p) => ({
@@ -143,6 +158,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
     holdings,
     accountSnapshots,
     holdingSnapshots,
+    isHistoricalPeriod,
     showProjection,
     projection12m,
   ]);
@@ -154,13 +170,19 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
 
   const latestPoint =
     historySeries.length > 0 ? historySeries[historySeries.length - 1] : null;
-  const previousPoint =
-    historySeries.length > 1 ? historySeries[historySeries.length - 2] : null;
+  const activeIdx =
+    hoveredIdx !== null && series[hoveredIdx]
+      ? hoveredIdx
+      : historySeries.length - 1;
   const activePoint =
-    hoveredIdx !== null && series[hoveredIdx] ? series[hoveredIdx] : latestPoint;
+    activeIdx >= 0 && series[activeIdx] ? series[activeIdx] : latestPoint;
+  const previousPoint =
+    activeIdx > 0 && series[activeIdx - 1] ? series[activeIdx - 1] : null;
 
   const deltaValue =
-    latestPoint && previousPoint ? latestPoint.value - previousPoint.value : null;
+    activePoint && !activePoint.isProjection && previousPoint
+      ? activePoint.value - previousPoint.value
+      : null;
   const deltaPct =
     deltaValue !== null && previousPoint && previousPoint.value !== 0
       ? (deltaValue / Math.abs(previousPoint.value)) * 100
@@ -254,6 +276,8 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       ? (deltaValue ?? 0) <= 0
       : (deltaValue ?? 0) >= 0;
 
+  const labelStep = coords.length <= 6 ? 1 : Math.ceil(coords.length / 6);
+
   return (
     <Card padding="lg" data-testid="widget-balance-trend">
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
@@ -326,7 +350,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {filter === 'net_worth' && projection12m.length > 0 ? (
+          {!isHistoricalPeriod && filter === 'net_worth' && projection12m.length > 0 ? (
             <button
               type="button"
               onClick={() => setShowProjection((v) => !v)}
@@ -334,7 +358,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               className={[
                 'text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer',
                 showProjection
-                  ? 'bg-pine/15 border-pine/30 text-pine dark:text-pine-bright'
+                  ? 'bg-pine/15 border-pine/30 text-pine dark:text-[#4EB889]'
                   : 'border-black/[0.08] dark:border-white/[0.1] text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
               ].join(' ')}
             >
@@ -369,9 +393,10 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
           role="img"
           aria-label={`${filterLabel} balance trend chart`}
           onMouseLeave={() => setHoveredIdx(null)}
+          onPointerCancel={() => setHoveredIdx(null)}
         >
           <defs>
-            <linearGradient id="balanceTrendGrad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop
                 offset="0%"
                 stopColor={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
@@ -385,7 +410,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             </linearGradient>
           </defs>
 
-          {areaPath ? <path d={areaPath} fill="url(#balanceTrendGrad)" /> : null}
+          {areaPath ? <path d={areaPath} fill={`url(#${gradId})`} /> : null}
 
           {linePath ? (
             <path
@@ -409,15 +434,29 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             />
           ) : null}
 
+          {/* Single-point dot */}
+          {coords.length === 1 && hoveredIdx === null ? (
+            <circle
+              cx={coords[0].x}
+              cy={coords[0].y}
+              r={4}
+              fill={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
+              className="stroke-surface-light dark:stroke-surface-dark"
+              strokeWidth={1.75}
+              data-testid="single-point-dot"
+            />
+          ) : null}
+
           {/* Peak & dip milestone dots */}
           {coords.length > 2 && maxIdx >= 0 && coords[maxIdx] ? (
             <circle
               cx={coords[maxIdx].x}
               cy={coords[maxIdx].y}
               r={3.5}
-              fill="#2D7A59"
-              stroke="#FFFFFF"
+              fill={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
+              className="stroke-surface-light dark:stroke-surface-dark"
               strokeWidth={1.5}
+              data-testid="balance-trend-max-dot"
             />
           ) : null}
           {coords.length > 2 && minIdx >= 0 && minIdx !== maxIdx && coords[minIdx] ? (
@@ -425,9 +464,10 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               cx={coords[minIdx].x}
               cy={coords[minIdx].y}
               r={3.5}
-              fill="#E6A23C"
-              stroke="#FFFFFF"
+              fill={filter === 'liabilities' ? '#2D7A59' : '#E6A23C'}
+              className="stroke-surface-light dark:stroke-surface-dark"
               strokeWidth={1.5}
+              data-testid="balance-trend-min-dot"
             />
           ) : null}
 
@@ -453,16 +493,23 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                       ? '#E57373'
                       : '#2D7A59'
                 }
+                className="stroke-surface-light dark:stroke-surface-dark"
+                strokeWidth={1.5}
               />
             </g>
           ) : null}
 
           {coords.map((c, idx) => {
             const slotW = (CHART_WIDTH - PAD_X * 2) / Math.max(1, coords.length);
+            const showLabel =
+              idx === coords.length - 1 ||
+              (idx % labelStep === 0 &&
+                (labelStep === 1 || coords.length - 1 - idx > labelStep / 2));
             return (
               <g
                 key={`${c.pt.yearMonth}-${idx}`}
                 onMouseEnter={() => setHoveredIdx(idx)}
+                onClick={() => setHoveredIdx(hoveredIdx === idx ? null : idx)}
                 className="cursor-crosshair"
               >
                 <rect
@@ -472,10 +519,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                   height={CHART_HEIGHT - PAD_TOP - PAD_BOTTOM}
                   fill="transparent"
                 />
-                {(idx === 0 ||
-                  idx === coords.length - 1 ||
-                  coords.length <= 6 ||
-                  idx % Math.ceil(coords.length / 6) === 0) ? (
+                {showLabel ? (
                   <text
                     x={c.x}
                     y={CHART_HEIGHT - 6}

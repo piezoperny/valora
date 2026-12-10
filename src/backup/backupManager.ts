@@ -64,12 +64,27 @@ export class BackupManager {
     options: { force?: boolean; now?: Date } = {},
   ): Promise<BackupCycleResult> {
     if (this.cycleInFlight) {
+      if (options.force) {
+        const chained = this.cycleInFlight
+          .catch(() => {})
+          .then(() => this.doRunBackupCycle(options))
+          .finally(() => {
+            if (this.cycleInFlight === chained) {
+              this.cycleInFlight = null;
+            }
+          });
+        this.cycleInFlight = chained;
+        return chained;
+      }
       return this.cycleInFlight;
     }
-    this.cycleInFlight = this.doRunBackupCycle(options).finally(() => {
-      this.cycleInFlight = null;
+    const current = this.doRunBackupCycle(options).finally(() => {
+      if (this.cycleInFlight === current) {
+        this.cycleInFlight = null;
+      }
     });
-    return this.cycleInFlight;
+    this.cycleInFlight = current;
+    return current;
   }
 
   private async doRunBackupCycle(
@@ -174,7 +189,6 @@ export class BackupManager {
   notifyMutation(now: Date = new Date()): void {
     const todayKey = getPeriodKey('daily', now);
     if (this.lastMutationDayKey !== todayKey) {
-      this.lastMutationDayKey = todayKey;
       void this.runBackupCycle({ now }).catch(() => {
         // non-fatal background backup
       });

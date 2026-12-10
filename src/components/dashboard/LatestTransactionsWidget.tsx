@@ -15,9 +15,11 @@ export interface LatestTransactionsWidgetProps {
   onViewAll?: () => void;
 }
 
+const EMPTY_CATEGORIES: readonly Category[] = [];
+
 export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> = ({
   transactions,
-  categories = [],
+  categories = EMPTY_CATEGORIES,
   period,
   currency = '€',
   privacyMask = false,
@@ -83,7 +85,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
             <button
               type="button"
               onClick={onAddTransaction}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint hover:bg-sage-mint/20 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint dark:text-[#4EB889] hover:bg-sage-mint/20 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add</span>
@@ -114,7 +116,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
           {recent.map((tx) => {
             const cat = categoryMap.get(tx.primary_category.trim().toLowerCase());
             const color = getCategoryColor(tx.primary_category, cat?.color_hex);
-            const Icon = getCategoryIcon(cat?.icon_key ?? 'tag');
+            const Icon = getCategoryIcon(tx.primary_category, cat?.icon_key);
             const isIncome = tx.type === 'deposit' || tx.amount > 0;
 
             return (
@@ -170,7 +172,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
                     <span
                       className={[
                         'text-xs font-semibold tabular-nums',
-                        isIncome ? 'text-sage-mint' : 'text-ink-light dark:text-ink-dark',
+                        isIncome ? 'text-sage-mint dark:text-[#4EB889]' : 'text-ink-light dark:text-ink-dark',
                       ].join(' ')}
                     >
                       {isIncome ? `+${currency}••••` : `-${currency}••••`}

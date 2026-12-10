@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -168,10 +168,17 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
       };
     }
     const fallback = activeCategories.find((c) => c.type === targetType) ?? activeCategories[0];
+    if (fallback) {
+      return {
+        categoryId: fallback.id,
+        primary: fallback.primary_name,
+        secondary: fallback.secondary_name,
+      };
+    }
     return {
-      categoryId: fallback?.id ?? null,
-      primary: primary || fallback?.primary_name || 'Uncategorized',
-      secondary: secondary || fallback?.secondary_name || 'General',
+      categoryId: null,
+      primary: primary || 'Uncategorized',
+      secondary: secondary || 'General',
     };
   };
 
@@ -266,6 +273,9 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
         {step === 'upload' && (
           <div className="space-y-3">
             <div
+              role="button"
+              tabIndex={0}
+              aria-label="Upload CSV or TSV file"
               onDragOver={(e) => {
                 e.preventDefault();
                 setIsDragging(true);
@@ -273,8 +283,14 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
               className={[
-                'rounded-2xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors',
+                'rounded-2xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-sage-mint/40',
                 isDragging
                   ? 'border-sage-mint bg-sage-mint/10'
                   : 'border-black/[0.12] dark:border-white/[0.14] hover:border-sage-mint/60',
@@ -294,6 +310,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
+                  e.target.value = '';
                   if (file) void handleFile(file);
                 }}
               />
@@ -674,22 +691,29 @@ const ColumnSelect: React.FC<ColumnSelectProps> = ({
   value,
   options,
   onChange,
-}) => (
-  <div>
-    <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
-      {label}
-    </label>
-    <select
-      value={value === null ? '' : String(value)}
-      onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
-      className="w-full rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-    >
-      <option value="">— Not mapped —</option>
-      {options.map((opt) => (
-        <option key={opt.index} value={opt.index}>
-          {opt.label}
-        </option>
-      ))}
-    </select>
-  </div>
-);
+}) => {
+  const selectId = useId();
+  return (
+    <div>
+      <label
+        htmlFor={selectId}
+        className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+      >
+        {label}
+      </label>
+      <select
+        id={selectId}
+        value={value === null ? '' : String(value)}
+        onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+        className="w-full rounded-xl px-3 py-2 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
+      >
+        <option value="">— Not mapped —</option>
+        {options.map((opt) => (
+          <option key={opt.index} value={opt.index}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+};

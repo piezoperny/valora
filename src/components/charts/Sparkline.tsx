@@ -31,17 +31,18 @@ export const Sparkline: React.FC<SparklineProps> = ({
 
     let min = Infinity;
     let max = -Infinity;
-    for (const v of values) {
+    const safeValues = values.map((v) => (Number.isFinite(v) ? v : 0));
+    for (const v of safeValues) {
       if (v < min) min = v;
       if (v > max) max = v;
     }
 
     const range = max - min;
-    const points = values.map((v, idx) => {
+    const points = safeValues.map((v, idx) => {
       const x =
-        values.length === 1
+        safeValues.length === 1
           ? padX + innerW / 2
-          : padX + (idx / (values.length - 1)) * innerW;
+          : padX + (idx / (safeValues.length - 1)) * innerW;
       const norm = range > 0 ? (v - min) / range : 0.5;
       const y = padY + innerH - norm * innerH;
       return { x, y };

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   NetWorthTimelinePoint,
   RunwayProjectionPoint,
@@ -23,6 +23,7 @@ export interface NetWorthScrubChartProps {
   showRunway?: boolean;
   onToggleRunway?: (show: boolean) => void;
   currency?: string;
+  privacyMask?: boolean;
   height?: number;
   onHoverPoint?: (point: ScrubbedPoint | null) => void;
   className?: string;
@@ -68,10 +69,13 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
   showRunway: controlledShowRunway,
   onToggleRunway,
   currency = '€',
+  privacyMask = false,
   height = 210,
   onHoverPoint,
   className = '',
 }) => {
+  const rawId = useId();
+  const gradId = `valoraNwGrad-${rawId.replace(/:/g, '')}`;
   const [internalTf, setInternalTf] = useState<NetWorthTimeframe>('1Y');
   const [internalRunway, setInternalRunway] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -161,7 +165,10 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
     const denom = Math.max(1, combinedPoints.length - 1);
 
     const mapped = combinedPoints.map((pt, i) => {
-      const x = PAD_X + (i / denom) * innerW;
+      const x =
+        combinedPoints.length === 1
+          ? PAD_X + innerW / 2
+          : PAD_X + (i / denom) * innerW;
       const y =
         PAD_TOP + (1 - (pt.netWorth - min) / (max - min)) * innerH;
       return { x, y, pt };
@@ -236,6 +243,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
               <TabularAmount
                 amount={displayPoint.netWorth}
                 currency={currency}
+                privacyMask={privacyMask}
                 className="text-sm font-semibold text-ink-light dark:text-ink-dark"
               />
               {displayPoint.isProjection ? (
@@ -247,18 +255,24 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                   className={[
                     'text-xs font-medium tabular-nums',
                     displayPoint.momChange >= 0
-                      ? 'text-sage-mint'
+                      ? 'text-sage-mint dark:text-[#4EB889]'
                       : 'text-coral',
                   ].join(' ')}
                 >
-                  {displayPoint.momChange >= 0 ? '+' : ''}
-                  {currency}
-                  {Math.abs(displayPoint.momChange).toLocaleString('en-US', {
-                    maximumFractionDigits: 0,
-                  })}
-                  {displayPoint.momChangePct !== null
-                    ? ` (${displayPoint.momChangePct >= 0 ? '+' : ''}${displayPoint.momChangePct.toFixed(1)}%)`
-                    : ''}
+                  {displayPoint.momChange >= 0 ? '+' : '-'}
+                  {privacyMask ? (
+                    `${currency}••••`
+                  ) : (
+                    <>
+                      {currency}
+                      {Math.abs(displayPoint.momChange).toLocaleString('en-US', {
+                        maximumFractionDigits: 0,
+                      })}
+                      {displayPoint.momChangePct !== null
+                        ? ` (${displayPoint.momChangePct >= 0 ? '+' : ''}${displayPoint.momChangePct.toFixed(1)}%)`
+                        : ''}
+                    </>
+                  )}
                 </span>
               ) : null}
             </>
@@ -297,7 +311,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 'rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer border',
                 showRunway
                   ? 'bg-lavender/18 text-[#4959B8] dark:text-[#B5C0FF] border-lavender/40'
-                  : 'border-black/[0.08] dark:border-white/[0.1] text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04]',
+                  : 'border-black/[0.08] dark:border-white/[0.1] text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.08]',
               ].join(' ')}
             >
               +1Y Runway
@@ -316,12 +330,13 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
           onPointerDown={(e) => handlePointer(e.clientX, e.clientY)}
           onPointerMove={(e) => handlePointer(e.clientX, e.clientY)}
           onPointerUp={clearPointer}
+          onPointerCancel={clearPointer}
           onPointerLeave={clearPointer}
           role="img"
           aria-label="Net worth chart"
         >
           <defs>
-            <linearGradient id="valoraNwGrad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#2D7A59" stopOpacity="0.26" />
               <stop offset="100%" stopColor="#2D7A59" stopOpacity="0.0" />
             </linearGradient>
@@ -340,7 +355,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
 
           {/* Area fill */}
           {areaPath ? (
-            <path d={areaPath} fill="url(#valoraNwGrad)" />
+            <path d={areaPath} fill={`url(#${gradId})`} />
           ) : null}
 
           {/* Historical line */}
@@ -368,6 +383,19 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
             />
           ) : null}
 
+          {/* Single-point centered dot */}
+          {coords.length === 1 && !activeCoord ? (
+            <circle
+              cx={coords[0].x}
+              cy={coords[0].y}
+              r={4.5}
+              fill={coords[0].pt.isProjection ? '#8C9EFF' : '#2D7A59'}
+              className="stroke-surface-light dark:stroke-surface-dark"
+              strokeWidth={2}
+              data-testid="single-point-dot"
+            />
+          ) : null}
+
           {/* Active scrub crosshair & dot */}
           {activeCoord ? (
             <g>
@@ -386,14 +414,39 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 cy={activeCoord.y}
                 r={5.5}
                 fill={activeCoord.pt.isProjection ? '#8C9EFF' : '#2D7A59'}
-                stroke="#FFFFFF"
+                className="stroke-surface-light dark:stroke-surface-dark"
                 strokeWidth={2}
               />
             </g>
           ) : null}
 
           {/* Min / Max subtle axis hints */}
-          {coords.length > 0 ? (
+          {coords.length === 1 ? (
+            <>
+              <text
+                x={coords[0].x}
+                y={height - 4}
+                fontSize={10}
+                textAnchor="middle"
+                fill="currentColor"
+                fillOpacity={0.45}
+              >
+                {coords[0].pt.yearMonth}
+              </text>
+              <text
+                x={chartWidth - PAD_X}
+                y={12}
+                fontSize={10}
+                textAnchor="end"
+                fill="currentColor"
+                fillOpacity={0.4}
+              >
+                {privacyMask
+                  ? `${currency}••••`
+                  : `${currency}${Math.round(coords[0].pt.netWorth).toLocaleString('en-US')}`}
+              </text>
+            </>
+          ) : coords.length > 1 ? (
             <>
               <text
                 x={PAD_X}
@@ -422,7 +475,9 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 fill="currentColor"
                 fillOpacity={0.4}
               >
-                {`${currency}${Math.round(maxVal).toLocaleString('en-US')} / ${currency}${Math.round(minVal).toLocaleString('en-US')}`}
+                {privacyMask
+                  ? `${currency}•••• / ${currency}••••`
+                  : `${currency}${Math.round(maxVal).toLocaleString('en-US')} / ${currency}${Math.round(minVal).toLocaleString('en-US')}`}
               </text>
             </>
           ) : null}

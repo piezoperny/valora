@@ -34,7 +34,7 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
     const basePoint = {
       label: 'Now',
       years: 0,
-      baseNw: Math.max(0, currentNw),
+      baseNw: currentNw,
       contributions: 0,
       growth: 0,
       projectedNetWorth: currentNw,
@@ -42,7 +42,7 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
     const rest = horizons.map((h) => ({
       label: `${h.years}y`,
       years: h.years,
-      baseNw: Math.max(0, currentNw),
+      baseNw: currentNw,
       contributions: Math.max(0, h.totalContributions),
       growth: Math.max(0, h.totalGrowth),
       projectedNetWorth: h.projectedNetWorth,
@@ -51,29 +51,34 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
   }, [currentNw, horizons]);
 
   const geometry = useMemo(() => {
+    let minVal = 0;
     let maxVal = 0;
     for (const item of items) {
-      maxVal = Math.max(
-        maxVal,
-        item.baseNw + item.contributions + item.growth,
-        item.projectedNetWorth,
-      );
+      minVal = Math.min(minVal, item.baseNw, item.projectedNetWorth);
+      const posStack = Math.max(0, item.baseNw) + item.contributions + item.growth;
+      maxVal = Math.max(maxVal, posStack, item.projectedNetWorth);
     }
-    if (maxVal <= 0) maxVal = 100;
+    if (maxVal === minVal) maxVal = minVal + 100;
+    const span = Math.max(1, maxVal - minVal);
+
     const innerW = CHART_W - PAD_X * 2;
     const innerH = height - PAD_TOP - PAD_BOTTOM;
-    const baselineY = PAD_TOP + innerH;
+    const toY = (v: number) => PAD_TOP + ((maxVal - v) / span) * innerH;
+    const baselineY = toY(0);
     const slotW = innerW / Math.max(1, items.length);
     const barW = Math.min(54, Math.max(20, slotW * 0.45));
 
     const bars = items.map((item, i) => {
       const centerX = PAD_X + i * slotW + slotW / 2;
-      const baseH = (item.baseNw / maxVal) * innerH;
-      const contribH = (item.contributions / maxVal) * innerH;
-      const growthH = (item.growth / maxVal) * innerH;
+      const basePosH = item.baseNw > 0 ? (item.baseNw / span) * innerH : 0;
+      const baseNegH = item.baseNw < 0 ? (Math.abs(item.baseNw) / span) * innerH : 0;
+      const contribH = (item.contributions / span) * innerH;
+      const growthH = (item.growth / span) * innerH;
 
-      const baseY = baselineY - baseH;
-      const contribY = baseY - contribH;
+      const baseY = item.baseNw >= 0 ? baselineY - basePosH : baselineY;
+      const baseH = item.baseNw >= 0 ? basePosH : baseNegH;
+      const posAnchorY = item.baseNw >= 0 ? baseY : baselineY;
+      const contribY = posAnchorY - contribH;
       const growthY = contribY - growthH;
 
       return {
@@ -81,6 +86,7 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
         barX: centerX - barW / 2,
         baseY,
         baseH,
+        isNegBase: item.baseNw < 0,
         contribY,
         contribH,
         growthY,
@@ -143,7 +149,7 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
                   amount={activeItem.contributions}
                   currency={currency}
                   decimals={0}
-                  className="font-medium text-pine-bright"
+                  className="font-medium text-pine-bright dark:text-[#4EB889]"
                 />
               )}
             </span>
@@ -156,7 +162,7 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
                   amount={activeItem.growth}
                   currency={currency}
                   decimals={0}
-                  className="font-medium text-sage-mint"
+                  className="font-medium text-sage-mint dark:text-[#4EB889]"
                 />
               )}
             </span>
@@ -167,7 +173,10 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
       <svg
         viewBox={`0 0 ${CHART_W} ${height}`}
         className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label="Investment compound projection chart"
         onMouseLeave={() => setHoverIdx(null)}
+        onPointerCancel={() => setHoverIdx(null)}
       >
         <line
           x1={PAD_X}
@@ -185,6 +194,8 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
               key={items[i].label}
               opacity={hoverIdx === null || isActive ? 1 : 0.5}
               onMouseEnter={() => setHoverIdx(i)}
+              onClick={() => setHoverIdx(hoverIdx === i ? null : i)}
+              className="cursor-pointer"
             >
               {bar.baseH > 0 && (
                 <rect
@@ -193,7 +204,7 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
                   width={geometry.barW}
                   height={bar.baseH}
                   rx={3}
-                  fill={BASE_COLOR}
+                  fill={bar.isNegBase ? '#E57373' : BASE_COLOR}
                 />
               )}
               {bar.contribH > 0 && (

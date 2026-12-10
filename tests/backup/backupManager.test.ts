@@ -211,4 +211,44 @@ describe('Recursive GFS Backups (M1)', () => {
     ]);
     expect(deletedIds).toEqual(['d-2', 'd-1']);
   });
+
+  it('chains force: true behind an in-flight cycle, retries notifyMutation after failure, and checks createWritable in canUseOpfsBackupStore', async () => {
+    const dbClient = createDirectDbClient();
+    await dbClient.init();
+    const store = createMemoryBackupStore();
+    const manager = createBackupManager({ dbClient, store });
+    const now = new Date(2026, 11, 2, 10, 0, 0);
+
+    // 1. Failing export does not lock out notifyMutation for the same day
+    const exportSpy = vi
+      .spyOn(dbClient, 'exportDatabaseBytes')
+      .mockRejectedValueOnce(new Error('Transient export error'));
+    await expect(manager.runBackupCycle({ now })).rejects.toThrow('Transient export error');
+    exportSpy.mockRestore();
+
+    // notifyMutation should still trigger a cycle for the same day
+    manager.notifyMutation(now);
+    await new Promise((r) => setTimeout(r, 50));
+    const afterRetry = await manager.listAllBackups();
+    expect(afterRetry.daily).toHaveLength(1);
+
+    // 2. force: true while a non-forced cycle is in flight chains a forced write
+    const writeSpy = vi.spyOn(store, 'writeBackup');
+    const p1 = manager.runBackupCycle({ force: false, now });
+    const p2 = manager.runBackupCycle({ force: true, now });
+    await Promise.all([p1, p2]);
+    // p1 skips (already exists), p2 forces write of daily/monthly/yearly (3 writes)
+    expect(writeSpy).toHaveBeenCalledTimes(3);
+
+    // 3. canUseOpfsBackupStore requires FileSystemFileHandle.prototype.createWritable
+    const { canUseOpfsBackupStore } = await import('../../src/backup/localBackupStore');
+    vi.stubGlobal('navigator', { storage: { getDirectory: async () => ({}) } });
+    vi.stubGlobal('FileSystemFileHandle', { prototype: {} });
+    expect(canUseOpfsBackupStore()).toBe(false);
+
+    vi.stubGlobal('FileSystemFileHandle', { prototype: { createWritable: async () => ({}) } });
+    expect(canUseOpfsBackupStore()).toBe(true);
+
+    await dbClient.close();
+  });
 });

@@ -123,20 +123,130 @@ function generateUuidV4(): string {
  * - Emits `RowConflict` items when both sides modified the same row after
  *   `lastSyncedAtMs` with different payload values.
  */
+function topoSortTransactions(
+  rows: readonly Record<string, unknown>[],
+): Record<string, unknown>[] {
+  if (rows.length <= 1) return [...rows];
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    byId.set(String(row.id), row);
+  }
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const sorted: Record<string, unknown>[] = [];
+
+  function visit(row: Record<string, unknown>): void {
+    const id = String(row.id);
+    if (visited.has(id) || visiting.has(id)) return;
+    visiting.add(id);
+
+    const parentId = row.parent_tx_id ? String(row.parent_tx_id) : null;
+    if (parentId && byId.has(parentId)) {
+      visit(byId.get(parentId)!);
+    }
+    const refundId = row.refund_of_tx_id ? String(row.refund_of_tx_id) : null;
+    if (refundId && byId.has(refundId)) {
+      visit(byId.get(refundId)!);
+    }
+
+    visiting.delete(id);
+    visited.add(id);
+    sorted.push(row);
+  }
+
+  for (const row of rows) {
+    visit(row);
+  }
+  return sorted;
+}
+
+function getNaturalKey(table: SyncableTableName, row: Record<string, unknown>): string | null {
+  const isDeleted = row.deleted_at_ms !== null && row.deleted_at_ms !== undefined;
+  switch (table) {
+    case 'categories':
+      return isDeleted ? null : `${String(row.primary_name ?? '')}\0${String(row.secondary_name ?? '')}`;
+    case 'category_budgets':
+      return String(row.primary_category ?? '');
+    case 'accounts':
+      return isDeleted ? null : String(row.name ?? '');
+    case 'holdings':
+      return isDeleted ? null : String(row.symbol ?? '');
+    case 'monthly_snapshots':
+      return String(row.year_month ?? '');
+    case 'account_snapshots':
+      return `${String(row.year_month ?? '')}\0${String(row.account_id ?? '')}`;
+    case 'holding_snapshots':
+      return `${String(row.year_month ?? '')}\0${String(row.holding_id ?? '')}`;
+    default:
+      return null;
+  }
+}
+
 export async function mergeRemoteDatabase(
   localClient: ValoraDbClient,
   remoteBytes: Uint8Array,
   lastSyncedAtMs: number,
 ): Promise<MergeResult> {
-  // 1. Integrity gate + ATTACH remote DB (with v1->v2 auto-migration) in SQLite-WASM
+  // 1. Integrity gate + ATTACH remote DB (with v1->v2->v3->v4 auto-migration) in SQLite-WASM
   const remoteTables = await localClient.readRemoteTables(remoteBytes, [...SYNCABLE_TABLES]);
 
   const statements: SqlStatement[] = [];
   const deleteStatementsByTable: SqlStatement[][] = [];
   const conflicts: RowConflict[] = [];
+  const idRemapByTable = new Map<SyncableTableName, Map<string, string>>();
   let insertedCount = 0;
   let updatedCount = 0;
   let deletedCount = 0;
+
+  function recordIdRemap(table: SyncableTableName, fromId: string, toId: string): void {
+    if (fromId === toId) return;
+    let map = idRemapByTable.get(table);
+    if (!map) {
+      map = new Map<string, string>();
+      idRemapByTable.set(table, map);
+    }
+    map.set(fromId, toId);
+  }
+
+  function applyForeignKeyRemaps(
+    table: SyncableTableName,
+    row: Record<string, unknown>,
+  ): Record<string, unknown> {
+    if (table === 'transactions' && typeof row.category_id === 'string') {
+      const mapped = idRemapByTable.get('categories')?.get(row.category_id);
+      if (mapped) {
+        return { ...row, category_id: mapped };
+      }
+    } else if (table === 'holding_trades' && typeof row.holding_id === 'string') {
+      const mapped = idRemapByTable.get('holdings')?.get(row.holding_id);
+      if (mapped) {
+        return { ...row, holding_id: mapped };
+      }
+    } else if (table === 'account_snapshots' && typeof row.account_id === 'string') {
+      const oldAccountId = row.account_id;
+      const mapped = idRemapByTable.get('accounts')?.get(oldAccountId);
+      if (mapped) {
+        const nextRow: Record<string, unknown> = { ...row, account_id: mapped };
+        const ym = typeof row.year_month === 'string' ? row.year_month : '';
+        if (ym && row.id === `${ym}:${oldAccountId}`) {
+          nextRow.id = `${ym}:${mapped}`;
+        }
+        return nextRow;
+      }
+    } else if (table === 'holding_snapshots' && typeof row.holding_id === 'string') {
+      const oldHoldingId = row.holding_id;
+      const mapped = idRemapByTable.get('holdings')?.get(oldHoldingId);
+      if (mapped) {
+        const nextRow: Record<string, unknown> = { ...row, holding_id: mapped };
+        const ym = typeof row.year_month === 'string' ? row.year_month : '';
+        if (ym && row.id === `${ym}:${oldHoldingId}`) {
+          nextRow.id = `${ym}:${mapped}`;
+        }
+        return nextRow;
+      }
+    }
+    return row;
+  }
 
   // 2. Compare each table in FK-safe order
   for (const table of SYNCABLE_TABLES) {
@@ -145,15 +255,32 @@ export async function mergeRemoteDatabase(
     const localRows = await localClient.query<Record<string, SqlValue>>(
       `SELECT * FROM "${table}"`,
     );
-    const remoteRows = remoteTables[table] ?? [];
+    const rawRemoteRows = remoteTables[table] ?? [];
+    const remoteRows =
+      table === 'transactions' ? topoSortTransactions(rawRemoteRows) : rawRemoteRows;
 
     const localById = new Map<string, Record<string, unknown>>();
+    const localByNaturalKey = new Map<string, Record<string, unknown>>();
     for (const row of localRows) {
       localById.set(String(row[pk]), row);
+      const natKey = getNaturalKey(table, row);
+      if (natKey !== null) {
+        localByNaturalKey.set(natKey, row);
+      }
     }
 
     const remoteIds = new Set<string>();
-    for (const remoteRow of remoteRows) {
+    const newRemoteRows: Array<{
+      remoteRow: Record<string, unknown>;
+      sharedCols: string[];
+      rowId: string;
+      remoteUpdatedAt: number;
+    }> = [];
+
+    // Pass 1: Process same-ID rows first so soft-deletes/renames evict/update
+    // localByNaturalKey before any new remote rows are checked for collisions.
+    for (const rawRemoteRow of remoteRows) {
+      const remoteRow = applyForeignKeyRemaps(table, rawRemoteRow);
       const sharedCols = intersectColumns(localCols, remoteRow);
       if (sharedCols.length === 0) continue;
 
@@ -163,11 +290,7 @@ export async function mergeRemoteDatabase(
       const localRow = localById.get(rowId);
 
       if (!localRow) {
-        // Exists on remote only -> insert if modified since last sync (or initial merge)
-        if (lastSyncedAtMs === 0 || remoteUpdatedAt > lastSyncedAtMs) {
-          statements.push(buildUpsertStatement(table, sharedCols, remoteRow));
-          insertedCount++;
-        }
+        newRemoteRows.push({ remoteRow, sharedCols, rowId, remoteUpdatedAt });
         continue;
       }
 
@@ -182,6 +305,15 @@ export async function mergeRemoteDatabase(
 
       if (remoteModified && !localModified) {
         statements.push(buildUpsertStatement(table, sharedCols, remoteRow));
+        const oldNatKey = getNaturalKey(table, localRow);
+        if (oldNatKey !== null && String(localByNaturalKey.get(oldNatKey)?.[pk] ?? '') === rowId) {
+          localByNaturalKey.delete(oldNatKey);
+        }
+        const newNatKey = getNaturalKey(table, remoteRow);
+        if (newNatKey !== null) {
+          localByNaturalKey.set(newNatKey, remoteRow);
+        }
+        localById.set(rowId, remoteRow);
         updatedCount++;
       } else if (localModified && !remoteModified) {
         // Local is newer; keep local row
@@ -197,6 +329,37 @@ export async function mergeRemoteDatabase(
           remoteUpdatedAtMs: remoteUpdatedAt,
         });
       }
+    }
+
+    // Pass 2: Process new remote IDs and natural-key collisions against updated localByNaturalKey.
+    for (const { remoteRow, sharedCols, rowId, remoteUpdatedAt } of newRemoteRows) {
+      const natKey = getNaturalKey(table, remoteRow);
+      const natCollision = natKey !== null ? localByNaturalKey.get(natKey) : undefined;
+      if (natCollision) {
+        const natLocalId = String(natCollision[pk]);
+        remoteIds.add(natLocalId);
+        recordIdRemap(table, rowId, natLocalId);
+        const natLocalUpdatedAt = Number(natCollision.updated_at_ms ?? 0);
+        if (remoteUpdatedAt > natLocalUpdatedAt) {
+          const mergedRow: Record<string, unknown> = {
+            ...remoteRow,
+            [pk]: natLocalId,
+          };
+          statements.push(buildUpsertStatement(table, sharedCols, mergedRow));
+          localById.set(natLocalId, mergedRow);
+          localByNaturalKey.set(natKey!, mergedRow);
+          updatedCount++;
+        }
+        continue;
+      }
+
+      // Exists on remote only -> insert unconditionally (safe against clock skew)
+      statements.push(buildUpsertStatement(table, sharedCols, remoteRow));
+      localById.set(rowId, remoteRow);
+      if (natKey !== null) {
+        localByNaturalKey.set(natKey, remoteRow);
+      }
+      insertedCount++;
     }
 
     // Propagate remote hard-deletes for rows that existed at/before lastSyncedAtMs
@@ -222,14 +385,17 @@ export async function mergeRemoteDatabase(
     }
   }
 
-  // Delete in reverse FK order before/after upserts
+  // Delete in reverse FK order after upserts
   for (let i = deleteStatementsByTable.length - 1; i >= 0; i--) {
     statements.push(...deleteStatementsByTable[i]);
   }
 
-  // 3. Apply non-conflicting changes atomically
+  // 3. Apply non-conflicting changes atomically with deferred FK checks
   if (statements.length > 0) {
-    await localClient.executeBatch(statements);
+    await localClient.executeBatch([
+      { sql: 'PRAGMA defer_foreign_keys = ON' },
+      ...statements,
+    ]);
   }
 
   return {

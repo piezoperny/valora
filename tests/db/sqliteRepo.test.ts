@@ -90,7 +90,7 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
 
   it('creates all 10 v2 schema tables, pragmas, 44 deterministic categories, and default financial settings', async () => {
     const db = engine.getRawDb();
-    expect(db.selectValue('PRAGMA user_version;')).toBe(3);
+    expect(db.selectValue('PRAGMA user_version;')).toBe(4);
     expect(db.selectValue('PRAGMA foreign_keys;')).toBe(1);
 
     const tables = engine
@@ -268,10 +268,10 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
       v1Db.close();
     }
 
-    // Import v1 bytes into v3 engine -> auto-migrates v1 -> v2 -> v3
+    // Import v1 bytes into v4 engine -> auto-migrates v1 -> v2 -> v3 -> v4
     await engine.importDatabaseBytes(v1Bytes);
-    expect(detectSchemaVersion(engine.getRawDb())).toBe(3);
-    expect(engine.getRawDb().selectValue('PRAGMA user_version;')).toBe(3);
+    expect(detectSchemaVersion(engine.getRawDb())).toBe(4);
+    expect(engine.getRawDb().selectValue('PRAGMA user_version;')).toBe(4);
 
     // Verify 100% of rows preserved
     const txs = repos.transactions.list();
@@ -423,5 +423,157 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
     expect(restored.balance).toBe(2200);
     expect(restored.deleted_at_ms).toBeNull();
     expect(repos.snapshots.listAccountSnapshots()).toHaveLength(1);
+  });
+
+  it('SnapshotsRepo.upsertMonthly distinguishes undefined vs explicit null and preserves notes', () => {
+    const initial = repos.snapshots.upsertMonthly({
+      year_month: '2026-08',
+      override_income: 3000,
+      override_expenses: 1500,
+      notes: 'August check-in',
+    });
+    expect(initial.override_income).toBe(3000);
+    expect(initial.override_expenses).toBe(1500);
+    expect(initial.notes).toBe('August check-in');
+
+    // Omitting override_income & notes preserves them; explicit null clears override_expenses
+    const cleared = repos.snapshots.upsertMonthly({
+      year_month: '2026-08',
+      override_expenses: null,
+    });
+    expect(cleared.override_income).toBe(3000);
+    expect(cleared.override_expenses).toBeNull();
+    expect(cleared.notes).toBe('August check-in');
+
+    // Explicit notes overwrite
+    const updatedNotes = repos.snapshots.upsertMonthly({
+      year_month: '2026-08',
+      notes: 'Updated note',
+    });
+    expect(updatedNotes.override_income).toBe(3000);
+    expect(updatedNotes.override_expenses).toBeNull();
+    expect(updatedNotes.notes).toBe('Updated note');
+  });
+
+  it('TransactionsRepo.softDelete and restore cascade to split_parent children', () => {
+    const parent = repos.transactions.create({
+      date: '2026-09-10',
+      type: 'split_parent',
+      amount: -120,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Supermarket split',
+    });
+    const child1 = repos.transactions.create({
+      date: '2026-09-10',
+      type: 'withdrawal',
+      amount: 80,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      parent_tx_id: parent.id,
+    });
+    const child2 = repos.transactions.create({
+      date: '2026-09-10',
+      type: 'withdrawal',
+      amount: 40,
+      primary_category: 'homeneeds',
+      secondary_category: 'cleaning supplies',
+      parent_tx_id: parent.id,
+    });
+
+    expect(repos.transactions.list()).toHaveLength(3);
+    expect(repos.transactions.softDelete(parent.id)).toBe(true);
+    expect(repos.transactions.list()).toHaveLength(0);
+
+    // Both children were soft-deleted with the same timestamp
+    const deletedRows = repos.transactions.list({ includeDeleted: true });
+    expect(deletedRows).toHaveLength(3);
+    expect(deletedRows.every((r) => r.deleted_at_ms !== null)).toBe(true);
+
+    // Restoring parent restores both children
+    expect(repos.transactions.restore(parent.id)).toBe(true);
+    const restoredRows = repos.transactions.list();
+    expect(restoredRows.map((r) => r.id).sort()).toEqual([child1.id, child2.id, parent.id].sort());
+  });
+
+  it('AccountsRepo.update syncs is_liability when group_type changes unless explicitly provided', () => {
+    const acc = repos.accounts.create({
+      name: 'Flexible Account',
+      group_type: 'cash_liquidity',
+    });
+    expect(acc.is_liability).toBe(0);
+
+    const asLoan = repos.accounts.update(acc.id, { group_type: 'loan' });
+    expect(asLoan?.is_liability).toBe(1);
+
+    const backToSavings = repos.accounts.update(acc.id, { group_type: 'savings' });
+    expect(backToSavings?.is_liability).toBe(0);
+
+    const explicitOverride = repos.accounts.update(acc.id, {
+      group_type: 'credit_card',
+      is_liability: 0,
+    });
+    expect(explicitOverride?.is_liability).toBe(0);
+  });
+
+  it('Schema v4 partial unique indexes allow reusing names/symbols of soft-deleted categories, accounts, and holdings', () => {
+    const cat = repos.categories.create({
+      primary_name: 'custom',
+      secondary_name: 'coffee',
+      type: 'expense',
+    });
+    expect(repos.categories.softDelete(cat.id)).toBe(true);
+    const cat2 = repos.categories.create({
+      primary_name: 'custom',
+      secondary_name: 'coffee',
+      type: 'expense',
+    });
+    expect(cat2.id).not.toBe(cat.id);
+    // Active duplicate still throws
+    expect(() =>
+      repos.categories.create({ primary_name: 'custom', secondary_name: 'coffee', type: 'expense' }),
+    ).toThrow();
+
+    const acc = repos.accounts.create({ name: 'Main Wallet', group_type: 'cash_on_hand' });
+    expect(repos.accounts.softDelete(acc.id)).toBe(true);
+    const acc2 = repos.accounts.create({ name: 'Main Wallet', group_type: 'cash_on_hand' });
+    expect(acc2.id).not.toBe(acc.id);
+
+    const hold = repos.holdings.create({ symbol: 'VWCE', name: 'Vanguard' });
+    expect(repos.holdings.softDelete(hold.id)).toBe(true);
+    const hold2 = repos.holdings.create({ symbol: 'VWCE', name: 'Vanguard New' });
+    expect(hold2.id).not.toBe(hold.id);
+  });
+
+  it('skips flush() on read-only repo calls, fires onMutate on reorder, and resets initPromise on failure', async () => {
+    const { isMutatingRepoMethod } = await import('../../src/db/rpcTypes');
+    expect(isMutatingRepoMethod('categoryBudgets', 'reorder')).toBe(true);
+    expect(isMutatingRepoMethod('transactions', 'list')).toBe(false);
+
+    const flushSpy = vi.spyOn(engine, 'flush');
+    const client = createDirectDbClient(engine);
+    await client.init();
+    flushSpy.mockClear();
+
+    await client.transactions.list();
+    await client.accounts.list();
+    expect(flushSpy).not.toHaveBeenCalled();
+
+    const mutated: Array<readonly string[]> = [];
+    const unsub = client.onMutate((tables) => mutated.push(tables));
+    const b1 = await client.categoryBudgets.upsert({ primary_category: 'food', is_watchlisted: 1 });
+    await client.categoryBudgets.reorder([b1.id]);
+    expect(flushSpy).toHaveBeenCalled();
+    expect(mutated).toContainEqual(['category_budgets']);
+    unsub();
+
+    // Verify initPromise resets on failure so retry succeeds
+    const failEngine = new SqliteEngine({ storageMode: 'memory' });
+    const initSpy = vi.spyOn(failEngine, 'init').mockRejectedValueOnce(new Error('OPFS lock'));
+    const retryClient = createDirectDbClient(failEngine);
+    await expect(retryClient.init()).rejects.toThrow('OPFS lock');
+    initSpy.mockRestore();
+    await expect(retryClient.init()).resolves.toBe('memory');
+    await retryClient.close();
   });
 });

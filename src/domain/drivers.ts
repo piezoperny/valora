@@ -333,16 +333,21 @@ export function computeNetWorthDrivers(
       const h = activeHoldings[i];
       const pg = h.portfolio_group?.trim() || 'Core Portfolio';
       const prevPos = prevHoldMap?.get(h.id) ?? { shares: 0, unitPrice: 0 };
-      const currPos = currHoldMap?.get(h.id) ?? { shares: 0, unitPrice: 0 };
+      const rawCurrPos = currHoldMap?.get(h.id);
+      const currShares = rawCurrPos ? rawCurrPos.shares : 0;
+      const effectiveCurrPrice =
+        rawCurrPos && rawCurrPos.unitPrice > 0
+          ? rawCurrPos.unitPrice
+          : prevPos.unitPrice;
 
       // Grown_{h,t} = shares_{h,t-1} * (price_{h,t} - price_{h,t-1})
-      const holdingGrown = prevPos.shares * (currPos.unitPrice - prevPos.unitPrice);
+      const holdingGrown = prevPos.shares * (effectiveCurrPrice - prevPos.unitPrice);
       grownHoldings += holdingGrown;
       grownByPortfolioGroup[pg] = (grownByPortfolioGroup[pg] ?? 0) + holdingGrown;
 
       // Contribution_{h,t} = (shares_{h,t} - shares_{h,t-1}) * price_{h,t}
-      const deltaShares = currPos.shares - prevPos.shares;
-      const contrib = deltaShares * currPos.unitPrice;
+      const deltaShares = currShares - prevPos.shares;
+      const contrib = deltaShares * effectiveCurrPrice;
       totalContributions += contrib;
       contributionsByPortfolioGroup[pg] =
         (contributionsByPortfolioGroup[pg] ?? 0) + contrib;

@@ -409,4 +409,98 @@ describe('Workstream A: Drive Client, SyncOrchestrator & SetupBundle', () => {
     expect(onBeforeMutateLocalDb).toHaveBeenCalledTimes(1);
     orchestrator.destroy();
   });
+
+  it('distinguishes 403 rate-limit and 429/5xx transient errors from genuine 403 UNLINKED and 401 NEEDS_RECONNECT', async () => {
+    const dbClient = createMockDbClient({
+      last_synced_drive_file_id: 'file-rate',
+    });
+    vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+    vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue('tok-rate');
+    vi.spyOn(googleAuth, 'isTokenValid').mockReturnValue(true);
+
+    const metaSpy = vi.spyOn(driveClient, 'getFileMetadata');
+    const orchestrator = createSyncOrchestrator({ dbClient });
+    await orchestrator.init();
+
+    // 429 transient -> stays linked (SYNCED), logs ERROR
+    metaSpy.mockRejectedValueOnce(new driveClient.DriveHttpError(429, 'Too Many Requests'));
+    let state = await orchestrator.syncNow();
+    expect(state.status).toBe('SYNCED');
+    expect(state.error).toContain('Too Many Requests');
+    expect(state.syncLog.at(-1)?.action).toBe('ERROR');
+
+    // 403 rateLimitExceeded -> stays linked (SYNCED)
+    metaSpy.mockRejectedValueOnce(
+      new driveClient.DriveHttpError(403, 'User rate limit exceeded (rateLimitExceeded)'),
+    );
+    state = await orchestrator.syncNow();
+    expect(state.status).toBe('SYNCED');
+
+    // Genuine 403 permission loss -> UNLINKED
+    metaSpy.mockRejectedValueOnce(
+      new driveClient.DriveHttpError(403, 'Insufficient permissions for this file'),
+    );
+    state = await orchestrator.syncNow();
+    expect(state.status).toBe('UNLINKED');
+
+    orchestrator.destroy();
+  });
+
+  it('preserves local_dirty when a local mutation happens during pushLocalToDrive and revokes OAuth via fetch fallback', async () => {
+    const mutateListeners = new Set<() => void>();
+    const baseClient = createMockDbClient({
+      last_synced_drive_file_id: 'file-seq',
+      last_synced_revision_id: 'rev-1',
+      local_dirty: '1',
+    });
+    const dbClient = {
+      ...baseClient,
+      onMutate: (listener: () => void) => {
+        mutateListeners.add(listener);
+        return () => mutateListeners.delete(listener);
+      },
+    } as unknown as ValoraDbClient;
+
+    vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+    vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue('tok-seq');
+    vi.spyOn(googleAuth, 'isTokenValid').mockReturnValue(true);
+    vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+      id: 'file-seq',
+      name: 'valora.db',
+      headRevisionId: 'rev-1',
+    });
+    vi.spyOn(driveClient, 'uploadValoraDbAndCsvMirror').mockImplementation(async () => {
+      // Simulate user mutating local DB while upload is in flight
+      mutateListeners.forEach((fn) => fn());
+      return {
+        dbFile: { id: 'file-seq', name: 'valora.db', headRevisionId: 'rev-2' },
+        csvFile: null,
+      };
+    });
+
+    const orchestrator = createSyncOrchestrator({ dbClient, autoSync: false });
+    await orchestrator.init();
+    const state = await orchestrator.syncNow();
+    expect(state.pendingChanges).toBe(true);
+    expect(dbClient.syncMeta.setLocalDirty).toHaveBeenLastCalledWith(true);
+    orchestrator.destroy();
+
+    // Test revokeAccessToken fetch fallback
+    const storage = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, v),
+        removeItem: (k: string) => storage.delete(k),
+      },
+    });
+    const fetchMock = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    googleAuth.setStoredRefreshToken('tok-to-revoke');
+    await googleAuth.revokeAccessToken();
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://oauth2.googleapis.com/revoke?token=tok-to-revoke',
+      { method: 'POST' },
+    );
+  });
 });

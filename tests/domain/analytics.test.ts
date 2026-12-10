@@ -631,4 +631,46 @@ describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
     expect(fire.monthsLeft).not.toBeNull();
     expect(fire.monthsLeft!).toBeGreaterThan(0);
   });
+
+  it('includes archived accounts/holdings in buildNetWorthTimeline and compares onPaceVs12mAgo against expected trajectory', () => {
+    const snapshots = [
+      makeSnapshot('2025-01', { override_income: 3000, override_expenses: 2000 }),
+      makeSnapshot('2026-01', { override_income: 3000, override_expenses: 2000 }),
+    ];
+    const archivedAcc = {
+      id: 'a-arch',
+      name: 'Old Bank',
+      group_type: 'cash_liquidity' as const,
+      is_liability: 0,
+      country_code: 'IT',
+      currency: 'EUR',
+      metadata_json: '{}',
+      sort_order: 0,
+      is_archived: 1,
+      updated_at_ms: 1,
+      deleted_at_ms: null,
+    };
+    const timeline = buildNetWorthTimeline(snapshots, [], {
+      accounts: [archivedAcc],
+      holdings: [],
+      accountSnapshots: [
+        { id: '2025-01:a-arch', year_month: '2025-01', account_id: 'a-arch', balance: 5000, updated_at_ms: 1, deleted_at_ms: null },
+        { id: '2026-01:a-arch', year_month: '2026-01', account_id: 'a-arch', balance: 25000, updated_at_ms: 1, deleted_at_ms: null },
+      ],
+      holdingSnapshots: [],
+    });
+    expect(timeline[0].totalNetWorth).toBe(5000);
+    expect(timeline[1].totalNetWorth).toBe(25000);
+
+    // 12M delta = 20000 vs expected (12 * 1000 + return on 5000) ~ 12542 -> ahead
+    const fire = computeFireMetrics({
+      timeline,
+      monthlyTarget: 1400,
+      desiredWr: 0.03,
+      annualRealReturn: 0.05,
+      asOfYearMonth: '2026-01',
+    });
+    expect(fire.onPaceVs12mAgo.status).toBe('ahead');
+    expect(fire.onPaceVs12mAgo.expectedDelta12m).toBeCloseTo(12534.66, 1);
+  });
 });

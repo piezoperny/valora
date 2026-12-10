@@ -365,7 +365,7 @@ describe('Valora v3 Portfolio Engine (computeHoldingPositions, buildPortfolioPer
 });
 
 describe('Valora v3.1 M1 Portfolio Engine (getHoldingSharesAtMonth & Modified Dietz TWR)', () => {
-  it('getHoldingSharesAtMonth derives shares from cumulative trades when trades exist and cleans dust', () => {
+  it('getHoldingSharesAtMonth uses hybrid snapshot+trade continuity and cleans dust', () => {
     const trades: HoldingTrade[] = [
       makeTrade('t1', 'h1', '2026-02-05', 'buy', 0.1, 100),
       makeTrade('t2', 'h1', '2026-03-10', 'buy', 0.2, 110),
@@ -373,18 +373,63 @@ describe('Valora v3.1 M1 Portfolio Engine (getHoldingSharesAtMonth & Modified Di
       makeTrade('t4', 'h1', '2026-05-01', 'buy', 5, 125),
       { ...makeTrade('t5', 'h1', '2026-02-15', 'buy', 99, 100), deleted_at_ms: 5000 },
     ];
-    // Stale snapshots that disagree with trades should be ignored when trades exist
+    // Pre-trade snapshot (2026-01) is honored; post-trade snapshot (2026-03) is ignored
     const snapshots: HoldingSnapshot[] = [
-      makeHoldingSnapshot('h1', '2026-01', 999, 100),
+      makeHoldingSnapshot('h1', '2026-01', 10, 100),
       makeHoldingSnapshot('h1', '2026-03', 50, 110),
     ];
 
-    expect(getHoldingSharesAtMonth('h1', '2026-01', trades, snapshots)).toBe(0);
-    expect(getHoldingSharesAtMonth('h1', '2026-02', trades, snapshots)).toBeCloseTo(0.1, 8);
-    expect(getHoldingSharesAtMonth('h1', '2026-03', trades, snapshots)).toBeCloseTo(0.3, 8);
-    // 0.1 + 0.2 - 0.3 in IEEE-754 has 5.55e-17 dust -> cleaned to 0
-    expect(getHoldingSharesAtMonth('h1', '2026-04', trades, snapshots)).toBe(0);
-    expect(getHoldingSharesAtMonth('h1', '2026-05', trades, snapshots)).toBe(5);
+    expect(getHoldingSharesAtMonth('h1', '2026-01', trades, snapshots)).toBe(10);
+    expect(getHoldingSharesAtMonth('h1', '2026-02', trades, snapshots)).toBeCloseTo(10.1, 8);
+    expect(getHoldingSharesAtMonth('h1', '2026-03', trades, snapshots)).toBeCloseTo(10.3, 8);
+    expect(getHoldingSharesAtMonth('h1', '2026-04', trades, snapshots)).toBeCloseTo(10, 8);
+    expect(getHoldingSharesAtMonth('h1', '2026-05', trades, snapshots)).toBeCloseTo(15, 8);
+
+    // Without pre-trade snapshots, 0.1 + 0.2 - 0.3 IEEE-754 dust cleans to 0
+    expect(getHoldingSharesAtMonth('h1', '2026-04', trades, [])).toBe(0);
+    expect(getHoldingSharesAtMonth('h1', '2026-05', trades, [])).toBe(5);
+  });
+
+  it('computeHoldingPositions and computePortfolioBreakdown enforce activeAtYearMonth upper bounds and split trades', () => {
+    const h = makeHolding('h1', 'SWRD');
+    const card = makeAccount('c1', 'Visa', {
+      group_type: 'credit_card',
+      is_liability: 1,
+      metadata_json: JSON.stringify({ creditLimit: 2000 }),
+    });
+    const accSnaps: AccountSnapshot[] = [
+      makeAccountSnapshot('c1', '2026-01', 400),
+      makeAccountSnapshot('c1', '2026-03', 1200),
+    ];
+    const holdSnaps: HoldingSnapshot[] = [
+      makeHoldingSnapshot('h1', '2026-01', 10, 100),
+      makeHoldingSnapshot('h1', '2026-02', 10, 110),
+      makeHoldingSnapshot('h1', '2026-03', 20, 120),
+    ];
+    const trades: HoldingTrade[] = [
+      makeTrade('t1', 'h1', '2026-02-10', 'split', 10, 0), // 2:1 split (+10 shares, 0 cost)
+      makeTrade('t2', 'h1', '2026-03-10', 'buy', 5, 120),
+    ];
+
+    const posAtFeb = computeHoldingPositions({
+      holdings: [h],
+      holdingSnapshots: holdSnaps,
+      holdingTrades: trades,
+      activeAtYearMonth: '2026-02',
+    });
+    expect(posAtFeb).toHaveLength(1);
+    expect(posAtFeb[0].shares).toBe(20); // 10 pre-trade + 10 split; Mar buy ignored
+    expect(posAtFeb[0].unitPrice).toBe(110); // Mar price 120 ignored
+    expect(posAtFeb[0].netInvested).toBe(1000); // split adds 0 cost basis
+
+    const breakdownJan = computePortfolioBreakdown({
+      accounts: [card],
+      holdings: [h],
+      accountSnapshots: accSnaps,
+      holdingSnapshots: holdSnaps,
+      activeAtYearMonth: '2026-01',
+    });
+    expect(breakdownJan.creditUtilization.aggregateUtilizationPct).toBeCloseTo(20, 5); // 400 / 2000, not 1200 / 2000
   });
 
   it('getHoldingSharesAtMonth falls back to latest snapshot <= yearMonth when no non-deleted trades exist', () => {

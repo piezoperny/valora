@@ -151,5 +151,28 @@ describe('csvImporter', () => {
         ),
       ).toBeNull();
     });
+
+    it('parses ISO currency prefixes cleanly, does not match empty notes as duplicates, and strips neutralization on re-import', () => {
+      expect(parseCsvNumber('CHF 12.50')).toBe(12.5);
+      expect(parseCsvNumber('USD 1,200.50')).toBe(1200.5);
+      expect(parseCsvNumber('EUR 1.234,56')).toBe(1234.56);
+      expect(parseCsvNumber('EUR100')).toBe(100);
+      expect(parseCsvNumber('100EUR')).toBe(100);
+      expect(parseCsvNumber('USD1,250.50')).toBe(1250.5);
+      expect(parseCsvNumber('12.50CHF')).toBe(12.5);
+      expect(parseCsvNumber('EURO')).toBeNull();
+
+      // Two empty notes on same day/amount should NOT be flagged as strong note duplicate
+      const existingEmpty = [makeTx({ date: '2026-11-15', amount: -20, notes: '' })];
+      expect(
+        detectDuplicateTransaction({ date: '2026-11-15', amount: -20, notes: '' }, existingEmpty),
+      ).toBeNull();
+
+      // Re-importing neutralized formula cell strips leading '
+      const parsed = parseCsvRows("date,amount,primary_category,notes\n2026-11-20,-10,food,'=SUM(A1)");
+      const mapping = suggestColumnMapping(parsed.headers);
+      const mapped = mapCsvRowsToTransactions(parsed.rows, mapping, []);
+      expect(mapped[0].notes).toBe('=SUM(A1)');
+    });
   });
 });

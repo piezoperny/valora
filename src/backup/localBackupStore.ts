@@ -258,7 +258,9 @@ export function createOpfsBackupStore(): LocalBackupStore {
 export function canUseOpfsBackupStore(): boolean {
   return (
     typeof navigator !== 'undefined' &&
-    typeof navigator.storage?.getDirectory === 'function'
+    typeof navigator.storage?.getDirectory === 'function' &&
+    typeof FileSystemFileHandle !== 'undefined' &&
+    typeof FileSystemFileHandle.prototype?.createWritable === 'function'
   );
 }
 

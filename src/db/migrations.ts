@@ -31,7 +31,16 @@ export function detectSchemaVersion(db: Database, schemaName = 'main'): number {
   }
 
   if (tables.has('holding_trades')) {
-    return rawVersion >= 3 ? rawVersion : 3;
+    if (rawVersion >= 4) {
+      return rawVersion;
+    }
+    if (rawVersion === 3) {
+      return 3;
+    }
+    const hasV4Index = db.selectValue(
+      `SELECT 1 FROM "${safeSchema}".sqlite_master WHERE type = 'index' AND name = 'idx_categories_unique_active'`,
+    );
+    return hasV4Index ? 4 : 3;
   }
 
   if (tables.has('holdings') && tables.has('holding_snapshots') && tables.has('category_budgets')) {
@@ -311,6 +320,119 @@ export function migrateV2ToV3(db: Database, schemaName = 'main'): boolean {
     `);
 
     db.exec(`PRAGMA "${s}".user_version = 3;`);
+    db.exec('COMMIT;');
+    return true;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // ignore rollback errors
+    }
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
+/**
+ * Non-destructively migrates a v3 Valora SQLite database to Schema v4.
+ * Replaces table-level UNIQUE constraints on `categories`, `accounts`, and `holdings`
+ * with partial unique indexes (`WHERE deleted_at_ms IS NULL`) so soft-deleted
+ * names/symbols can be reused.
+ */
+export function migrateV3ToV4(db: Database, schemaName = 'main'): boolean {
+  const version = detectSchemaVersion(db, schemaName);
+  if (version < 3 || version >= 4) {
+    return false;
+  }
+
+  const s = schemaName.replace(/"/g, '""');
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    db.exec(`
+      CREATE TABLE "${s}".categories_v4 (
+          id TEXT PRIMARY KEY,
+          primary_name TEXT NOT NULL,
+          secondary_name TEXT NOT NULL,
+          type TEXT NOT NULL DEFAULT 'expense',
+          icon_key TEXT NOT NULL DEFAULT 'category',
+          color_hex TEXT NOT NULL DEFAULT '#9AA5B1',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          is_archived INTEGER NOT NULL DEFAULT 0,
+          updated_at_ms INTEGER NOT NULL,
+          deleted_at_ms INTEGER DEFAULT NULL
+      );
+      INSERT INTO "${s}".categories_v4 (
+          id, primary_name, secondary_name, type, icon_key, color_hex,
+          sort_order, is_archived, updated_at_ms, deleted_at_ms
+      )
+      SELECT
+          id, primary_name, secondary_name, type, icon_key, color_hex,
+          sort_order, is_archived, updated_at_ms, deleted_at_ms
+      FROM "${s}".categories;
+      DROP TABLE "${s}".categories;
+      ALTER TABLE "${s}".categories_v4 RENAME TO categories;
+      CREATE UNIQUE INDEX IF NOT EXISTS "${s}".idx_categories_unique_active
+          ON categories(primary_name, secondary_name) WHERE deleted_at_ms IS NULL;
+
+      CREATE TABLE "${s}".accounts_v4 (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          group_type TEXT NOT NULL DEFAULT 'cash_liquidity',
+          is_liability INTEGER NOT NULL DEFAULT 0,
+          country_code TEXT NOT NULL DEFAULT '',
+          currency TEXT NOT NULL DEFAULT 'EUR',
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          is_archived INTEGER NOT NULL DEFAULT 0,
+          updated_at_ms INTEGER NOT NULL,
+          deleted_at_ms INTEGER DEFAULT NULL
+      );
+      INSERT INTO "${s}".accounts_v4 (
+          id, name, group_type, is_liability, country_code, currency,
+          metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms
+      )
+      SELECT
+          id, name, group_type, is_liability, country_code, currency,
+          metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms
+      FROM "${s}".accounts;
+      DROP TABLE "${s}".accounts;
+      ALTER TABLE "${s}".accounts_v4 RENAME TO accounts;
+      CREATE UNIQUE INDEX IF NOT EXISTS "${s}".idx_accounts_unique_active
+          ON accounts(name) WHERE deleted_at_ms IS NULL;
+
+      CREATE TABLE "${s}".holdings_v4 (
+          id TEXT PRIMARY KEY,
+          symbol TEXT NOT NULL,
+          quote_ticker TEXT NOT NULL DEFAULT '',
+          exchange_label TEXT NOT NULL DEFAULT '',
+          name TEXT NOT NULL DEFAULT '',
+          asset_class TEXT NOT NULL DEFAULT 'etf',
+          portfolio_group TEXT NOT NULL DEFAULT 'Core Portfolio',
+          currency TEXT NOT NULL DEFAULT 'EUR',
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          is_archived INTEGER NOT NULL DEFAULT 0,
+          updated_at_ms INTEGER NOT NULL,
+          deleted_at_ms INTEGER DEFAULT NULL
+      );
+      INSERT INTO "${s}".holdings_v4 (
+          id, symbol, quote_ticker, exchange_label, name, asset_class, portfolio_group,
+          currency, metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms
+      )
+      SELECT
+          id, symbol, quote_ticker, exchange_label, name, asset_class, portfolio_group,
+          currency, metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms
+      FROM "${s}".holdings;
+      DROP TABLE "${s}".holdings;
+      ALTER TABLE "${s}".holdings_v4 RENAME TO holdings;
+      CREATE UNIQUE INDEX IF NOT EXISTS "${s}".idx_holdings_unique_active
+          ON holdings(symbol) WHERE deleted_at_ms IS NULL;
+    `);
+
+    db.exec(`PRAGMA "${s}".user_version = 4;`);
     db.exec('COMMIT;');
     return true;
   } catch (err) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AssetClass } from '../../types/models';
 import { BottomSheetOrModal } from '../ui';
 
@@ -44,6 +44,7 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
   existingPortfolioGroups = EMPTY_GROUPS,
   onSubmit,
 }) => {
+  const uid = useId();
   const [symbol, setSymbol] = useState('');
   const [quoteTicker, setQuoteTicker] = useState('');
   const [exchangeLabel, setExchangeLabel] = useState('');
@@ -66,8 +67,15 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
     return Array.from(set);
   }, [existingPortfolioGroups]);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setSymbol('');
     setQuoteTicker('');
     setExchangeLabel('');
@@ -126,9 +134,9 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-3.5">
         <div>
-          <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
+          <span className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
             Asset Class
-          </label>
+          </span>
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
             {ASSET_CLASS_OPTIONS.map((opt) => {
               const selected = assetClass === opt.value;
@@ -153,10 +161,14 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-symbol`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Symbol
             </label>
             <input
+              id={`${uid}-symbol`}
               type="text"
               autoFocus
               placeholder="e.g. VWCE, BTC, AAPL"
@@ -166,10 +178,14 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-quote-ticker`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Quote Ticker
             </label>
             <input
+              id={`${uid}-quote-ticker`}
               type="text"
               placeholder="e.g. VWCE.AS"
               value={quoteTicker}
@@ -181,10 +197,14 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-name`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Name
             </label>
             <input
+              id={`${uid}-name`}
               type="text"
               placeholder="Vanguard FTSE All-World"
               value={name}
@@ -193,10 +213,14 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-exchange`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Exchange Label
             </label>
             <input
+              id={`${uid}-exchange`}
               type="text"
               placeholder="e.g. BIT:VWCE"
               value={exchangeLabel}
@@ -209,7 +233,10 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="sm:col-span-2">
             <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+              <label
+                htmlFor={`${uid}-group`}
+                className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark"
+              >
                 Portfolio Group
               </label>
               <button
@@ -222,6 +249,7 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
             </div>
             {creatingGroup ? (
               <input
+                id={`${uid}-group`}
                 type="text"
                 placeholder="e.g. Retirement Portfolio"
                 value={newGroupName}
@@ -230,6 +258,7 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
               />
             ) : (
               <select
+                id={`${uid}-group`}
                 value={portfolioGroup}
                 onChange={(e) => setPortfolioGroup(e.target.value)}
                 className="w-full rounded-xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
@@ -244,10 +273,14 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-currency`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Currency
             </label>
             <input
+              id={`${uid}-currency`}
               type="text"
               maxLength={5}
               placeholder="EUR"
@@ -259,10 +292,14 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+          <label
+            htmlFor={`${uid}-notes`}
+            className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+          >
             Notes / Strategy (optional)
           </label>
           <input
+            id={`${uid}-notes`}
             type="text"
             placeholder="e.g. Long-term core allocation"
             value={notesMeta}

@@ -91,7 +91,11 @@ export function computePortfolioBreakdown({
     includeRetired,
   });
 
-  const creditUtilization = computeCreditUtilization(accounts, accountSnapshots);
+  const creditUtilization = computeCreditUtilization(
+    accounts,
+    accountSnapshots,
+    activeAtYearMonth,
+  );
 
   const totalEtfs = wealth.totalHoldings;
   const totalCash = wealth.totalLiquidity;
@@ -172,11 +176,106 @@ function cleanShareDust(shares: number): number {
   return Math.max(0, shares);
 }
 
+export interface EffectiveSharesPoint {
+  yearMonth: string;
+  shares: number;
+  snapshot: HoldingSnapshot | null;
+  trades: HoldingTrade[];
+  isTradeActive: boolean;
+}
+
+/**
+ * Computes the monthly effective share series for a single holding using hybrid continuity:
+ * - Before the holding's first logged trade month (`ym < firstTradeYm`), uses `holding_snapshots.shares`.
+ * - Starting at `firstTradeYm`, initializes from the last pre-trade snapshot's shares (if any, else 0)
+ *   and accumulates signed trade deltas (`buy`/`split` positive, `sell` negative) with dust clamping.
+ */
+export function computeEffectiveSharesSeries(
+  holdingId: string,
+  holdingTrades: readonly HoldingTrade[],
+  holdingSnapshots: readonly HoldingSnapshot[],
+  maxYearMonth?: string,
+): EffectiveSharesPoint[] {
+  const snaps = holdingSnapshots
+    .filter(
+      (s) =>
+        s.deleted_at_ms === null &&
+        s.holding_id === holdingId &&
+        (!maxYearMonth || s.year_month <= maxYearMonth),
+    )
+    .slice()
+    .sort((a, b) => a.year_month.localeCompare(b.year_month));
+
+  const trades = holdingTrades
+    .filter(
+      (t) =>
+        t.deleted_at_ms === null &&
+        t.holding_id === holdingId &&
+        (!maxYearMonth || t.date.slice(0, 7) <= maxYearMonth),
+    )
+    .slice()
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) || a.created_at_ms - b.created_at_ms,
+    );
+
+  const firstTradeYm = trades.length > 0 ? trades[0].date.slice(0, 7) : null;
+
+  const snapByMonth = new Map<string, HoldingSnapshot>();
+  for (const s of snaps) {
+    snapByMonth.set(s.year_month, s);
+  }
+
+  const tradesByMonth = new Map<string, HoldingTrade[]>();
+  for (const t of trades) {
+    const ym = t.date.slice(0, 7);
+    const list = tradesByMonth.get(ym) ?? [];
+    list.push(t);
+    tradesByMonth.set(ym, list);
+  }
+
+  const allMonths = Array.from(
+    new Set([...snapByMonth.keys(), ...tradesByMonth.keys()]),
+  ).sort((a, b) => a.localeCompare(b));
+
+  const series: EffectiveSharesPoint[] = [];
+  let runningShares = 0;
+
+  for (const ym of allMonths) {
+    const snap = snapByMonth.get(ym) ?? null;
+    const monthTrades = tradesByMonth.get(ym) ?? [];
+    const isTradeActive = firstTradeYm !== null && ym >= firstTradeYm;
+
+    if (!isTradeActive) {
+      if (snap) {
+        runningShares = cleanShareDust(snap.shares);
+      }
+    } else {
+      for (const t of monthTrades) {
+        if (t.type === 'buy' || t.type === 'split') {
+          runningShares += t.shares;
+        } else {
+          runningShares = Math.max(0, runningShares - t.shares);
+        }
+      }
+      runningShares = cleanShareDust(runningShares);
+    }
+
+    series.push({
+      yearMonth: ym,
+      shares: runningShares,
+      snapshot: snap,
+      trades: monthTrades,
+      isTradeActive,
+    });
+  }
+
+  return series;
+}
+
 /**
  * Single-source-of-truth share balance for a holding at `yearMonth` (`YYYY-MM`).
- * If the holding has any non-deleted trade in `holdingTrades`, shares are derived
- * strictly from cumulative trades up to `yearMonth`. Otherwise falls back to the
- * latest non-deleted snapshot at or before `yearMonth`.
+ * Uses hybrid continuity via `computeEffectiveSharesSeries`.
  */
 export function getHoldingSharesAtMonth(
   holdingId: string,
@@ -184,40 +283,14 @@ export function getHoldingSharesAtMonth(
   holdingTrades: readonly HoldingTrade[],
   holdingSnapshots: readonly HoldingSnapshot[],
 ): number {
-  const trades = holdingTrades
-    .filter((t) => t.deleted_at_ms === null && t.holding_id === holdingId)
-    .slice()
-    .sort(
-      (a, b) =>
-        a.date.localeCompare(b.date) || a.created_at_ms - b.created_at_ms,
-    );
-
-  if (trades.length > 0) {
-    let shares = 0;
-    for (const t of trades) {
-      if (t.date.slice(0, 7) <= yearMonth) {
-        if (t.type === 'buy') {
-          shares += t.shares;
-        } else {
-          shares = Math.max(0, shares - t.shares);
-        }
-      }
-    }
-    return cleanShareDust(shares);
-  }
-
-  const snaps = holdingSnapshots
-    .filter(
-      (s) =>
-        s.deleted_at_ms === null &&
-        s.holding_id === holdingId &&
-        s.year_month <= yearMonth,
-    )
-    .slice()
-    .sort((a, b) => a.year_month.localeCompare(b.year_month));
-
-  const latest = snaps.length > 0 ? snaps[snaps.length - 1] : null;
-  return cleanShareDust(latest ? latest.shares : 0);
+  const series = computeEffectiveSharesSeries(
+    holdingId,
+    holdingTrades,
+    holdingSnapshots,
+    yearMonth,
+  );
+  if (series.length === 0) return 0;
+  return series[series.length - 1].shares;
 }
 
 export interface ComputeHoldingPositionsInput {
@@ -273,20 +346,37 @@ export function computeHoldingPositions(
     const meta = parseHoldingMetadata(holding.metadata_json);
 
     const snaps = holdingSnapshots
-      .filter((s) => s.deleted_at_ms === null && s.holding_id === holding.id)
+      .filter(
+        (s) =>
+          s.deleted_at_ms === null &&
+          s.holding_id === holding.id &&
+          (!activeAtYearMonth || s.year_month <= activeAtYearMonth),
+      )
       .slice()
       .sort((a, b) => a.year_month.localeCompare(b.year_month));
 
     const trades = holdingTrades
-      .filter((t) => t.deleted_at_ms === null && t.holding_id === holding.id)
+      .filter(
+        (t) =>
+          t.deleted_at_ms === null &&
+          t.holding_id === holding.id &&
+          (!activeAtYearMonth || t.date.slice(0, 7) <= activeAtYearMonth),
+      )
       .slice()
       .sort(
         (a, b) =>
           a.date.localeCompare(b.date) || a.created_at_ms - b.created_at_ms,
       );
 
+    const series = computeEffectiveSharesSeries(
+      holding.id,
+      trades,
+      snaps,
+      activeAtYearMonth,
+    );
+
     const latestSnap = snaps.length > 0 ? snaps[snaps.length - 1] : null;
-    let shares = cleanShareDust(latestSnap ? latestSnap.shares : 0);
+    const shares = series.length > 0 ? series[series.length - 1].shares : 0;
     const fallbackPrice =
       meta.manualUnitPrice ?? meta.legacyLastUnitPrice ?? 0;
     const unitPrice =
@@ -306,63 +396,42 @@ export function computeHoldingPositions(
     ) {
       netInvested = shares * meta.initialAvgCost;
     } else {
-      const snapByMonth = new Map<string, HoldingSnapshot>();
-      for (const s of snaps) {
-        snapByMonth.set(s.year_month, s);
-      }
-
-      const tradesByMonth = new Map<string, HoldingTrade[]>();
-      for (const t of trades) {
-        const ym = t.date.slice(0, 7);
-        const list = tradesByMonth.get(ym) ?? [];
-        list.push(t);
-        tradesByMonth.set(ym, list);
-      }
-
-      const allMonths = Array.from(
-        new Set([...snapByMonth.keys(), ...tradesByMonth.keys()]),
-      ).sort((a, b) => a.localeCompare(b));
-
-      let runningShares = 0;
+      let prevShares = 0;
       let costBasis = 0;
-      let hasSeenTrade = false;
 
-      for (const ym of allMonths) {
-        const monthTrades = tradesByMonth.get(ym);
-        const snap = snapByMonth.get(ym);
-
-        if (monthTrades && monthTrades.length > 0) {
-          hasSeenTrade = true;
-          for (const t of monthTrades) {
-            if (t.type === 'buy') {
-              costBasis += t.shares * t.unit_price + t.fees;
-              runningShares += t.shares;
-            } else {
-              const avgCost = runningShares > 0 ? costBasis / runningShares : 0;
-              const soldShares = Math.min(t.shares, runningShares);
+      for (const pt of series) {
+        if (!pt.isTradeActive) {
+          if (pt.snapshot) {
+            const deltaShares = pt.shares - prevShares;
+            if (deltaShares > 0) {
+              const price =
+                pt.snapshot.unit_price > 0 ? pt.snapshot.unit_price : unitPrice;
+              costBasis += deltaShares * price;
+            } else if (deltaShares < 0) {
+              const avgCost = prevShares > 0 ? costBasis / prevShares : 0;
+              const soldShares = Math.min(Math.abs(deltaShares), prevShares);
               costBasis = Math.max(0, costBasis - soldShares * avgCost);
-              runningShares = cleanShareDust(Math.max(0, runningShares - t.shares));
             }
           }
-          runningShares = cleanShareDust(runningShares);
-        } else if (snap && !hasSeenTrade) {
-          const snapShares = cleanShareDust(snap.shares);
-          const deltaShares = snapShares - runningShares;
-          if (deltaShares > 0) {
-            const price = snap.unit_price > 0 ? snap.unit_price : unitPrice;
-            costBasis += deltaShares * price;
-          } else if (deltaShares < 0) {
-            const avgCost = runningShares > 0 ? costBasis / runningShares : 0;
-            const soldShares = Math.min(Math.abs(deltaShares), runningShares);
-            costBasis = Math.max(0, costBasis - soldShares * avgCost);
+        } else {
+          let running = prevShares;
+          for (const t of pt.trades) {
+            if (t.type === 'buy') {
+              costBasis += t.shares * t.unit_price + t.fees;
+              running += t.shares;
+            } else if (t.type === 'split') {
+              running += t.shares;
+            } else {
+              const avgCost = running > 0 ? costBasis / running : 0;
+              const soldShares = Math.min(t.shares, running);
+              costBasis = Math.max(0, costBasis - soldShares * avgCost);
+              running = cleanShareDust(Math.max(0, running - t.shares));
+            }
           }
-          runningShares = snapShares;
         }
+        prevShares = pt.shares;
       }
 
-      if (trades.length > 0) {
-        shares = cleanShareDust(runningShares);
-      }
       netInvested = costBasis;
     }
 
@@ -479,31 +548,14 @@ export function buildPortfolioPerformanceSeries(
 
   if (allPeriods.length === 0) return [];
 
-  // Index snapshots and trades by holdingId -> period
-  const snapMap = new Map<string, Map<string, HoldingSnapshot>>();
-  for (const s of activeSnaps) {
-    let m = snapMap.get(s.holding_id);
-    if (!m) {
-      m = new Map();
-      snapMap.set(s.holding_id, m);
-    }
-    m.set(s.year_month, s);
+  const effectiveSharesByHolding = new Map<string, Map<string, EffectiveSharesPoint>>();
+  for (const h of filteredHoldings) {
+    const series = computeEffectiveSharesSeries(h.id, activeTrades, activeSnaps);
+    effectiveSharesByHolding.set(
+      h.id,
+      new Map(series.map((pt) => [pt.yearMonth, pt])),
+    );
   }
-
-  const tradeMap = new Map<string, Map<string, HoldingTrade[]>>();
-  for (const t of activeTrades) {
-    const ym = t.date.slice(0, 7);
-    let m = tradeMap.get(t.holding_id);
-    if (!m) {
-      m = new Map();
-      tradeMap.set(t.holding_id, m);
-    }
-    const list = m.get(ym) ?? [];
-    list.push(t);
-    m.set(ym, list);
-  }
-
-  const hasTradesSet = new Set(activeTrades.map((t) => t.holding_id));
 
   // Track per-holding running state across all periods
   const runningShares = new Map<string, number>();
@@ -532,8 +584,9 @@ export function buildPortfolioPerformanceSeries(
     let periodTotalShares = 0;
 
     for (const h of filteredHoldings) {
-      const snap = snapMap.get(h.id)?.get(ym);
-      const monthTrades = tradeMap.get(h.id)?.get(ym);
+      const pt = effectiveSharesByHolding.get(h.id)?.get(ym);
+      const snap = pt?.snapshot ?? null;
+      const monthTrades = pt?.trades ?? [];
 
       let shares = runningShares.get(h.id) ?? 0;
       let basis = costBasis.get(h.id) ?? 0;
@@ -542,7 +595,7 @@ export function buildPortfolioPerformanceSeries(
       if (snap && snap.unit_price > 0) {
         price = snap.unit_price;
         lastPrice.set(h.id, price);
-      } else if (price <= 0 && monthTrades && monthTrades.length > 0) {
+      } else if (price <= 0 && monthTrades.length > 0) {
         const lastTradeWithPrice = [...monthTrades]
           .reverse()
           .find((t) => Number.isFinite(t.unit_price) && t.unit_price > 0);
@@ -552,38 +605,41 @@ export function buildPortfolioPerformanceSeries(
         }
       }
 
-      if (hasTradesSet.has(h.id)) {
-        if (monthTrades && monthTrades.length > 0) {
+      if (pt) {
+        if (pt.isTradeActive) {
+          let running = shares;
           for (const t of monthTrades) {
             if (t.type === 'buy') {
               const inflow = t.shares * t.unit_price + t.fees;
               basis += inflow;
-              shares += t.shares;
+              running += t.shares;
               periodNetFlow += inflow;
+            } else if (t.type === 'split') {
+              running += t.shares;
             } else {
-              const avgCost = shares > 0 ? basis / shares : 0;
-              const soldShares = Math.min(t.shares, shares);
+              const avgCost = running > 0 ? basis / running : 0;
+              const soldShares = Math.min(t.shares, running);
               basis = Math.max(0, basis - soldShares * avgCost);
-              shares = cleanShareDust(Math.max(0, shares - t.shares));
+              running = cleanShareDust(Math.max(0, running - t.shares));
               periodNetFlow -= t.shares * t.unit_price;
             }
           }
-          shares = cleanShareDust(shares);
+          shares = pt.shares;
+        } else if (snap) {
+          const snapShares = pt.shares;
+          const deltaShares = snapShares - shares;
+          if (deltaShares > 0) {
+            const flow = deltaShares * price;
+            basis += flow;
+            periodNetFlow += flow;
+          } else if (deltaShares < 0) {
+            const avgCost = shares > 0 ? basis / shares : 0;
+            const soldShares = Math.min(Math.abs(deltaShares), shares);
+            basis = Math.max(0, basis - soldShares * avgCost);
+            periodNetFlow -= Math.abs(deltaShares) * price;
+          }
+          shares = snapShares;
         }
-      } else if (snap) {
-        const snapShares = cleanShareDust(snap.shares);
-        const deltaShares = snapShares - shares;
-        if (deltaShares > 0) {
-          const flow = deltaShares * price;
-          basis += flow;
-          periodNetFlow += flow;
-        } else if (deltaShares < 0) {
-          const avgCost = shares > 0 ? basis / shares : 0;
-          const soldShares = Math.min(Math.abs(deltaShares), shares);
-          basis = Math.max(0, basis - soldShares * avgCost);
-          periodNetFlow -= Math.abs(deltaShares) * price;
-        }
-        shares = snapShares;
       }
 
       shares = cleanShareDust(shares);

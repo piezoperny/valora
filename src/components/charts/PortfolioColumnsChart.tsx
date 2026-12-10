@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { NetWorthTimelinePoint } from '../../domain/analytics';
 import { TabularAmount } from '../ui/TabularAmount';
 
@@ -13,7 +13,7 @@ export interface PortfolioColumnsChartProps {
   className?: string;
 }
 
-const CHART_WIDTH = 640;
+const DEFAULT_CHART_WIDTH = 640;
 const PAD_X = 16;
 const PAD_TOP = 18;
 const PAD_BOTTOM = 24;
@@ -31,6 +31,8 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
   const [range, setRange] = useState<PortfolioRange>('12M');
   const [mode, setMode] = useState<PortfolioColumnMode>('stacked');
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const [chartWidth, setChartWidth] = useState<number>(DEFAULT_CHART_WIDTH);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const visible = useMemo(() => {
     if (timeline.length === 0) return [];
@@ -38,6 +40,19 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
     if (range === '24M') return timeline.slice(-24);
     return timeline;
   }, [timeline, range]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 200) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [visible.length > 0]);
 
   const { maxVal, columns } = useMemo(() => {
     if (visible.length === 0) {
@@ -53,7 +68,7 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
     }
     if (max <= 0) max = 100;
 
-    const innerW = CHART_WIDTH - PAD_X * 2;
+    const innerW = chartWidth - PAD_X * 2;
     const innerH = height - PAD_TOP - PAD_BOTTOM;
     const slotW = innerW / visible.length;
 
@@ -99,7 +114,7 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
     });
 
     return { maxVal: max, columns: mapped };
-  }, [visible, mode, height]);
+  }, [visible, mode, height, chartWidth]);
 
   const activePoint =
     activeIdx !== null && columns[activeIdx]
@@ -173,7 +188,7 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
                   className={[
                     'rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors cursor-pointer',
                     isSelected
-                      ? 'bg-sage-mint/18 text-[#1F5C42] dark:bg-sage-mint/25 dark:text-[#66C298]'
+                      ? 'bg-sage-mint/18 text-[#1F5C42] dark:bg-sage-mint/25 dark:text-[#4EB889]'
                       : 'text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
                   ].join(' ')}
                 >
@@ -219,7 +234,7 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
                 ETFs
               </span>
               {privacyMask ? (
-                <span className="font-semibold text-[#1F5C42] dark:text-[#66C298]">
+                <span className="font-semibold text-[#1F5C42] dark:text-[#4EB889]">
                   ••••
                 </span>
               ) : (
@@ -227,7 +242,7 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
                   amount={activePoint.totalStocks}
                   currency={currency}
                   decimals={0}
-                  className="font-semibold text-[#1F5C42] dark:text-[#66C298]"
+                  className="font-semibold text-[#1F5C42] dark:text-[#4EB889]"
                 />
               )}
               <span className="text-ink-muted-light dark:text-ink-muted-dark">
@@ -269,12 +284,13 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
           No snapshot data yet
         </div>
       ) : (
-        <div className="relative w-full">
+        <div ref={containerRef} className="relative w-full">
           <svg
-            viewBox={`0 0 ${CHART_WIDTH} ${height}`}
+            viewBox={`0 0 ${chartWidth} ${height}`}
             className="w-full overflow-visible"
             style={{ height }}
             onMouseLeave={() => setActiveIdx(null)}
+            onPointerCancel={() => setActiveIdx(null)}
             role="img"
             aria-label="Monthly Cash vs ETFs portfolio chart"
           >
@@ -282,7 +298,7 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
             <line
               x1={PAD_X}
               y1={height - PAD_BOTTOM}
-              x2={CHART_WIDTH - PAD_X}
+              x2={chartWidth - PAD_X}
               y2={height - PAD_BOTTOM}
               stroke="currentColor"
               strokeOpacity={0.1}
@@ -342,25 +358,29 @@ export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
                   ) : (
                     <>
                       {/* ETFs column */}
-                      <rect
-                        x={col.groupedEtfX}
-                        y={col.groupedEtfY}
-                        width={col.groupedBarW}
-                        height={Math.max(1, col.etfH)}
-                        rx={4}
-                        fill={ETF_COLOR}
-                        fillOpacity={isDimmed ? 0.45 : 0.92}
-                      />
+                      {col.etfH > 0 ? (
+                        <rect
+                          x={col.groupedEtfX}
+                          y={col.groupedEtfY}
+                          width={col.groupedBarW}
+                          height={Math.max(1, col.etfH)}
+                          rx={4}
+                          fill={ETF_COLOR}
+                          fillOpacity={isDimmed ? 0.45 : 0.92}
+                        />
+                      ) : null}
                       {/* Cash column */}
-                      <rect
-                        x={col.groupedCashX}
-                        y={col.groupedCashY}
-                        width={col.groupedBarW}
-                        height={Math.max(1, col.cashH)}
-                        rx={4}
-                        fill={CASH_COLOR}
-                        fillOpacity={isDimmed ? 0.45 : 0.9}
-                      />
+                      {col.cashH > 0 ? (
+                        <rect
+                          x={col.groupedCashX}
+                          y={col.groupedCashY}
+                          width={col.groupedBarW}
+                          height={Math.max(1, col.cashH)}
+                          rx={4}
+                          fill={CASH_COLOR}
+                          fillOpacity={isDimmed ? 0.45 : 0.9}
+                        />
+                      ) : null}
                     </>
                   )}
 

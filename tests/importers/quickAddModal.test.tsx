@@ -189,4 +189,61 @@ describe('QuickAddTransactionModal', () => {
     expect(onSubmit.mock.calls[0][0].id).toBeUndefined();
     expect(onSubmit.mock.calls[0][0].amount).toBe(-45.5);
   });
+
+  it('preserves archived category_id, primary_category, and secondary_category when editing and submitting', () => {
+    const onSubmit = vi.fn();
+    const categoriesWithArchived: Category[] = [
+      ...CATEGORIES,
+      {
+        id: 'cat-arch',
+        primary_name: 'Legacy',
+        secondary_name: 'OldSub',
+        type: 'expense',
+        icon_key: 'archive',
+        color_hex: '#64748b',
+        sort_order: 99,
+        is_archived: 1,
+        updated_at_ms: 1000,
+        deleted_at_ms: null,
+      },
+    ];
+
+    render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={categoriesWithArchived}
+        mode="edit"
+        initialTransaction={{
+          id: 'tx-arch-1',
+          date: '2026-01-10',
+          type: 'withdrawal',
+          amount: -25,
+          category_id: 'cat-arch',
+          primary_category: 'Legacy',
+          secondary_category: 'OldSub',
+          notes: 'Archived category tx',
+          parent_tx_id: null,
+          refund_of_tx_id: null,
+          exclude_from_stats: 0,
+          created_at_ms: 1000,
+          updated_at_ms: 1000,
+          deleted_at_ms: null,
+        }}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByText('Edit Transaction')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      id: 'tx-arch-1',
+      category_id: 'cat-arch',
+      primary_category: 'Legacy',
+      secondary_category: 'OldSub',
+      amount: -25,
+    });
+  });
 });

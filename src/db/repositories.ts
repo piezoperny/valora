@@ -544,6 +544,10 @@ export class TransactionsRepo {
       );
       changes = res.changes;
       if (changes > 0) {
+        this.engine.execute(
+          `UPDATE transactions SET deleted_at_ms = ?, updated_at_ms = ? WHERE parent_tx_id = ? AND deleted_at_ms IS NULL`,
+          [now, now, id],
+        );
         markLocalDirty(this.engine);
       }
     });
@@ -554,12 +558,24 @@ export class TransactionsRepo {
     const now = Date.now();
     let changes = 0;
     this.engine.transaction(() => {
+      const parent = this.engine.queryOne<{ deleted_at_ms: number | null }>(
+        `SELECT deleted_at_ms FROM transactions WHERE id = ?`,
+        [id],
+      );
+      if (!parent || parent.deleted_at_ms === null) {
+        return;
+      }
+      const prevDeletedAt = parent.deleted_at_ms;
       const res = this.engine.execute(
         `UPDATE transactions SET deleted_at_ms = NULL, updated_at_ms = ? WHERE id = ? AND deleted_at_ms IS NOT NULL`,
         [now, id],
       );
       changes = res.changes;
       if (changes > 0) {
+        this.engine.execute(
+          `UPDATE transactions SET deleted_at_ms = NULL, updated_at_ms = ? WHERE parent_tx_id = ? AND deleted_at_ms = ?`,
+          [now, id, prevDeletedAt],
+        );
         markLocalDirty(this.engine);
       }
     });
@@ -666,6 +682,14 @@ export class AccountsRepo {
       patch.group_type !== undefined
         ? assertAccountGroupType(patch.group_type)
         : existing.group_type;
+    const isLiability =
+      patch.is_liability !== undefined
+        ? patch.is_liability
+        : patch.group_type !== undefined
+          ? LIABILITY_GROUP_TYPES.has(groupType)
+            ? 1
+            : 0
+          : existing.is_liability;
     const now = Date.now();
     this.engine.transaction(() => {
       this.engine.execute(
@@ -676,7 +700,7 @@ export class AccountsRepo {
         [
           patch.name ?? existing.name,
           groupType,
-          patch.is_liability ?? existing.is_liability,
+          isLiability,
           patch.country_code ?? existing.country_code,
           patch.currency ?? existing.currency,
           patch.metadata_json ?? existing.metadata_json,
@@ -907,15 +931,18 @@ export class SnapshotsRepo {
 
   upsertMonthly(input: UpsertMonthlySnapshotInput): MonthlySnapshot {
     const now = Date.now();
+    const hasOverrideIncome = input.override_income !== undefined ? 1 : 0;
+    const hasOverrideExpenses = input.override_expenses !== undefined ? 1 : 0;
+    const hasNotes = input.notes !== undefined ? 1 : 0;
     this.engine.transaction(() => {
       this.engine.execute(
         `INSERT INTO monthly_snapshots
           (id, year_month, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
          VALUES (?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(year_month) DO UPDATE SET
-           override_income = COALESCE(excluded.override_income, monthly_snapshots.override_income),
-           override_expenses = COALESCE(excluded.override_expenses, monthly_snapshots.override_expenses),
-           notes = COALESCE(excluded.notes, monthly_snapshots.notes),
+           override_income = CASE WHEN ? = 1 THEN excluded.override_income ELSE monthly_snapshots.override_income END,
+           override_expenses = CASE WHEN ? = 1 THEN excluded.override_expenses ELSE monthly_snapshots.override_expenses END,
+           notes = CASE WHEN ? = 1 THEN excluded.notes ELSE monthly_snapshots.notes END,
            deleted_at_ms = NULL,
            updated_at_ms = excluded.updated_at_ms`,
         [
@@ -925,6 +952,9 @@ export class SnapshotsRepo {
           input.override_expenses ?? null,
           input.notes ?? '',
           now,
+          hasOverrideIncome,
+          hasOverrideExpenses,
+          hasNotes,
         ],
       );
       markLocalDirty(this.engine);

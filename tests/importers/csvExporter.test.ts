@@ -69,4 +69,44 @@ describe('csvExporter', () => {
       'Category,2026-10,2026-11\r\n\'=Evil,-120.5,0\r\nFood,,45.25\r\n',
     );
   });
+
+  it('omits split_parent rows so CSV round-trips do not double-count split transactions', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'parent-1',
+        date: '2026-11-30',
+        type: 'split_parent',
+        amount: -100,
+        category_id: null,
+        primary_category: 'food',
+        secondary_category: 'groceries',
+        notes: 'Parent',
+        parent_tx_id: null,
+        refund_of_tx_id: null,
+        exclude_from_stats: 0,
+        created_at_ms: 1000,
+        updated_at_ms: 1000,
+        deleted_at_ms: null,
+      },
+      {
+        id: 'child-1',
+        date: '2026-11-30',
+        type: 'withdrawal',
+        amount: -100,
+        category_id: null,
+        primary_category: 'food',
+        secondary_category: 'groceries',
+        notes: 'Child',
+        parent_tx_id: 'parent-1',
+        refund_of_tx_id: null,
+        exclude_from_stats: 0,
+        created_at_ms: 1000,
+        updated_at_ms: 1000,
+        deleted_at_ms: null,
+      },
+    ];
+    const csv = exportTransactionsToCsv(txs);
+    expect(csv).not.toContain('split_parent');
+    expect(csv).toContain('child-1');
+  });
 });

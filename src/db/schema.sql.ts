@@ -1,6 +1,6 @@
 import { DEFAULT_FINANCIAL_SETTINGS, type CategoryType } from '../types/models';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const V1_REQUIRED_TABLES = [
   '_sync_meta',
@@ -44,12 +44,12 @@ export const REQUIRED_TABLES = [
 export type RequiredTableName = (typeof REQUIRED_TABLES)[number];
 
 /**
- * Canonical SQLite DDL for Valora (`valora.db`, schema_version = 3).
- * Matches `valora_v3_hydrogen_plan.md` §2.1 1:1.
+ * Canonical SQLite DDL for Valora (`valora.db`, schema_version = 4).
+ * Matches `valora_v4_hydrogen_plan.md` §1.1.
  */
 export const SCHEMA_DDL = `
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 
 -- 1. Sync & Database Metadata (local state; not row-merged)
 CREATE TABLE IF NOT EXISTS _sync_meta (
@@ -68,9 +68,10 @@ CREATE TABLE IF NOT EXISTS categories (
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_archived INTEGER NOT NULL DEFAULT 0,
     updated_at_ms INTEGER NOT NULL,
-    deleted_at_ms INTEGER DEFAULT NULL,
-    UNIQUE(primary_name, secondary_name)
+    deleted_at_ms INTEGER DEFAULT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_unique_active
+    ON categories(primary_name, secondary_name) WHERE deleted_at_ms IS NULL;
 
 -- 3. Category Watchlist & Monthly Budgets
 CREATE TABLE IF NOT EXISTS category_budgets (
@@ -108,7 +109,7 @@ CREATE INDEX IF NOT EXISTS idx_tx_refund ON transactions(refund_of_tx_id) WHERE 
 -- 5. Balance-Tracked Wealth & Liability Items
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
     group_type TEXT NOT NULL DEFAULT 'cash_liquidity',
     is_liability INTEGER NOT NULL DEFAULT 0,
     country_code TEXT NOT NULL DEFAULT '',
@@ -119,11 +120,13 @@ CREATE TABLE IF NOT EXISTS accounts (
     updated_at_ms INTEGER NOT NULL,
     deleted_at_ms INTEGER DEFAULT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_unique_active
+    ON accounts(name) WHERE deleted_at_ms IS NULL;
 
 -- 6. Unit-Tracked Investment Holdings (ETFs, Stocks, Crypto, Commodities, Funds)
 CREATE TABLE IF NOT EXISTS holdings (
     id TEXT PRIMARY KEY,
-    symbol TEXT NOT NULL UNIQUE,
+    symbol TEXT NOT NULL,
     quote_ticker TEXT NOT NULL DEFAULT '',
     exchange_label TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL DEFAULT '',
@@ -136,6 +139,8 @@ CREATE TABLE IF NOT EXISTS holdings (
     updated_at_ms INTEGER NOT NULL,
     deleted_at_ms INTEGER DEFAULT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_unique_active
+    ON holdings(symbol) WHERE deleted_at_ms IS NULL;
 
 -- 7. Monthly Snapshot Metadata & Cashflow Overrides (pure raw facts only)
 CREATE TABLE IF NOT EXISTS monthly_snapshots (

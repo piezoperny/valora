@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   LIABILITY_GROUP_TYPES,
   type AccountGroupType,
@@ -44,6 +44,7 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   defaultCurrency = 'EUR',
   onSubmit,
 }) => {
+  const uid = useId();
   const [name, setName] = useState('');
   const [groupType, setGroupType] = useState<AccountGroupType>('cash_liquidity');
   const [countryCode, setCountryCode] = useState('');
@@ -59,8 +60,15 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setName('');
     setGroupType('cash_liquidity');
     setCountryCode('');
@@ -137,10 +145,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+          <label
+            htmlFor={`${uid}-name`}
+            className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+          >
             Name
           </label>
           <input
+            id={`${uid}-name`}
             type="text"
             autoFocus
             placeholder={
@@ -158,9 +170,9 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
 
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+            <span className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
               Type
-            </label>
+            </span>
             <PillBadge variant={isLiability ? 'coral' : 'mint'}>
               {isLiability ? 'Liability (subtracted from Net Worth)' : 'Asset'}
             </PillBadge>
@@ -192,10 +204,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-country`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Country Code
             </label>
             <input
+              id={`${uid}-country`}
               type="text"
               maxLength={4}
               placeholder="ES, IT, DE"
@@ -205,10 +221,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+            <label
+              htmlFor={`${uid}-currency`}
+              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+            >
               Currency
             </label>
             <input
+              id={`${uid}-currency`}
               type="text"
               maxLength={5}
               placeholder="EUR"
@@ -223,10 +243,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
         {groupType === 'credit_card' && (
           <div className="grid grid-cols-2 gap-3 rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 p-3">
             <div>
-              <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+              <label
+                htmlFor={`${uid}-credit-limit`}
+                className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+              >
                 Credit Limit (optional)
               </label>
               <input
+                id={`${uid}-credit-limit`}
                 type="number"
                 step="any"
                 min="0"
@@ -237,10 +261,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+              <label
+                htmlFor={`${uid}-cc-apr`}
+                className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+              >
                 APR % (optional)
               </label>
               <input
+                id={`${uid}-cc-apr`}
                 type="number"
                 step="any"
                 min="0"
@@ -256,10 +284,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
         {groupType === 'loan' && (
           <div className="grid grid-cols-2 gap-3 rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 p-3">
             <div>
-              <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+              <label
+                htmlFor={`${uid}-loan-apr`}
+                className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+              >
                 APR % (optional)
               </label>
               <input
+                id={`${uid}-loan-apr`}
                 type="number"
                 step="any"
                 min="0"
@@ -270,10 +302,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+              <label
+                htmlFor={`${uid}-payoff-date`}
+                className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+              >
                 Payoff Date (optional)
               </label>
               <input
+                id={`${uid}-payoff-date`}
                 type="date"
                 value={payoffDate}
                 onChange={(e) => setPayoffDate(e.target.value)}
@@ -286,10 +322,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
         {isAssetGroup && (
           <div className="grid grid-cols-2 gap-3 rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 p-3">
             <div>
-              <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+              <label
+                htmlFor={`${uid}-purchase-price`}
+                className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+              >
                 Purchase Price (optional)
               </label>
               <input
+                id={`${uid}-purchase-price`}
                 type="number"
                 step="any"
                 min="0"
@@ -300,10 +340,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1">
+              <label
+                htmlFor={`${uid}-depreciation`}
+                className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+              >
                 Annual Depreciation % (optional)
               </label>
               <input
+                id={`${uid}-depreciation`}
                 type="number"
                 step="any"
                 min="0"

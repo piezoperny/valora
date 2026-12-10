@@ -123,13 +123,16 @@ export function computeSpendingPace(
     trailingCumArrays.push(cum);
   }
 
+  const populatedMonthCount = trailingCumArrays.filter((arr) => arr[31] > 0).length;
+  const divisor = Math.max(1, populatedMonthCount);
+
   const curve: SpendingPaceDayPoint[] = [];
   for (let d = 1; d <= 31; d++) {
     const avgCum =
       (trailingCumArrays[0][d] +
         trailingCumArrays[1][d] +
         trailingCumArrays[2][d]) /
-      3;
+      divisor;
     curve.push({
       day: d,
       currentCumulative: d <= asOfDay ? currentCum[d] : null,

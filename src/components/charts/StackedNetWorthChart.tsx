@@ -178,7 +178,10 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
             <button
               key={r}
               type="button"
-              onClick={() => setRange(r)}
+              onClick={() => {
+                setRange(r);
+                setHoverIdx(null);
+              }}
               className={[
                 'px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer',
                 range === r
@@ -225,7 +228,7 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
                   }
                   currency={currency}
                   decimals={0}
-                  className="font-medium text-sage-mint"
+                  className="font-medium text-sage-mint dark:text-[#4EB889]"
                 />
               )}
             </span>
@@ -251,7 +254,10 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
       <svg
         viewBox={`0 0 ${CHART_W} ${height}`}
         className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label="Stacked net worth composition chart"
         onMouseLeave={() => setHoverIdx(null)}
+        onPointerCancel={() => setHoverIdx(null)}
       >
         <line
           x1={PAD_X}
@@ -265,12 +271,18 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
         {geometry.cols.map((col, i) => {
           const isActive = hoverIdx === i;
           const barX = col.centerX - geometry.barW / 2;
-          const showLabel = i % labelStep === 0 || i === normalizedSeries.length - 1;
+          const showLabel =
+            i === normalizedSeries.length - 1 ||
+            (i % labelStep === 0 &&
+              (labelStep === 1 ||
+                normalizedSeries.length - 1 - i > labelStep / 2));
           return (
             <g
               key={normalizedSeries[i].yearMonth}
               opacity={hoverIdx === null || isActive ? 1 : 0.45}
               onMouseEnter={() => setHoverIdx(i)}
+              onClick={() => setHoverIdx(hoverIdx === i ? null : i)}
+              className="cursor-pointer"
             >
               {col.posRects.map((rect, rIdx) => (
                 <rect
@@ -279,7 +291,7 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
                   y={rect.y}
                   width={geometry.barW}
                   height={rect.h}
-                  rx={1.5}
+                  rx={rIdx === col.posRects.length - 1 ? 2 : 0}
                   fill={rect.color}
                 />
               ))}
@@ -289,7 +301,7 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
                   y={col.liabRect.y}
                   width={geometry.barW}
                   height={col.liabRect.h}
-                  rx={1.5}
+                  rx={2}
                   fill="#E57373"
                 />
               )}

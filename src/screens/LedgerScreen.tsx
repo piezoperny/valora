@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -170,6 +170,9 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   // Dropdowns & Drawers
   const [catDropdownOpen, setCatDropdownOpen] = useState(false);
   const [viewsDropdownOpen, setViewsDropdownOpen] = useState(false);
+  const catDropdownRef = useRef<HTMLDivElement>(null);
+  const viewsDropdownRef = useRef<HTMLDivElement>(null);
+  const bulkCatPickerRef = useRef<HTMLDivElement>(null);
   const [savedViews, setSavedViews] = useState<SavedLedgerView[]>(() =>
     parseSavedViews(settings?.ledger_saved_views_json),
   );
@@ -196,9 +199,41 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkCatPickerOpen, setBulkCatPickerOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [trashBusyId, setTrashBusyId] = useState<string | null>(null);
+  const [trashError, setTrashError] = useState<string | null>(null);
   const [confirmHardDeleteId, setConfirmHardDeleteId] = useState<string | null>(
     null,
   );
+
+  useEffect(() => {
+    if (!catDropdownOpen && !viewsDropdownOpen && !bulkCatPickerOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (catDropdownOpen && catDropdownRef.current && !catDropdownRef.current.contains(target)) {
+        setCatDropdownOpen(false);
+      }
+      if (viewsDropdownOpen && viewsDropdownRef.current && !viewsDropdownRef.current.contains(target)) {
+        setViewsDropdownOpen(false);
+      }
+      if (bulkCatPickerOpen && bulkCatPickerRef.current && !bulkCatPickerRef.current.contains(target)) {
+        setBulkCatPickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCatDropdownOpen(false);
+        setViewsDropdownOpen(false);
+        setBulkCatPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [catDropdownOpen, viewsDropdownOpen, bulkCatPickerOpen]);
 
   const activeTxs = useMemo(
     () =>
@@ -502,6 +537,13 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        csvImportOpen ||
+        trashOpen ||
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const isEditable =
@@ -517,15 +559,15 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
       } else if (
         (e.ctrlKey || e.metaKey) &&
         e.key.toLowerCase() === 'a' &&
-        displayedTxs.length > 0
+        filtered.length > 0
       ) {
         e.preventDefault();
-        setSelectedIds(new Set(displayedTxs.map((t) => t.id)));
+        setSelectedIds(new Set(filtered.map((t) => t.id)));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedIds.size, displayedTxs]);
+  }, [selectedIds.size, filtered, csvImportOpen, trashOpen]);
 
   const groupedDisplayedTxs = useMemo(() => {
     const displayedIdSet = new Set(displayedTxs.map((t) => t.id));
@@ -560,6 +602,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const handleBulkCategoryApply = async (cat: Category) => {
     if (!onBulkUpdateCategory || selectedIds.size === 0) return;
     setBulkBusy(true);
+    setBulkError(null);
     try {
       await onBulkUpdateCategory(Array.from(selectedIds), {
         category_id: cat.id,
@@ -568,6 +611,10 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
       });
       setBulkCatPickerOpen(false);
       setSelectedIds(new Set());
+    } catch (err) {
+      setBulkError(
+        err instanceof Error ? err.message : 'Failed to update category.',
+      );
     } finally {
       setBulkBusy(false);
     }
@@ -576,11 +623,16 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const handleBulkExcludeToggle = async () => {
     if (!onBulkToggleExclude || selectedIds.size === 0) return;
     setBulkBusy(true);
+    setBulkError(null);
     try {
       const selectedTxs = activeTxs.filter((t) => selectedIds.has(t.id));
       const allExcluded = selectedTxs.every((t) => t.exclude_from_stats === 1);
       await onBulkToggleExclude(Array.from(selectedIds), !allExcluded);
       setSelectedIds(new Set());
+    } catch (err) {
+      setBulkError(
+        err instanceof Error ? err.message : 'Failed to toggle exclude state.',
+      );
     } finally {
       setBulkBusy(false);
     }
@@ -589,6 +641,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const handleBulkTrash = async () => {
     if (selectedIds.size === 0) return;
     setBulkBusy(true);
+    setBulkError(null);
     try {
       const ids = Array.from(selectedIds);
       if (onBulkMoveToTrash) {
@@ -599,6 +652,10 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
         }
       }
       setSelectedIds(new Set());
+    } catch (err) {
+      setBulkError(
+        err instanceof Error ? err.message : 'Failed to move transactions to trash.',
+      );
     } finally {
       setBulkBusy(false);
     }
@@ -733,7 +790,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
         </div>
 
         {/* Summary KPIs (routed through normalizeLedger) */}
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
             <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
               Income
@@ -879,14 +936,14 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           </select>
 
           {/* Custom From - To Date Range */}
-          <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]">
+          <div className="inline-flex flex-wrap items-center gap-1.5 max-w-full rounded-2xl sm:rounded-full px-3 py-1.5 sm:py-1 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]">
             <span className="text-ink-muted-light dark:text-ink-muted-dark">From</span>
             <input
               type="date"
               aria-label="From date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className="bg-transparent text-xs tabular-nums focus:outline-none"
+              className="min-w-0 bg-transparent text-xs tabular-nums focus:outline-none"
             />
             <span className="text-ink-muted-light dark:text-ink-muted-dark">To</span>
             <input
@@ -894,14 +951,15 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
               aria-label="To date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className="bg-transparent text-xs tabular-nums focus:outline-none"
+              className="min-w-0 bg-transparent text-xs tabular-nums focus:outline-none"
             />
           </div>
 
           {/* Category Multi-Select */}
-          <div className="relative">
+          <div className="relative" ref={catDropdownRef}>
             <button
               type="button"
+              aria-expanded={catDropdownOpen}
               onClick={() => {
                 setCatDropdownOpen((v) => !v);
                 setViewsDropdownOpen(false);
@@ -958,9 +1016,10 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           </div>
 
           {/* Saved Views Dropdown */}
-          <div className="relative">
+          <div className="relative" ref={viewsDropdownRef}>
             <button
               type="button"
+              aria-expanded={viewsDropdownOpen}
               onClick={() => {
                 setViewsDropdownOpen((v) => !v);
                 setCatDropdownOpen(false);
@@ -1273,10 +1332,29 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                     return (
                       <div
                         key={tx.id}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`Edit transaction ${tx.notes || tx.primary_category}`}
                         onClick={(e) => handleRowSelect(tx, e, 'row')}
                         onDoubleClick={() => onEditTransaction(tx)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            onEditTransaction(tx);
+                          } else if (e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(tx.id)) next.delete(tx.id);
+                              else next.add(tx.id);
+                              return next;
+                            });
+                            setSelectionAnchorId(tx.id);
+                          }
+                        }}
                         className={[
-                          'px-4 py-3 flex items-center justify-between gap-3 hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer select-none',
+                          'px-4 py-3 flex items-center justify-between gap-3 hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sage-mint/60',
                           isSelected ? 'bg-sage-mint/[0.08]' : '',
                           tx.exclude_from_stats === 1 ? 'opacity-75' : '',
                         ].join(' ')}
@@ -1411,13 +1489,18 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             {selectedIds.size} selected
           </span>
 
+          {bulkError && (
+            <span className="text-[11px] text-coral font-medium">{bulkError}</span>
+          )}
+
           {onBulkUpdateCategory && (
-            <div className="relative">
+            <div className="relative" ref={bulkCatPickerRef}>
               <button
                 type="button"
                 disabled={bulkBusy}
+                aria-expanded={bulkCatPickerOpen}
                 onClick={() => setBulkCatPickerOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Tags className="w-3.5 h-3.5" />
                 <span>Change Category</span>
@@ -1429,8 +1512,9 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() => handleBulkCategoryApply(cat)}
-                      className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark text-xs flex items-center justify-between gap-2 cursor-pointer"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkCategoryApply(cat)}
+                      className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark text-xs flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50"
                     >
                       <span className="truncate font-medium">
                         {cat.primary_name}
@@ -1448,8 +1532,8 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             <button
               type="button"
               disabled={bulkBusy}
-              onClick={handleBulkExcludeToggle}
-              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 transition-colors cursor-pointer"
+              onClick={() => void handleBulkExcludeToggle()}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 transition-colors cursor-pointer disabled:opacity-50"
             >
               <EyeOff className="w-3.5 h-3.5" />
               <span>Toggle Exclude</span>
@@ -1459,11 +1543,11 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           <button
             type="button"
             disabled={bulkBusy}
-            onClick={handleBulkTrash}
-            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-coral text-white hover:opacity-90 transition-opacity cursor-pointer"
+            onClick={() => void handleBulkTrash()}
+            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium bg-coral text-white hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>Move to Trash</span>
+            <span>{bulkBusy ? 'Working…' : 'Move to Trash'}</span>
           </button>
 
           <button
@@ -1471,6 +1555,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             onClick={() => {
               setSelectedIds(new Set());
               setBulkCatPickerOpen(false);
+              setBulkError(null);
             }}
             aria-label="Clear selection"
             className="p-1.5 rounded-full hover:bg-white/15 transition-colors cursor-pointer"
@@ -1501,83 +1586,119 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
         onClose={() => {
           setTrashOpen(false);
           setConfirmHardDeleteId(null);
+          setTrashError(null);
         }}
         title={`Trash (${trashedTxs.length})`}
         subtitle="Restore deleted transactions or purge them permanently."
         maxWidthClass="max-w-xl"
       >
+        {trashError && (
+          <p className="mb-2 text-xs text-coral font-medium">{trashError}</p>
+        )}
         {trashedTxs.length === 0 ? (
           <div className="py-10 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
             Trash is empty.
           </div>
         ) : (
           <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08] max-h-[60vh] overflow-y-auto">
-            {trashedTxs.map((tx) => (
-              <div
-                key={tx.id}
-                className="py-3 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">
-                    {tx.primary_category}
-                    {tx.secondary_category ? ` · ${tx.secondary_category}` : ''}
-                  </p>
-                  <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate tabular-nums">
-                    {tx.date}
-                    {tx.notes ? ` · ${tx.notes}` : ''}
-                  </p>
-                </div>
+            {trashedTxs.map((tx) => {
+              const isRowBusy = trashBusyId === tx.id;
+              return (
+                <div
+                  key={tx.id}
+                  className="py-3 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">
+                      {tx.primary_category}
+                      {tx.secondary_category ? ` · ${tx.secondary_category}` : ''}
+                    </p>
+                    <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate tabular-nums">
+                      {tx.date}
+                      {tx.notes ? ` · ${tx.notes}` : ''}
+                    </p>
+                  </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {privacyMask ? (
-                    <span className="text-xs font-semibold tabular-nums">
-                      {currency}••••
-                    </span>
-                  ) : (
-                    <TabularAmount
-                      amount={tx.amount}
-                      currency={currency}
-                      showSign
-                      colorize
-                      className="text-xs font-semibold"
-                    />
-                  )}
-
-                  {onRestoreTransaction && (
-                    <button
-                      type="button"
-                      onClick={() => onRestoreTransaction(tx.id)}
-                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer"
-                    >
-                      <Undo2 className="w-3 h-3" />
-                      <span>Restore</span>
-                    </button>
-                  )}
-
-                  {onHardDeleteTransaction &&
-                    (confirmHardDeleteId === tx.id ? (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await onHardDeleteTransaction(tx.id);
-                          setConfirmHardDeleteId(null);
-                        }}
-                        className="rounded-full px-2.5 py-1 text-xs font-semibold bg-coral text-white cursor-pointer"
-                      >
-                        Confirm Purge
-                      </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {privacyMask ? (
+                      <span className="text-xs font-semibold tabular-nums">
+                        {currency}••••
+                      </span>
                     ) : (
+                      <TabularAmount
+                        amount={tx.amount}
+                        currency={currency}
+                        showSign
+                        colorize
+                        className="text-xs font-semibold"
+                      />
+                    )}
+
+                    {onRestoreTransaction && (
                       <button
                         type="button"
-                        onClick={() => setConfirmHardDeleteId(tx.id)}
-                        className="rounded-full px-2.5 py-1 text-xs font-medium text-coral hover:bg-coral/10 transition-colors cursor-pointer"
+                        disabled={isRowBusy}
+                        onClick={async () => {
+                          setTrashBusyId(tx.id);
+                          setTrashError(null);
+                          try {
+                            await onRestoreTransaction(tx.id);
+                          } catch (err) {
+                            setTrashError(
+                              err instanceof Error
+                                ? err.message
+                                : 'Failed to restore transaction.',
+                            );
+                          } finally {
+                            setTrashBusyId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer disabled:opacity-50"
                       >
-                        Delete Permanently
+                        <Undo2 className="w-3 h-3" />
+                        <span>{isRowBusy ? 'Restoring…' : 'Restore'}</span>
                       </button>
-                    ))}
+                    )}
+
+                    {onHardDeleteTransaction &&
+                      (confirmHardDeleteId === tx.id ? (
+                        <button
+                          type="button"
+                          disabled={isRowBusy}
+                          onClick={async () => {
+                            setTrashBusyId(tx.id);
+                            setTrashError(null);
+                            try {
+                              await onHardDeleteTransaction(tx.id);
+                              setConfirmHardDeleteId(null);
+                            } catch (err) {
+                              setTrashError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Failed to permanently delete transaction.',
+                              );
+                            } finally {
+                              setTrashBusyId(null);
+                            }
+                          }}
+                          className="rounded-full px-2.5 py-1 text-xs font-semibold bg-coral text-white cursor-pointer disabled:opacity-50"
+                        >
+                          {isRowBusy ? 'Deleting…' : 'Confirm Purge'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isRowBusy}
+                          onClick={() => setConfirmHardDeleteId(tx.id)}
+                          className="rounded-full px-2.5 py-1 text-xs font-medium text-coral hover:bg-coral/10 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Delete Permanently
+                        </button>
+                      ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </BottomSheetOrModal>
