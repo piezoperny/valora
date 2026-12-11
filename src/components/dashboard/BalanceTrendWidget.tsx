@@ -40,10 +40,10 @@ interface SeriesPoint {
 }
 
 const CHART_WIDTH = 680;
-const CHART_HEIGHT = 200;
-const PAD_X = 16;
+const CHART_HEIGHT = 204;
+const PAD_X = 20;
 const PAD_TOP = 18;
-const PAD_BOTTOM = 24;
+const PAD_BOTTOM = 28;
 
 export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
   timeline,
@@ -280,7 +280,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
 
   return (
     <Card padding="lg" data-testid="widget-balance-trend">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 mb-2.5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -288,7 +288,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               onChange={(e) => setFilter(e.target.value as BalanceTrendFilter)}
               aria-label="Balance trend series filter"
               data-testid="balance-trend-filter"
-              className="text-xs font-medium rounded-full px-3 py-1 bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-ink-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+              className="text-xs font-medium rounded-full px-3 py-1 bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-ink-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
             >
               <option value="net_worth">Total Net Worth</option>
               <option value="bank_cash">Bank & Cash</option>
@@ -308,9 +308,9 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             </span>
           </div>
 
-          <div className="mt-2 flex flex-wrap items-baseline gap-3">
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
             {privacyMask ? (
-              <span className="text-3xl font-bold tracking-tight tabular-nums">
+              <span className="text-3xl font-bold tracking-[-0.02em] tabular-nums">
                 {currency}••••
               </span>
             ) : (
@@ -318,7 +318,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                 amount={activePoint?.value ?? 0}
                 currency={currency}
                 mutedDecimals
-                className="text-3xl font-bold tracking-tight"
+                className="text-3xl font-bold tracking-[-0.02em]"
               />
             )}
 
@@ -358,8 +358,8 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               className={[
                 'text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer',
                 showProjection
-                  ? 'bg-pine/15 border-pine/30 text-pine dark:text-[#4EB889]'
-                  : 'border-black/[0.08] dark:border-white/[0.1] text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                  ? 'bg-surface-muted-light dark:bg-surface-muted-dark border-black/[0.1] dark:border-white/[0.1] text-ink-light dark:text-white'
+                  : 'border-black/[0.08] dark:border-white/[0.06] text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
               ].join(' ')}
             >
               12M projection
@@ -427,7 +427,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             <path
               d={projPath}
               fill="none"
-              stroke="#8C9EFF"
+              stroke="#6089A8"
               strokeWidth={2}
               strokeDasharray="5 4"
               strokeLinecap="round"
@@ -488,7 +488,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                 r={4.5}
                 fill={
                   coords[hoveredIdx].pt.isProjection
-                    ? '#8C9EFF'
+                    ? '#6089A8'
                     : filter === 'liabilities'
                       ? '#E57373'
                       : '#2D7A59'

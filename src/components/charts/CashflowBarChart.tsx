@@ -12,9 +12,9 @@ export interface CashflowBarChartProps {
 }
 
 const DEFAULT_CHART_WIDTH = 640;
-const PAD_X = 16;
+const PAD_X = 20;
 const PAD_TOP = 16;
-const PAD_BOTTOM = 24;
+const PAD_BOTTOM = 28;
 
 export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
   timeline,
@@ -166,7 +166,7 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
               </>
             )}
             {activePoint.movingAvg12m !== null ? (
-              <span className="text-[#4959B8] dark:text-[#B5C0FF]">
+              <span className="text-[#3D6582] dark:text-[#98BDD8]">
                 Avg{' '}
                 {privacyMask
                   ? `${currency}••••`
@@ -239,7 +239,7 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
                 {(visible.length <= 12 || i % 2 === 0) && (
                   <text
                     x={b.centerX}
-                    y={height - 6}
+                    y={height - 8}
                     textAnchor="middle"
                     fontSize={9.5}
                     fill="currentColor"
@@ -257,7 +257,7 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
             <path
               d={trendPath}
               fill="none"
-              stroke="#8C9EFF"
+              stroke="#6089A8"
               strokeWidth={2.25}
               strokeLinecap="round"
               strokeLinejoin="round"

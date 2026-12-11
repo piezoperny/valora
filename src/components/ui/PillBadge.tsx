@@ -18,7 +18,7 @@ const VARIANT_CLASSES: Record<PillBadgeVariant, string> = {
   mint: 'bg-sage-mint/14 text-[#1F5C42] dark:bg-sage-mint/20 dark:text-[#66C298]',
   coral: 'bg-coral/14 text-[#B84545] dark:bg-coral/20 dark:text-[#F49A9A]',
   lavender:
-    'bg-lavender/15 text-[#4959B8] dark:bg-lavender/20 dark:text-[#B5C0FF]',
+    'bg-lavender/15 text-[#3D6582] dark:bg-lavender/20 dark:text-[#98BDD8]',
   amber:
     'bg-amber-pastel/15 text-[#9E6816] dark:bg-amber-pastel/20 dark:text-[#F5C77E]',
   neutral:

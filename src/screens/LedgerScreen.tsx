@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Table2,
   Tags,
   Trash2,
@@ -194,6 +195,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const [newViewName, setNewViewName] = useState('');
   const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Multi-select & Bulk Actions
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -420,6 +422,12 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     dateFrom !== '' ||
     dateTo !== '' ||
     selectedCategories.length > 0;
+
+  const activeSheetFilterCount =
+    (selectedYear !== 'ALL' ? 1 : 0) +
+    (selectedMonth !== 'ALL' ? 1 : 0) +
+    (dateFrom !== '' || dateTo !== '' ? 1 : 0) +
+    selectedCategories.length;
 
   const handleResetFilters = () => {
     setSearch('');
@@ -692,191 +700,216 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-20" data-testid="ledger-screen">
-      {/* Header Summary Card */}
-      <Card padding="md">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight">Transactions</h1>
-            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-              {filtered.length > visibleCount
-                ? `Showing ${visibleCount} of ${filtered.length} transactions`
-                : `${filtered.length} transaction${filtered.length === 1 ? '' : 's'}`}
-              {dateFrom || dateTo
-                ? ` (${dateFrom || '…'} to ${dateTo || '…'})`
-                : selectedMonth !== 'ALL'
-                  ? ` in ${selectedMonth}`
-                  : selectedYear !== 'ALL'
-                    ? ` in ${selectedYear}`
-                    : ''}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* List / Table Toggle */}
-            <div className="inline-flex rounded-full p-0.5 bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.05] dark:border-white/[0.06]">
-              <button
-                type="button"
-                onClick={() => setViewMode('list')}
-                aria-label="List view"
-                data-testid="ledger-view-list"
-                className={[
-                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
-                  viewMode === 'list'
-                    ? 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark shadow-2xs'
-                    : 'text-ink-muted-light dark:text-ink-muted-dark',
-                ].join(' ')}
-              >
-                <LayoutList className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">List</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('table')}
-                aria-label="Table view"
-                data-testid="ledger-view-table"
-                className={[
-                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
-                  viewMode === 'table'
-                    ? 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark shadow-2xs'
-                    : 'text-ink-muted-light dark:text-ink-muted-dark',
-                ].join(' ')}
-              >
-                <Table2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Table</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setTrashOpen(true)}
-              data-testid="ledger-trash-btn"
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer tabular-nums"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Trash ({trashedTxs.length})</span>
-            </button>
-
-            {onManageCategories && (
-              <button
-                type="button"
-                onClick={onManageCategories}
-                className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-              >
-                <Tags className="w-3.5 h-3.5" />
-                <span>Categories</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setCsvImportOpen(true)}
-              data-testid="ledger-import-csv-btn"
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Import CSV</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onAddTransaction}
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-sage-mint text-white hover:bg-pine-deep transition-colors cursor-pointer shadow-xs"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add transaction</span>
-            </button>
-          </div>
+    <div className="space-y-4 pb-16" data-testid="ledger-screen">
+      {/* Header (flat on canvas) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">Transactions</h1>
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+            {filtered.length > visibleCount
+              ? `Showing ${visibleCount} of ${filtered.length} transactions`
+              : `${filtered.length} transaction${filtered.length === 1 ? '' : 's'}`}
+            {dateFrom || dateTo
+              ? ` (${dateFrom || '…'} to ${dateTo || '…'})`
+              : selectedMonth !== 'ALL'
+                ? ` in ${selectedMonth}`
+                : selectedYear !== 'ALL'
+                  ? ` in ${selectedYear}`
+                  : ''}
+          </p>
         </div>
 
-        {/* Summary KPIs (routed through normalizeLedger) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-            <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-              Income
-            </span>
-            {privacyMask ? (
-              <span className="block text-base sm:text-lg font-semibold text-sage-mint mt-0.5 tabular-nums">
-                {currency}••••
-              </span>
-            ) : (
-              <TabularAmount
-                amount={summary.income}
-                currency={currency}
-                className="block text-base sm:text-lg font-semibold text-sage-mint mt-0.5"
-              />
-            )}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {/* List / Table Toggle */}
+          <div className="inline-flex rounded-full p-0.5 bg-surface-muted-light dark:bg-canvas-dark/80 border border-black/[0.05] dark:border-white/[0.04]">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              aria-label="List view"
+              data-testid="ledger-view-list"
+              className={[
+                'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                viewMode === 'list'
+                  ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
+                  : 'text-ink-muted-light dark:text-ink-muted-dark',
+              ].join(' ')}
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">List</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              aria-label="Table view"
+              data-testid="ledger-view-table"
+              className={[
+                'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                viewMode === 'table'
+                  ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
+                  : 'text-ink-muted-light dark:text-ink-muted-dark',
+              ].join(' ')}
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Table</span>
+            </button>
           </div>
-          <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-            <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-              Expenses (net)
-            </span>
-            {privacyMask ? (
-              <span className="block text-base sm:text-lg font-semibold text-coral mt-0.5 tabular-nums">
-                {currency}••••
-              </span>
-            ) : (
-              <TabularAmount
-                amount={summary.expenses}
-                currency={currency}
-                className="block text-base sm:text-lg font-semibold text-coral mt-0.5"
-              />
-            )}
-          </div>
-          <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                Saved
-              </span>
-              <PillBadge
-                size="sm"
-                variant={summary.savedPct >= 0 ? 'mint' : 'coral'}
-              >
-                <span className="tabular-nums">
-                  {privacyMask ? '••%' : `${summary.savedPct.toFixed(0)}%`}
-                </span>
-              </PillBadge>
-            </div>
-            {privacyMask ? (
-              <span className="block text-base sm:text-lg font-semibold mt-0.5 tabular-nums">
-                {currency}••••
-              </span>
-            ) : (
-              <TabularAmount
-                amount={summary.saved}
-                currency={currency}
-                showSign
-                className="block text-base sm:text-lg font-semibold mt-0.5"
-              />
-            )}
-          </div>
-        </div>
-      </Card>
 
-      {/* Search, Filters & Saved Views */}
-      <Card padding="sm" className="space-y-3 overflow-visible">
-        <div className="flex flex-col lg:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted-light dark:text-ink-muted-dark" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search notes, categories, or dates… (press /)"
-              data-testid="ledger-search-input"
-              className="w-full rounded-full pl-9 pr-8 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.05] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
+          <button
+            type="button"
+            onClick={() => setTrashOpen(true)}
+            data-testid="ledger-trash-btn"
+            className="inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors cursor-pointer tabular-nums"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Trash ({trashedTxs.length})</span>
+            <span className="sm:hidden">{trashedTxs.length}</span>
+          </button>
+
+          {onManageCategories && (
+            <button
+              type="button"
+              onClick={onManageCategories}
+              aria-label="Categories"
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors cursor-pointer"
+            >
+              <Tags className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Categories</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setCsvImportOpen(true)}
+            data-testid="ledger-import-csv-btn"
+            aria-label="Import CSV"
+            className="inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Import CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onAddTransaction}
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 sm:py-2 text-xs font-semibold bg-sage-mint text-white hover:bg-pine-deep transition-colors cursor-pointer shadow-xs"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add transaction</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Summary KPIs (flat on canvas, 3-up on all viewports) */}
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <Card padding="sm" className="rounded-2xl">
+          <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+            Income
+          </span>
+          {privacyMask ? (
+            <span className="block text-sm sm:text-lg font-semibold text-sage-mint dark:text-pine-text mt-0.5 tabular-nums">
+              {currency}••••
+            </span>
+          ) : (
+            <TabularAmount
+              amount={summary.income}
+              currency={currency}
+              className="block text-sm sm:text-lg font-semibold text-sage-mint dark:text-pine-text mt-0.5"
             />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+          )}
+        </Card>
+        <Card padding="sm" className="rounded-2xl">
+          <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+            Expenses (net)
+          </span>
+          {privacyMask ? (
+            <span className="block text-sm sm:text-lg font-semibold text-coral mt-0.5 tabular-nums">
+              {currency}••••
+            </span>
+          ) : (
+            <TabularAmount
+              amount={summary.expenses}
+              currency={currency}
+              className="block text-sm sm:text-lg font-semibold text-coral mt-0.5"
+            />
+          )}
+        </Card>
+        <Card padding="sm" className="rounded-2xl">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+              Saved
+            </span>
+            <PillBadge
+              size="sm"
+              variant={summary.savedPct >= 0 ? 'mint' : 'coral'}
+              className="hidden sm:inline-flex"
+            >
+              <span className="tabular-nums">
+                {privacyMask ? '••%' : `${summary.savedPct.toFixed(0)}%`}
+              </span>
+            </PillBadge>
+          </div>
+          {privacyMask ? (
+            <span className="block text-sm sm:text-lg font-semibold mt-0.5 tabular-nums">
+              {currency}••••
+            </span>
+          ) : (
+            <TabularAmount
+              amount={summary.saved}
+              currency={currency}
+              showSign
+              className="block text-sm sm:text-lg font-semibold mt-0.5"
+            />
+          )}
+        </Card>
+      </div>
+
+      {/* Search, Quick-Type Filters & Mobile Filters Pill (Desktop keeps inline controls) */}
+      <div className="space-y-2.5">
+        <div className="flex flex-col lg:flex-row gap-2.5">
+          <div className="flex items-center gap-2 flex-1">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted-light dark:text-ink-muted-dark" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search notes, categories, or dates… (press /)"
+                data-testid="ledger-search-input"
+                className="w-full rounded-full pl-9 pr-8 py-2 text-sm bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Mobile compact Filters pill */}
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen(true)}
+              data-testid="ledger-mobile-filters-btn"
+              className={[
+                'lg:hidden inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium border transition-colors cursor-pointer shrink-0',
+                activeSheetFilterCount > 0
+                  ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white border-black/[0.1] dark:border-white/[0.1]'
+                  : 'bg-surface-light dark:bg-surface-dark text-ink-muted-light dark:text-ink-muted-dark border-black/[0.06] dark:border-white/[0.04]',
+              ].join(' ')}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filters</span>
+              {activeSheetFilterCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold tabular-nums bg-sage-mint text-white">
+                  {activeSheetFilterCount}
+                </span>
+              )}
+            </button>
           </div>
 
           <div className="overflow-x-auto no-scrollbar">
@@ -896,8 +929,8 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           </div>
         </div>
 
-        {/* Date Range, Year/Month, Category Multi-Select, Reset & Saved Views */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Desktop Inline Filter Controls (hidden on mobile < lg) */}
+        <div className="hidden lg:flex flex-wrap items-center gap-2">
           <select
             aria-label="Filter by year"
             value={selectedYear}
@@ -907,7 +940,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
               setDateFrom('');
               setDateTo('');
             }}
-            className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+            className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] cursor-pointer"
           >
             <option value="ALL">All Years</option>
             {availableYears.map((y) => (
@@ -925,7 +958,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
               setDateFrom('');
               setDateTo('');
             }}
-            className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+            className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] cursor-pointer"
           >
             <option value="ALL">All Months</option>
             {availableMonths.map((m) => (
@@ -936,7 +969,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           </select>
 
           {/* Custom From - To Date Range */}
-          <div className="inline-flex flex-wrap items-center gap-1.5 max-w-full rounded-2xl sm:rounded-full px-3 py-1.5 sm:py-1 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]">
+          <div className="inline-flex flex-wrap items-center gap-1.5 max-w-full rounded-full px-3 py-1 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04]">
             <span className="text-ink-muted-light dark:text-ink-muted-dark">From</span>
             <input
               type="date"
@@ -964,7 +997,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 setCatDropdownOpen((v) => !v);
                 setViewsDropdownOpen(false);
               }}
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] cursor-pointer"
             >
               <span>
                 {selectedCategories.length === 0
@@ -975,7 +1008,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             </button>
 
             {catDropdownOpen && (
-              <div className="absolute left-0 mt-1.5 w-60 max-h-64 overflow-y-auto rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] shadow-lg p-2 z-30 space-y-1">
+              <div className="absolute left-0 mt-1.5 w-60 max-h-64 overflow-y-auto rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08] shadow-lg p-2 z-30 space-y-1">
                 <div className="flex items-center justify-between px-2 py-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                   <span>Filter categories</span>
                   {selectedCategories.length > 0 && (
@@ -1025,7 +1058,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                 setCatDropdownOpen(false);
               }}
               data-testid="ledger-views-btn"
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] cursor-pointer"
             >
               <Bookmark className="w-3 h-3 text-sage-mint" />
               <span>Views ({savedViews.length})</span>
@@ -1033,14 +1066,14 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             </button>
 
             {viewsDropdownOpen && (
-              <div className="absolute left-0 mt-1.5 w-64 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] shadow-lg p-2.5 z-30 space-y-2.5">
+              <div className="absolute left-0 mt-1.5 w-64 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.08] shadow-lg p-2.5 z-30 space-y-2.5">
                 <div className="flex items-center gap-1.5">
                   <input
                     type="text"
                     value={newViewName}
                     onChange={(e) => setNewViewName(e.target.value)}
                     placeholder="Save current filter…"
-                    className="flex-1 rounded-lg px-2.5 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none"
+                    className="flex-1 rounded-lg px-2.5 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1097,7 +1130,210 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             </button>
           )}
         </div>
-      </Card>
+      </div>
+
+      {/* Mobile Filters Bottom Sheet */}
+      <BottomSheetOrModal
+        open={mobileFiltersOpen}
+        onClose={() => setMobileFiltersOpen(false)}
+        title="Filters"
+        subtitle="Narrow transactions by date, category, or saved views"
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              disabled={!hasActiveFilters}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium text-coral hover:bg-coral/10 disabled:opacity-40 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset all</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen(false)}
+              className="rounded-full px-5 py-2 text-xs font-semibold bg-sage-mint text-white hover:bg-pine-deep transition-colors cursor-pointer"
+            >
+              Done ({filtered.length})
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          {/* Year & Month */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark block">
+                Year
+              </span>
+              <select
+                aria-label="Filter by year (mobile)"
+                value={selectedYear}
+                onChange={(e) => {
+                  setSelectedYear(e.target.value);
+                  setSelectedMonth('ALL');
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                className="w-full rounded-xl px-3 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06]"
+              >
+                <option value="ALL">All Years</option>
+                {availableYears.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark block">
+                Month
+              </span>
+              <select
+                aria-label="Filter by month (mobile)"
+                value={selectedMonth}
+                onChange={(e) => {
+                  setSelectedMonth(e.target.value);
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                className="w-full rounded-xl px-3 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06]"
+              >
+                <option value="ALL">All Months</option>
+                {availableMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {/* Custom Date Range */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark block">
+                From date
+              </span>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="w-full rounded-xl px-3 py-2 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark block">
+                To date
+              </span>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="w-full rounded-xl px-3 py-2 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06]"
+              />
+            </label>
+          </div>
+
+          {/* Categories */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark">
+                Categories {selectedCategories.length > 0 ? `(${selectedCategories.length})` : ''}
+              </span>
+              {selectedCategories.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategories([])}
+                  className="text-[11px] text-sage-mint hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+              {primaryCategories.map((cat) => {
+                const checked = selectedCategorySet.has(cat);
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() =>
+                      setSelectedCategories((prev) =>
+                        checked
+                          ? prev.filter((c) => c !== cat)
+                          : [...prev, cat],
+                      )
+                    }
+                    className={[
+                      'rounded-full px-3 py-1 text-xs font-medium border transition-colors cursor-pointer',
+                      checked
+                        ? 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-white border-black/[0.15] dark:border-white/[0.2]'
+                        : 'bg-transparent text-ink-muted-light dark:text-ink-muted-dark border-black/[0.06] dark:border-white/[0.06]',
+                    ].join(' ')}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Saved Views */}
+          <div className="space-y-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.06]">
+            <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark block">
+              Saved Views ({savedViews.length})
+            </span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newViewName}
+                onChange={(e) => setNewViewName(e.target.value)}
+                placeholder="Save current filter…"
+                className="flex-1 rounded-xl px-3 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleSaveCurrentView}
+                disabled={!newViewName.trim()}
+                className="rounded-xl px-3 py-1.5 text-xs font-semibold bg-sage-mint text-white disabled:opacity-40 cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+            {savedViews.length > 0 && (
+              <div className="space-y-1">
+                {savedViews.map((v) => (
+                  <div
+                    key={v.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-surface-muted-light/60 dark:bg-surface-muted-dark/60"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleApplyView(v);
+                        setMobileFiltersOpen(false);
+                      }}
+                      className="flex-1 text-left truncate font-medium cursor-pointer"
+                    >
+                      {v.name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSavedView(v.id)}
+                      aria-label={`Delete view ${v.name}`}
+                      className="p-1 text-ink-muted-light hover:text-coral cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </BottomSheetOrModal>
 
       {/* Transactions List or Dense Multi-Column Table */}
       <Card padding="none">

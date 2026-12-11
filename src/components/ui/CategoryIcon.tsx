@@ -64,7 +64,7 @@ export const CATEGORY_COLOR_PALETTE: readonly string[] = [
   '#3B966E', // bright pine
   '#4DB6AC', // mineral teal
   '#577590', // slate blue
-  '#8C9EFF', // slate lavender
+  '#6089A8', // slate lavender
   '#7986CB', // indigo mist
   '#9B72CF', // soft plum
   '#B5838D', // dusty mauve
@@ -169,7 +169,7 @@ const PRIMARY_ICON_MAP: Record<string, LucideIcon> = {
 
 const PRIMARY_COLOR_MAP: Record<string, string> = {
   bills: '#E57373',
-  education: '#8C9EFF',
+  education: '#6089A8',
   'dining out': '#F4A261',
   food: '#2D7A59',
   gifts: '#E5989B',

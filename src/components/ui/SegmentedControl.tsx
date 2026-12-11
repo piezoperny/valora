@@ -33,7 +33,7 @@ export function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={[
-        'inline-flex items-center rounded-full p-1 bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.04] dark:border-white/[0.06]',
+        'inline-flex items-center rounded-full p-1 bg-surface-muted-light dark:bg-canvas-dark/80 border border-black/[0.04] dark:border-white/[0.04]',
         fullWidth ? 'w-full' : '',
         className,
       ]
@@ -54,7 +54,7 @@ export function SegmentedControl<T extends string>({
               sizeClass,
               fullWidth ? 'flex-1' : '',
               isActive
-                ? 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark shadow-xs'
+                ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white shadow-xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
                 : 'text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
             ]
               .filter(Boolean)

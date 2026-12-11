@@ -129,7 +129,7 @@ const NAV_VIEWS: Array<{
 
 const GROUP_COLORS = [
   '#2D7A59',
-  '#8C9EFF',
+  '#6089A8',
   '#3B966E',
   '#E6A23C',
   '#52AD84',
@@ -749,10 +749,10 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
               onClick={() => setActiveView(item.id)}
               data-testid={`insights-nav-${item.id}`}
               className={[
-                'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0',
+                'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border',
                 isActive
-                  ? 'bg-sage-mint text-white shadow-xs'
-                  : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                  ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white border-black/[0.08] dark:border-white/[0.08] shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
+                  : 'bg-surface-muted-light/70 dark:bg-surface-dark/80 border-transparent text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
               ].join(' ')}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -764,7 +764,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
 
       <div className="flex flex-col lg:flex-row gap-4 items-start">
         {/* Desktop Left Sub-Navigation Rail */}
-        <aside className="hidden lg:flex lg:flex-col w-56 shrink-0 gap-1 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] p-2">
+        <aside className="hidden lg:flex lg:flex-col w-56 shrink-0 gap-1 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] p-2">
           {NAV_VIEWS.map((item) => {
             const Icon = item.icon;
             const isActive = activeView === item.id;
@@ -777,8 +777,8 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 className={[
                   'w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-left transition-colors cursor-pointer',
                   isActive
-                    ? 'bg-sage-mint/12 text-sage-mint font-semibold'
-                    : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                    ? 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-white font-semibold'
+                    : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-muted-light/60 dark:hover:bg-surface-muted-dark/60 hover:text-ink-light dark:hover:text-ink-dark',
                 ].join(' ')}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -795,132 +795,132 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
           {/* =============================================================== */}
           {activeView === 'drivers' && (
             <div className="space-y-4" data-testid="insights-view-drivers">
-              <Card padding="md" className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-semibold tracking-tight">
-                      Net Worth Drivers (Saved vs. Grown)
-                    </h2>
-                    <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                      Decomposes wealth change into cash saved vs. market &amp; asset growth
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <SegmentedControl<'6M' | '1Y' | '2Y' | 'ALL'>
-                      size="sm"
-                      value={driversRange}
-                      onChange={setDriversRange}
-                      options={[
-                        { value: '6M', label: '6M' },
-                        { value: '1Y', label: '1Y' },
-                        { value: '2Y', label: '2Y' },
-                        { value: 'ALL', label: 'All' },
-                      ]}
-                    />
-
-                    <SegmentedControl<DriversGranularity>
-                      size="sm"
-                      value={driversGranularity}
-                      onChange={setDriversGranularity}
-                      options={[
-                        { value: 'monthly', label: 'Monthly' },
-                        { value: 'quarterly', label: 'Quarterly' },
-                        { value: 'yearly', label: 'Yearly' },
-                      ]}
-                    />
-
-                    <select
-                      aria-label="Filter by portfolio group"
-                      value={driversPortfolio}
-                      onChange={(e) => setDriversPortfolio(e.target.value)}
-                      className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
-                    >
-                      <option value="ALL">All Portfolios</option>
-                      {allPeriodDrivers.portfolioGroups.map((pg) => (
-                        <option key={pg} value={pg}>
-                          {pg}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    Net Worth Drivers (Saved vs. Grown)
+                  </h2>
+                  <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                    Decomposes wealth change into cash saved vs. market &amp; asset growth
+                  </p>
                 </div>
 
-                {/* KPI Row + Allocation Callout */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Total Saved
-                    </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold text-sage-mint mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={drivers.totalSaved}
-                        currency={currency}
-                        showSign
-                        decimals={0}
-                        className="block text-base font-semibold text-sage-mint mt-0.5"
-                      />
-                    )}
-                  </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SegmentedControl<'6M' | '1Y' | '2Y' | 'ALL'>
+                    size="sm"
+                    value={driversRange}
+                    onChange={setDriversRange}
+                    options={[
+                      { value: '6M', label: '6M' },
+                      { value: '1Y', label: '1Y' },
+                      { value: '2Y', label: '2Y' },
+                      { value: 'ALL', label: 'All' },
+                    ]}
+                  />
 
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Total Grown
-                    </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold text-lavender mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={drivers.totalGrown}
-                        currency={currency}
-                        showSign
-                        decimals={0}
-                        className="block text-base font-semibold text-lavender mt-0.5"
-                      />
-                    )}
-                  </div>
+                  <SegmentedControl<DriversGranularity>
+                    size="sm"
+                    value={driversGranularity}
+                    onChange={setDriversGranularity}
+                    options={[
+                      { value: 'monthly', label: 'Monthly' },
+                      { value: 'quarterly', label: 'Quarterly' },
+                      { value: 'yearly', label: 'Yearly' },
+                    ]}
+                  />
 
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Net Worth Change
-                    </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={drivers.totalNetWorthChange}
-                        currency={currency}
-                        showSign
-                        colorize
-                        decimals={0}
-                        className="block text-base font-semibold mt-0.5"
-                      />
-                    )}
-                  </div>
-
-                  <div className="rounded-2xl bg-sage-mint/10 border border-sage-mint/20 p-3">
-                    <span className="text-[11px] text-sage-mint font-medium">
-                      Invested Allocation Shift
-                    </span>
-                    <p className="text-sm font-semibold tabular-nums mt-0.5">
-                      {drivers.investmentShareShift.startInvestedPct.toFixed(0)}% →{' '}
-                      {drivers.investmentShareShift.currentInvestedPct.toFixed(0)}%
-                    </p>
-                    <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-                      {drivers.investmentShareShift.shiftPct >= 0 ? '+' : ''}
-                      {drivers.investmentShareShift.shiftPct.toFixed(1)} pp
-                    </p>
-                  </div>
+                  <select
+                    aria-label="Filter by portfolio group"
+                    value={driversPortfolio}
+                    onChange={(e) => setDriversPortfolio(e.target.value)}
+                    className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
+                  >
+                    <option value="ALL">All Portfolios</option>
+                    {allPeriodDrivers.portfolioGroups.map((pg) => (
+                      <option key={pg} value={pg}>
+                        {pg}
+                      </option>
+                    ))}
+                  </select>
                 </div>
+              </div>
 
+              {/* KPI Row + Allocation Callout (flat on canvas) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Total Saved
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold text-sage-mint dark:text-pine-text mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={drivers.totalSaved}
+                      currency={currency}
+                      showSign
+                      decimals={0}
+                      className="block text-base font-semibold text-sage-mint dark:text-pine-text mt-0.5"
+                    />
+                  )}
+                </Card>
+
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Total Grown
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold text-lavender mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={drivers.totalGrown}
+                      currency={currency}
+                      showSign
+                      decimals={0}
+                      className="block text-base font-semibold text-lavender mt-0.5"
+                    />
+                  )}
+                </Card>
+
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Net Worth Change
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={drivers.totalNetWorthChange}
+                      currency={currency}
+                      showSign
+                      colorize
+                      decimals={0}
+                      className="block text-base font-semibold mt-0.5"
+                    />
+                  )}
+                </Card>
+
+                <Card padding="sm" tone="mint" className="rounded-2xl">
+                  <span className="text-[11px] text-sage-mint dark:text-pine-text font-medium">
+                    Invested Allocation Shift
+                  </span>
+                  <p className="text-sm font-semibold tabular-nums mt-0.5">
+                    {drivers.investmentShareShift.startInvestedPct.toFixed(0)}% →{' '}
+                    {drivers.investmentShareShift.currentInvestedPct.toFixed(0)}%
+                  </p>
+                  <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                    {drivers.investmentShareShift.shiftPct >= 0 ? '+' : ''}
+                    {drivers.investmentShareShift.shiftPct.toFixed(1)} pp
+                  </p>
+                </Card>
+              </div>
+
+              <Card padding="md">
                 <NetWorthDriversChart
                   drivers={drivers}
                   currency={currency}
@@ -935,114 +935,114 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
           {/* =============================================================== */}
           {activeView === 'trends' && (
             <div className="space-y-4" data-testid="insights-view-trends">
-              <Card padding="md" className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-semibold tracking-tight">
-                      Trends Comparison
-                    </h2>
-                    <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                      Category spending trajectory vs. 3M and 12M running averages
-                    </p>
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    Trends Comparison
+                  </h2>
+                  <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                    Category spending trajectory vs. 3M and 12M running averages
+                  </p>
+                </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      aria-label="Select category for trends"
-                      value={trendsCategory}
-                      onChange={(e) => setTrendsCategory(e.target.value)}
-                      className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
-                    >
-                      <option value="ALL">All Categories</option>
-                      {primaryCategories.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Select category for trends"
+                    value={trendsCategory}
+                    onChange={(e) => setTrendsCategory(e.target.value)}
+                    className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
+                  >
+                    <option value="ALL">All Categories</option>
+                    {primaryCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
 
-                    <SegmentedControl<'6' | '12' | '24'>
-                      size="sm"
-                      value={trendsMonths}
-                      onChange={setTrendsMonths}
-                      options={[
-                        { value: '6', label: '6M' },
-                        { value: '12', label: '12M' },
-                        { value: '24', label: '24M' },
-                      ]}
+                  <SegmentedControl<'6' | '12' | '24'>
+                    size="sm"
+                    value={trendsMonths}
+                    onChange={setTrendsMonths}
+                    options={[
+                      { value: '6', label: '6M' },
+                      { value: '12', label: '12M' },
+                      { value: '24', label: '24M' },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Latest Month
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={trendsData.currentAmount}
+                      currency={currency}
+                      decimals={0}
+                      className="block text-base font-semibold mt-0.5"
                     />
-                  </div>
-                </div>
+                  )}
+                </Card>
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    vs. Prior Month
+                  </span>
+                  <p
+                    className={[
+                      'text-base font-semibold tabular-nums mt-0.5',
+                      trendsData.periodDelta <= 0 ? 'text-sage-mint dark:text-pine-text' : 'text-coral',
+                    ].join(' ')}
+                  >
+                    {trendsData.periodDeltaPct === null
+                      ? '—'
+                      : `${trendsData.periodDeltaPct >= 0 ? '+' : ''}${trendsData.periodDeltaPct.toFixed(1)}%`}
+                  </p>
+                </Card>
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    3M Running Avg
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={trendsData.avg3m}
+                      currency={currency}
+                      decimals={0}
+                      className="block text-base font-semibold mt-0.5"
+                    />
+                  )}
+                </Card>
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    12M Running Avg
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={trendsData.avg12m}
+                      currency={currency}
+                      decimals={0}
+                      className="block text-base font-semibold mt-0.5"
+                    />
+                  )}
+                </Card>
+              </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Latest Month
-                    </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={trendsData.currentAmount}
-                        currency={currency}
-                        decimals={0}
-                        className="block text-base font-semibold mt-0.5"
-                      />
-                    )}
-                  </div>
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      vs. Prior Month
-                    </span>
-                    <p
-                      className={[
-                        'text-base font-semibold tabular-nums mt-0.5',
-                        trendsData.periodDelta <= 0 ? 'text-sage-mint' : 'text-coral',
-                      ].join(' ')}
-                    >
-                      {trendsData.periodDeltaPct === null
-                        ? '—'
-                        : `${trendsData.periodDeltaPct >= 0 ? '+' : ''}${trendsData.periodDeltaPct.toFixed(1)}%`}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      3M Running Avg
-                    </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={trendsData.avg3m}
-                        currency={currency}
-                        decimals={0}
-                        className="block text-base font-semibold mt-0.5"
-                      />
-                    )}
-                  </div>
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      12M Running Avg
-                    </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={trendsData.avg12m}
-                        currency={currency}
-                        decimals={0}
-                        className="block text-base font-semibold mt-0.5"
-                      />
-                    )}
-                  </div>
-                </div>
-
+              <Card padding="md">
                 {/* Monthly Trend Table with Bars & Averages */}
                 {trendsData.points.length === 0 ? (
                   <p className="py-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
@@ -1050,9 +1050,9 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
+                    <table className="w-full text-left border-collapse text-xs tabular-nums">
                       <thead>
-                        <tr className="border-b border-black/[0.06] dark:border-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark">
+                        <tr className="border-b border-black/[0.06] dark:border-white/[0.06] text-ink-muted-light dark:text-ink-muted-dark">
                           <th className="py-2 pr-3 font-medium">Month</th>
                           <th className="py-2 px-3 font-medium text-right">Spend</th>
                           <th className="py-2 px-3 font-medium text-right">MoM %</th>
@@ -1060,7 +1060,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                           <th className="py-2 pl-3 font-medium text-right">12M Avg</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                      <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.04]">
                         {trendsData.points
                           .slice()
                           .reverse()
@@ -1089,7 +1089,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                                 ) : (
                                   <span
                                     className={
-                                      pt.momPct <= 0 ? 'text-sage-mint' : 'text-coral'
+                                      pt.momPct <= 0 ? 'text-sage-mint dark:text-pine-text' : 'text-coral'
                                     }
                                   >
                                     {pt.momPct >= 0 ? '+' : ''}
@@ -1165,91 +1165,91 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
               </Card>
 
               {/* Proportional Income -> Category Groups + Net Savings */}
-              <Card padding="md" className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-semibold tracking-tight">
-                      Money Flow Breakdown
-                    </h3>
-                    <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                      How income allocates into expense categories and net savings
-                    </p>
-                  </div>
-                  <select
-                    aria-label="Select month for money flow"
-                    value={flowPeriod}
-                    onChange={(e) => setFlowPeriod(e.target.value)}
-                    className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
-                  >
-                    <option value="LATEST">Latest Month</option>
-                    <option value="ALL">All Time</option>
-                    {availableMonths
-                      .slice()
-                      .reverse()
-                      .map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                  </select>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div>
+                  <h3 className="text-base font-semibold tracking-tight">
+                    Money Flow Breakdown
+                  </h3>
+                  <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                    How income allocates into expense categories and net savings
+                  </p>
                 </div>
+                <select
+                  aria-label="Select month for money flow"
+                  value={flowPeriod}
+                  onChange={(e) => setFlowPeriod(e.target.value)}
+                  className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
+                >
+                  <option value="LATEST">Latest Month</option>
+                  <option value="ALL">All Time</option>
+                  {availableMonths
+                    .slice()
+                    .reverse()
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                </select>
+              </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Income
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Income
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold text-sage-mint dark:text-pine-text mt-0.5 tabular-nums">
+                      {maskText(currency)}
                     </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold text-sage-mint mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={cashFlowBreakdown.income}
-                        currency={currency}
-                        decimals={0}
-                        className="block text-base font-semibold text-sage-mint mt-0.5"
-                      />
-                    )}
-                  </div>
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Expenses
+                  ) : (
+                    <TabularAmount
+                      amount={cashFlowBreakdown.income}
+                      currency={currency}
+                      decimals={0}
+                      className="block text-base font-semibold text-sage-mint dark:text-pine-text mt-0.5"
+                    />
+                  )}
+                </Card>
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Expenses
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold text-coral mt-0.5 tabular-nums">
+                      {maskText(currency)}
                     </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold text-coral mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={cashFlowBreakdown.expenses}
-                        currency={currency}
-                        decimals={0}
-                        className="block text-base font-semibold text-coral mt-0.5"
-                      />
-                    )}
-                  </div>
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-                      Net Savings ({cashFlowBreakdown.savingsRatePct.toFixed(0)}%)
+                  ) : (
+                    <TabularAmount
+                      amount={cashFlowBreakdown.expenses}
+                      currency={currency}
+                      decimals={0}
+                      className="block text-base font-semibold text-coral mt-0.5"
+                    />
+                  )}
+                </Card>
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                    Net Savings ({cashFlowBreakdown.savingsRatePct.toFixed(0)}%)
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-base font-semibold mt-0.5 tabular-nums">
+                      {maskText(currency)}
                     </span>
-                    {privacyMask ? (
-                      <span className="block text-base font-semibold mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={cashFlowBreakdown.netSavings}
-                        currency={currency}
-                        showSign
-                        colorize
-                        decimals={0}
-                        className="block text-base font-semibold mt-0.5"
-                      />
-                    )}
-                  </div>
-                </div>
+                  ) : (
+                    <TabularAmount
+                      amount={cashFlowBreakdown.netSavings}
+                      currency={currency}
+                      showSign
+                      colorize
+                      decimals={0}
+                      className="block text-base font-semibold mt-0.5"
+                    />
+                  )}
+                </Card>
+              </div>
 
+              <Card padding="md">
                 <CategoryDonutChart
                   categories={cashFlowBreakdown.categories}
                   totalExpenses={cashFlowBreakdown.expenses}
@@ -1975,60 +1975,26 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   <p className="text-xs text-coral font-medium">{fireError}</p>
                 )}
                 {fireSavedMsg && (
-                  <p className="text-xs text-sage-mint">{fireSavedMsg}</p>
+                  <p className="text-xs text-sage-mint dark:text-pine-text">{fireSavedMsg}</p>
                 )}
+              </Card>
 
-                {/* 4 Tiers Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                  {[
-                    fireMetrics.tiers.lean,
-                    fireMetrics.tiers.regular,
-                    fireMetrics.tiers.fat,
-                  ].map((tier) => (
-                    <div
-                      key={tier.tier}
-                      className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold">{tier.label}</span>
-                        <span className="text-[11px] font-semibold text-sage-mint tabular-nums">
-                          {tier.progressPct.toFixed(1)}%
-                        </span>
-                      </div>
-                      {privacyMask ? (
-                        <span className="block text-sm font-semibold tabular-nums">
-                          {maskText(currency)}
-                        </span>
-                      ) : (
-                        <TabularAmount
-                          amount={tier.fuNumber}
-                          currency={currency}
-                          decimals={0}
-                          className="block text-sm font-semibold"
-                        />
-                      )}
-                      <div className="h-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-sage-mint"
-                          style={{ width: `${Math.min(100, Math.max(0, tier.progressPct))}%` }}
-                        />
-                      </div>
-                      <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-                        {tier.fireDate
-                          ? `Est. ${formatYearMonthLabel(tier.fireDate)}`
-                          : 'Add growth history'}
-                      </p>
-                    </div>
-                  ))}
-
-                  {/* Coast FIRE */}
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3 space-y-1.5">
+              {/* 4 Tiers Grid (flat on canvas) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  fireMetrics.tiers.lean,
+                  fireMetrics.tiers.regular,
+                  fireMetrics.tiers.fat,
+                ].map((tier) => (
+                  <Card
+                    key={tier.tier}
+                    padding="sm"
+                    className="rounded-2xl space-y-1.5"
+                  >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold">
-                        {fireMetrics.tiers.coast.label}
-                      </span>
-                      <span className="text-[11px] font-semibold text-lavender tabular-nums">
-                        {fireMetrics.tiers.coast.progressPct.toFixed(1)}%
+                      <span className="text-xs font-semibold">{tier.label}</span>
+                      <span className="text-[11px] font-semibold text-sage-mint dark:text-pine-text tabular-nums">
+                        {tier.progressPct.toFixed(1)}%
                       </span>
                     </div>
                     {privacyMask ? (
@@ -2037,7 +2003,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                       </span>
                     ) : (
                       <TabularAmount
-                        amount={fireMetrics.tiers.coast.coastNumber}
+                        amount={tier.fuNumber}
                         currency={currency}
                         decimals={0}
                         className="block text-sm font-semibold"
@@ -2045,87 +2011,124 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     )}
                     <div className="h-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-lavender"
-                        style={{
-                          width: `${Math.min(100, Math.max(0, fireMetrics.tiers.coast.progressPct))}%`,
-                        }}
+                        className="h-full rounded-full bg-sage-mint"
+                        style={{ width: `${Math.min(100, Math.max(0, tier.progressPct))}%` }}
                       />
                     </div>
-                    <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      {fireMetrics.tiers.coast.isCoastReached
-                        ? 'Coast FIRE reached!'
-                        : `${fireMetrics.tiers.coast.yearsToRetirement}y horizon`}
+                    <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                      {tier.fireDate
+                        ? `Est. ${formatYearMonthLabel(tier.fireDate)}`
+                        : 'Add growth history'}
                     </p>
-                  </div>
-                </div>
+                  </Card>
+                ))}
 
-                {/* Safe Withdrawal Allowance */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                  <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Safe Yearly Allowance
+                {/* Coast FIRE */}
+                <Card padding="sm" className="rounded-2xl space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold">
+                      {fireMetrics.tiers.coast.label}
                     </span>
-                    {privacyMask ? (
-                      <span className="block text-sm font-semibold mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={fireMetrics.yearlySafeAllowance}
-                        currency={currency}
-                        decimals={0}
-                        className="block text-sm font-semibold mt-0.5"
-                      />
-                    )}
-                  </div>
-                  <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Safe Monthly Allowance
+                    <span className="text-[11px] font-semibold text-lavender tabular-nums">
+                      {fireMetrics.tiers.coast.progressPct.toFixed(1)}%
                     </span>
-                    {privacyMask ? (
-                      <span className="block text-sm font-semibold mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={fireMetrics.monthlySafeAllowance}
-                        currency={currency}
-                        decimals={0}
-                        className="block text-sm font-semibold mt-0.5"
-                      />
-                    )}
                   </div>
-                  <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] p-3">
-                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                      Safe Daily Allowance
+                  {privacyMask ? (
+                    <span className="block text-sm font-semibold tabular-nums">
+                      {maskText(currency)}
                     </span>
-                    {privacyMask ? (
-                      <span className="block text-sm font-semibold mt-0.5 tabular-nums">
-                        {maskText(currency)}
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={fireMetrics.dailySafeAllowance}
-                        currency={currency}
-                        decimals={2}
-                        className="block text-sm font-semibold mt-0.5"
-                      />
-                    )}
+                  ) : (
+                    <TabularAmount
+                      amount={fireMetrics.tiers.coast.coastNumber}
+                      currency={currency}
+                      decimals={0}
+                      className="block text-sm font-semibold"
+                    />
+                  )}
+                  <div className="h-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-lavender"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, fireMetrics.tiers.coast.progressPct))}%`,
+                      }}
+                    />
                   </div>
-                </div>
+                  <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    {fireMetrics.tiers.coast.isCoastReached
+                      ? 'Coast FIRE reached!'
+                      : `${fireMetrics.tiers.coast.yearsToRetirement}y horizon`}
+                  </p>
+                </Card>
+              </div>
 
-                {/* Milestone Table */}
+              {/* Safe Withdrawal Allowance (flat on canvas) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Safe Yearly Allowance
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-sm font-semibold mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={fireMetrics.yearlySafeAllowance}
+                      currency={currency}
+                      decimals={0}
+                      className="block text-sm font-semibold mt-0.5"
+                    />
+                  )}
+                </Card>
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Safe Monthly Allowance
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-sm font-semibold mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={fireMetrics.monthlySafeAllowance}
+                      currency={currency}
+                      decimals={0}
+                      className="block text-sm font-semibold mt-0.5"
+                    />
+                  )}
+                </Card>
+                <Card padding="sm" className="rounded-2xl">
+                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                    Safe Daily Allowance
+                  </span>
+                  {privacyMask ? (
+                    <span className="block text-sm font-semibold mt-0.5 tabular-nums">
+                      {maskText(currency)}
+                    </span>
+                  ) : (
+                    <TabularAmount
+                      amount={fireMetrics.dailySafeAllowance}
+                      currency={currency}
+                      decimals={2}
+                      className="block text-sm font-semibold mt-0.5"
+                    />
+                  )}
+                </Card>
+              </div>
+
+              {/* Milestone Table */}
+              <Card padding="md">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
+                  <table className="w-full text-left border-collapse text-xs tabular-nums">
                     <thead>
-                      <tr className="border-b border-black/[0.06] dark:border-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark">
+                      <tr className="border-b border-black/[0.06] dark:border-white/[0.06] text-ink-muted-light dark:text-ink-muted-dark">
                         <th className="py-2 pr-3 font-medium">Milestone</th>
                         <th className="py-2 px-3 font-medium text-right">Target</th>
                         <th className="py-2 px-3 font-medium text-right">Remaining</th>
                         <th className="py-2 pl-3 font-medium text-right">Projected Date</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                    <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.04]">
                       {fireMetrics.milestones.map((m) => (
                         <tr key={m.thresholdPct}>
                           <td className="py-2 pr-3 font-medium tabular-nums">
@@ -2167,8 +2170,8 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 </div>
               </Card>
 
-              {/* 18M Burn Rate & Runway Card */}
-              <Card padding="md" className="space-y-3">
+              {/* 18M Burn Rate & Runway (flat on canvas) */}
+              <div className="space-y-3 pt-1">
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="w-4 h-4 text-coral" />
                   <h3 className="text-base font-semibold tracking-tight">
@@ -2176,8 +2179,8 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   </h3>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Card padding="sm" className="rounded-2xl">
                     <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
                       Avg Monthly Burn ({runway.burnWindowUsed}M)
                     </span>
@@ -2193,9 +2196,9 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                         className="block text-base font-semibold text-coral mt-0.5"
                       />
                     )}
-                  </div>
+                  </Card>
 
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
+                  <Card padding="sm" className="rounded-2xl">
                     <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                       Estimated Runway
                     </span>
@@ -2204,9 +2207,9 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                         ? '∞'
                         : `${runway.runwayMonths.toFixed(1)} months`}
                     </p>
-                  </div>
+                  </Card>
 
-                  <div className="rounded-2xl bg-surface-muted-light/80 dark:bg-surface-muted-dark/80 p-3">
+                  <Card padding="sm" className="rounded-2xl">
                     <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                       12M No-Income NW
                     </span>
@@ -2227,9 +2230,9 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                         className="block text-base font-semibold mt-0.5"
                       />
                     )}
-                  </div>
+                  </Card>
                 </div>
-              </Card>
+              </div>
             </div>
           )}
         </div>

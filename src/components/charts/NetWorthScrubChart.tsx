@@ -247,7 +247,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 className="text-sm font-semibold text-ink-light dark:text-ink-dark"
               />
               {displayPoint.isProjection ? (
-                <span className="rounded-full bg-lavender/15 text-[#4959B8] dark:text-[#B5C0FF] px-2 py-0.5 text-[11px] font-medium">
+                <span className="rounded-full bg-lavender/15 text-[#3D6582] dark:text-[#98BDD8] px-2 py-0.5 text-[11px] font-medium">
                   1Y Runway
                 </span>
               ) : displayPoint.momChange !== null ? (
@@ -294,7 +294,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 className={[
                   'rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
                   active
-                    ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                    ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
                     : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08]',
                 ].join(' ')}
               >
@@ -310,8 +310,8 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
               className={[
                 'rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer border',
                 showRunway
-                  ? 'bg-lavender/18 text-[#4959B8] dark:text-[#B5C0FF] border-lavender/40'
-                  : 'border-black/[0.08] dark:border-white/[0.1] text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.08]',
+                  ? 'bg-lavender/18 text-[#3D6582] dark:text-[#98BDD8] border-lavender/40'
+                  : 'border-black/[0.08] dark:border-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.08]',
               ].join(' ')}
             >
               +1Y Runway
@@ -375,7 +375,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
             <path
               d={projectionPath}
               fill="none"
-              stroke="#8C9EFF"
+              stroke="#6089A8"
               strokeWidth={2.25}
               strokeDasharray="6 5"
               strokeLinecap="round"
@@ -389,7 +389,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
               cx={coords[0].x}
               cy={coords[0].y}
               r={4.5}
-              fill={coords[0].pt.isProjection ? '#8C9EFF' : '#2D7A59'}
+              fill={coords[0].pt.isProjection ? '#6089A8' : '#2D7A59'}
               className="stroke-surface-light dark:stroke-surface-dark"
               strokeWidth={2}
               data-testid="single-point-dot"
@@ -413,7 +413,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 cx={activeCoord.x}
                 cy={activeCoord.y}
                 r={5.5}
-                fill={activeCoord.pt.isProjection ? '#8C9EFF' : '#2D7A59'}
+                fill={activeCoord.pt.isProjection ? '#6089A8' : '#2D7A59'}
                 className="stroke-surface-light dark:stroke-surface-dark"
                 strokeWidth={2}
               />

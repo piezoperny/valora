@@ -19,7 +19,7 @@ const PAD_TOP = 18;
 const PAD_BOTTOM = 24;
 
 const ETF_COLOR = '#2D7A59';
-const CASH_COLOR = '#8C9EFF';
+const CASH_COLOR = '#6089A8';
 
 export const PortfolioColumnsChart: React.FC<PortfolioColumnsChartProps> = ({
   timeline,

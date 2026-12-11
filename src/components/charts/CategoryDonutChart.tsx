@@ -15,7 +15,7 @@ export interface CategoryDonutChartProps {
 
 const PASTEL_PALETTE = [
   '#2D7A59', // botanical pine
-  '#8C9EFF', // lavender
+  '#6089A8', // slate-blue
   '#E57373', // coral
   '#E6A23C', // warm amber
   '#7CC6FE', // sky pastel

@@ -21,10 +21,10 @@ export interface PortfolioPerformanceChartProps {
 }
 
 const DEFAULT_CHART_WIDTH = 680;
-const PAD_X = 16;
-const PAD_LEFT_RETURN = 42;
+const PAD_X = 20;
+const PAD_LEFT_RETURN = 44;
 const PAD_TOP = 18;
-const PAD_BOTTOM = 24;
+const PAD_BOTTOM = 28;
 const NICE_PCT_STEPS = [2, 5, 10, 20, 25, 50, 100, 200] as const;
 
 export function computeNicePctTicks(
@@ -327,7 +327,7 @@ export const PortfolioPerformanceChart: React.FC<
   return (
     <Card padding="lg" className={className}>
       {/* Top Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3">
         <SegmentedControl
           value={mode}
           onChange={setMode}
@@ -339,7 +339,7 @@ export const PortfolioPerformanceChart: React.FC<
         />
 
         <div
-          className="inline-flex items-center gap-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] p-1"
+          className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted-light dark:bg-canvas-dark/80 border border-black/[0.04] dark:border-white/[0.04] p-1"
           role="group"
           aria-label="Performance range"
         >
@@ -351,9 +351,9 @@ export const PortfolioPerformanceChart: React.FC<
                 type="button"
                 onClick={() => onRangeChange(r.value)}
                 className={[
-                  'px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer',
+                  'px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer',
                   active
-                    ? 'bg-[#2D7A59] text-white shadow-sm'
+                    ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
                     : 'text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
                 ].join(' ')}
               >
@@ -365,13 +365,13 @@ export const PortfolioPerformanceChart: React.FC<
       </div>
 
       {/* KPI Summary Block */}
-      <div className="mb-4">
+      <div className="mb-3">
         {mode === 'return' ? (
-          <div className="flex flex-wrap items-baseline gap-3">
+          <div className="flex flex-wrap items-baseline gap-2.5">
             <span
               data-testid="return-kpi-value"
               className={[
-                'text-2xl sm:text-3xl font-bold tabular-nums',
+                'text-2xl sm:text-3xl font-bold tracking-[-0.02em] tabular-nums',
                 (displayPoint?.twrPct ?? 0) >= 0
                   ? 'text-[#2D7A59] dark:text-[#4EB889]'
                   : 'text-[#E57373]',
@@ -394,12 +394,12 @@ export const PortfolioPerformanceChart: React.FC<
             )}
           </div>
         ) : (
-          <div className="flex flex-wrap items-baseline gap-3">
+          <div className="flex flex-wrap items-baseline gap-2.5">
             <TabularAmount
               amount={displayPoint?.marketValue ?? 0}
               currency={currency}
               privacyMask={privacyMask}
-              className="text-2xl sm:text-3xl font-bold text-[#111312] dark:text-[#FAF8F5]"
+              className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[#111312] dark:text-[#FAF8F5]"
             />
             {displayPoint && (
               <PillBadge
@@ -431,7 +431,7 @@ export const PortfolioPerformanceChart: React.FC<
         )}
 
         {/* Secondary Metrics Row */}
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs text-ink-muted-light dark:text-ink-muted-dark">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-muted-light dark:text-ink-muted-dark">
           {mode === 'return' && (
             <div className="flex items-center gap-1.5">
               <span>Market value</span>

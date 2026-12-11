@@ -484,8 +484,8 @@ def run_mobile_suite(browser) -> None:
         page.wait_for_timeout(150)
         print("[PASS] Mobile 2. Slide-over Wealth drawer verified")
 
-        # 3. Mobile Quick-Add FAB
-        page.locator("[data-testid='mobile-quick-add-btn']").click()
+        # 3. Mobile Quick-Add (contextual header action)
+        page.locator("[data-testid='home-add-tx-btn']").click()
         page.wait_for_selector("[data-testid='tx-amount-input']", timeout=5000)
         page.locator("[data-testid='tx-amount-input']").fill("8.50")
         page.locator("[data-testid='tx-notes-input']").fill("Mobile Matcha")

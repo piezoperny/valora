@@ -11,9 +11,9 @@ export interface SpendingPaceChartProps {
 }
 
 const CHART_WIDTH = 560;
-const PAD_X = 16;
+const PAD_X = 20;
 const PAD_TOP = 16;
-const PAD_BOTTOM = 24;
+const PAD_BOTTOM = 28;
 
 export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
   pace,

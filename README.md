@@ -10,7 +10,8 @@
 - **Botanical Pine & Apple-Satin Adaptive PWA**:
   - Custom Apple-satin folded-V icon crafted for **Samsung One UI / Android adaptive masks** (`icon-maskable-512.png`, `apple-touch-icon.png`), with WCAG AA+ dark-mode pine contrast and native dark-mode form controls.
   - **Desktop (`>= 1024px`)**: Collapsible sidebar with live wealth tree, keyboard shortcuts (`N` Quick-Add, `/` search), Privacy Mode (`privacyMask`), and a full **Jan–Dec / H1–H2 Spreadsheet Year Matrix** with inline-editable ETF & Cash Account cells.
-  - **Mobile / Android (`< 1024px`)**: Floating bottom pill navigation, tactile `+` Quick-Add FAB with expression calculator & split/refund support, touch-scrubbable charts, and guided **Monthly Check-In** cards.
+  - **Mobile / Android (`< 1024px`)**: Clean bottom tab bar, contextual header quick-add actions (`+ Add transaction`, `+ Log trade`), compact `Filters` bottom sheet on Transactions, touch-scrubbable charts, and guided **Monthly Check-In** cards.
+  - **Minimalist Dark-Mode Surface Hierarchy**: 3-tier charcoal surfaces (`#111312` / `#1A1D1B` / `#232724`) with subtle `rgba(255,255,255,0.04)` borders and `0.07` top-edge highlights, `tabular-nums` alignment with muted decimal cents, and a harmonized emerald, desaturated slate-blue (`#6089A8`), and coral chart palette.
 - **Portfolio & Hybrid Trade Ledger**:
   - Track ETF/stock holdings via monthly snapshots and/or logged buy/sell/split trades with hybrid continuity, Modified Dietz TWR %, and BG Saxo-inspired `Return %` performance chart.
 - **Insights & FIRE Analytics**:

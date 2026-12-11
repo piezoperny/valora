@@ -22,12 +22,40 @@ export interface StackedNetWorthChartProps {
 }
 
 const CHART_W = 640;
-const PAD_X = 16;
+const PAD_X = 20;
 const PAD_TOP = 18;
-const PAD_BOTTOM = 26;
+const PAD_BOTTOM = 28;
+
+function topRoundedRectPath(x: number, y: number, w: number, h: number, radius: number): string {
+  const r = Math.min(radius, w / 2, h);
+  if (r <= 0) return `M ${x} ${y} H ${x + w} V ${y + h} H ${x} Z`;
+  return [
+    `M ${x} ${y + h}`,
+    `V ${y + r}`,
+    `Q ${x} ${y} ${x + r} ${y}`,
+    `H ${x + w - r}`,
+    `Q ${x + w} ${y} ${x + w} ${y + r}`,
+    `V ${y + h}`,
+    'Z',
+  ].join(' ');
+}
+
+function bottomRoundedRectPath(x: number, y: number, w: number, h: number, radius: number): string {
+  const r = Math.min(radius, w / 2, h);
+  if (r <= 0) return `M ${x} ${y} H ${x + w} V ${y + h} H ${x} Z`;
+  return [
+    `M ${x} ${y}`,
+    `H ${x + w}`,
+    `V ${y + h - r}`,
+    `Q ${x + w} ${y + h} ${x + w - r} ${y + h}`,
+    `H ${x + r}`,
+    `Q ${x} ${y + h} ${x} ${y + h - r}`,
+    'Z',
+  ].join(' ');
+}
 
 const SERIES_META = [
-  { key: 'cash', label: 'Cash', color: '#8C9EFF' },
+  { key: 'cash', label: 'Cash', color: '#6089A8' },
   { key: 'portfolios', label: 'Portfolios', color: '#2D7A59' },
   { key: 'realEstateAndVehicles', label: 'Real Estate & Vehicles', color: '#3B966E' },
   { key: 'ventures', label: 'Ventures', color: '#E6A23C' },
@@ -39,7 +67,7 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
   wealthSeries,
   currency = '€',
   privacyMask = false,
-  height = 260,
+  height = 264,
   className = '',
 }) => {
   const [range, setRange] = useState<'12M' | '24M' | 'All'>('12M');
@@ -104,7 +132,7 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
       const posRects: Array<{ label: string; color: string; y: number; h: number }> = [];
 
       const layers = [
-        { label: 'Cash', color: '#8C9EFF', val: p.cash },
+        { label: 'Cash', color: '#6089A8', val: p.cash },
         { label: 'Portfolios', color: '#2D7A59', val: p.portfolios },
         { label: 'Real Estate & Vehicles', color: '#3B966E', val: p.realEstateAndVehicles },
         { label: 'Ventures', color: '#E6A23C', val: p.ventures },
@@ -173,7 +201,7 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
           </span>
         </div>
 
-        <div className="inline-flex rounded-full p-0.5 bg-surface-muted-light dark:bg-surface-muted-dark">
+        <div className="inline-flex rounded-full p-0.5 bg-surface-muted-light dark:bg-canvas-dark/80 border border-black/[0.04] dark:border-white/[0.04]">
           {(['12M', '24M', 'All'] as const).map((r) => (
             <button
               key={r}
@@ -185,7 +213,7 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
               className={[
                 'px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer',
                 range === r
-                  ? 'bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark shadow-2xs'
+                  ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
                   : 'text-ink-muted-light dark:text-ink-muted-dark',
               ].join(' ')}
             >
@@ -284,31 +312,41 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
               onClick={() => setHoverIdx(hoverIdx === i ? null : i)}
               className="cursor-pointer"
             >
-              {col.posRects.map((rect, rIdx) => (
-                <rect
-                  key={`${rect.label}-${rIdx}`}
-                  x={barX}
-                  y={rect.y}
-                  width={geometry.barW}
-                  height={rect.h}
-                  rx={rIdx === col.posRects.length - 1 ? 2 : 0}
-                  fill={rect.color}
-                />
-              ))}
+              {col.posRects.map((rect, rIdx) => {
+                const isTopSegment = rIdx === col.posRects.length - 1;
+                return isTopSegment ? (
+                  <path
+                    key={`${rect.label}-${rIdx}`}
+                    d={topRoundedRectPath(barX, rect.y, geometry.barW, rect.h, 4)}
+                    fill={rect.color}
+                  />
+                ) : (
+                  <rect
+                    key={`${rect.label}-${rIdx}`}
+                    x={barX}
+                    y={rect.y}
+                    width={geometry.barW}
+                    height={rect.h}
+                    fill={rect.color}
+                  />
+                );
+              })}
               {col.liabRect && (
-                <rect
-                  x={barX}
-                  y={col.liabRect.y}
-                  width={geometry.barW}
-                  height={col.liabRect.h}
-                  rx={2}
+                <path
+                  d={bottomRoundedRectPath(
+                    barX,
+                    col.liabRect.y,
+                    geometry.barW,
+                    col.liabRect.h,
+                    4,
+                  )}
                   fill="#E57373"
                 />
               )}
               {showLabel && (
                 <text
                   x={col.centerX}
-                  y={height - 6}
+                  y={height - 8}
                   textAnchor="middle"
                   className="fill-ink-muted-light dark:fill-ink-muted-dark text-[10px] tabular-nums"
                 >

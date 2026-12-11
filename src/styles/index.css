@@ -15,7 +15,7 @@
   --color-pine-bright: #3B966E;
   --color-pine-text: #2D7A59;
   --color-coral: #E57373;
-  --color-lavender: #8C9EFF;
+  --color-lavender: #6089A8;
   --color-amber-pastel: #E6A23C;
   --color-ink-light: #181A19;
   --color-ink-dark: #F3F2EE;
@@ -35,6 +35,12 @@
     color: var(--color-ink-light);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
+  }
+
+  table,
+  th,
+  td {
+    font-variant-numeric: tabular-nums;
   }
 
   html.dark {

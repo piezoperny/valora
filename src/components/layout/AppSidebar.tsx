@@ -768,37 +768,49 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       {/* ===================================================================== */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile Top Bar (< 1024px) */}
-        <header className="lg:hidden sticky top-0 z-30 bg-canvas-light/90 dark:bg-canvas-dark/90 backdrop-blur-md border-b border-black/[0.05] dark:border-white/[0.06] px-4 py-3 flex items-center justify-between gap-2">
+        <header className="lg:hidden sticky top-0 z-30 bg-canvas-light/90 dark:bg-canvas-dark/90 backdrop-blur-md border-b border-black/[0.05] dark:border-white/[0.04] px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <ValoraLogo variant="tile" size={32} />
             <ValoraWordmark className="text-base" />
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setMobileWealthOpen(true)}
-              data-testid="mobile-wealth-drawer-btn"
-              aria-label="Open wealth overview"
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
-            >
-              <Wallet className="w-3.5 h-3.5 text-pine-text" />
-              {renderAmount(wealth.totalNetWorth)}
-            </button>
+            {(() => {
+              const showNetWorthAmount =
+                activeTab === 'ledger' || activeTab === 'vault';
+              return (
+                <button
+                  type="button"
+                  onClick={() => setMobileWealthOpen(true)}
+                  data-testid="mobile-wealth-drawer-btn"
+                  aria-label="Open wealth overview"
+                  title="Wealth overview"
+                  className={[
+                    'inline-flex items-center rounded-full text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer',
+                    showNetWorthAmount ? 'gap-1.5 px-2.5 py-1.5' : 'p-2',
+                  ].join(' ')}
+                >
+                  <Wallet className="w-4 h-4 text-pine-text" />
+                  {showNetWorthAmount ? renderAmount(wealth.totalNetWorth) : null}
+                </button>
+              );
+            })()}
 
-            <SidebarSyncPill
-              state={syncState}
-              dirtyCount={dirtyCount}
-              lastSyncedAtMs={lastSyncedAtMs}
-              compact
-              onClick={handleSyncPillClick}
-            />
+            {(syncState !== 'synced' && syncState !== 'unlinked') || dirtyCount > 0 ? (
+              <SidebarSyncPill
+                state={syncState}
+                dirtyCount={dirtyCount}
+                lastSyncedAtMs={lastSyncedAtMs}
+                compact
+                onClick={handleSyncPillClick}
+              />
+            ) : null}
 
             <button
               type="button"
               onClick={onTogglePrivacyMask}
               aria-label={privacyMask ? 'Show amounts' : 'Hide amounts'}
-              className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+              className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
             >
               {privacyMask ? (
                 <EyeOff className="w-4 h-4 text-coral" />
@@ -811,21 +823,21 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               type="button"
               onClick={onCycleTheme}
               aria-label={`Theme: ${theme}`}
-              className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+              className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
             >
               <ThemeIcon className="w-4 h-4" />
             </button>
           </div>
         </header>
 
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 pb-28 lg:pb-8">
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8">
           {children}
         </main>
 
-        {/* Mobile Bottom Tab Bar + Floating + Quick-Add */}
+        {/* Mobile Bottom Tab Bar */}
         <nav
           aria-label="Mobile navigation"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-md border-t border-black/[0.06] dark:border-white/[0.08] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-md border-t border-black/[0.06] dark:border-white/[0.04] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         >
           <div className="flex items-center justify-around max-w-md mx-auto">
             {NAV_ITEMS.map((item) => {
@@ -852,16 +864,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             })}
           </div>
         </nav>
-
-        <button
-          type="button"
-          onClick={onAddTransaction}
-          data-testid="mobile-quick-add-btn"
-          aria-label="Add transaction"
-          className="lg:hidden fixed right-4 bottom-20 z-30 w-12 h-12 rounded-full bg-pine text-white shadow-lg flex items-center justify-center hover:bg-pine-deep active:scale-95 transition-all cursor-pointer"
-        >
-          <Plus className="w-5 h-5" />
-        </button>
 
         {/* Mobile Slide-Over Wealth Drawer */}
         {mobileWealthOpen ? (

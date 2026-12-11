@@ -16,7 +16,7 @@ const PAD_X = 24;
 const PAD_TOP = 20;
 const PAD_BOTTOM = 28;
 
-const BASE_COLOR = '#8C9EFF';
+const BASE_COLOR = '#6089A8';
 const CONTRIB_COLOR = '#3B966E';
 const GROWTH_COLOR = '#2D7A59';
 

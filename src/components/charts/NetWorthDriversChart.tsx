@@ -10,16 +10,16 @@ export interface NetWorthDriversChartProps {
 }
 
 const CHART_W = 640;
-const TOP_H = 210;
-const BOT_H = 200;
-const PAD_X = 16;
+const TOP_H = 214;
+const BOT_H = 204;
+const PAD_X = 20;
 const PAD_TOP = 18;
-const PAD_BOTTOM = 24;
+const PAD_BOTTOM = 28;
 
 const SAVED_COLOR = '#2D7A59';
-const GROWN_COLOR = '#8C9EFF';
+const GROWN_COLOR = '#6089A8';
 const PORTFOLIO_PALETTE = [
-  '#8C9EFF',
+  '#6089A8',
   '#3B966E',
   '#E6A23C',
   '#52AD84',
