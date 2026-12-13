@@ -89,13 +89,14 @@ function parseYearMonthKey(date: string): number {
 export function normalizeLedger(
   transactions: readonly Transaction[],
 ): NormalizedLedger {
+  const len = transactions.length;
   const refundTotalByExpenseId = new Map<string, number>();
   let suppressedSplitParentIds: Set<string> | null = null;
   let activeSplitParentIds: Set<string> | null = null;
   let refundCandidates: Transaction[] | null = null;
 
-  // Pass 1: Collect split_parent states and candidate refund deposits
-  for (let i = 0; i < transactions.length; i++) {
+  // Pass 1: Collect split_parent states and candidate refund deposits (zero hash lookups on normal rows)
+  for (let i = 0; i < len; i++) {
     const tx = transactions[i];
     if (tx.type === 'split_parent') {
       if (tx.deleted_at_ms !== null || tx.exclude_from_stats === 1) {
@@ -111,24 +112,26 @@ export function normalizeLedger(
       }
       continue;
     }
-    if (!Number.isFinite(tx.amount)) continue;
-    if (
-      tx.refund_of_tx_id !== null &&
-      tx.deleted_at_ms === null &&
-      tx.exclude_from_stats !== 1 &&
-      isDepositLike(tx)
-    ) {
-      if (refundCandidates === null) {
-        refundCandidates = [];
+    if (tx.refund_of_tx_id !== null) {
+      if (
+        tx.deleted_at_ms === null &&
+        tx.exclude_from_stats !== 1 &&
+        Number.isFinite(tx.amount) &&
+        isDepositLike(tx)
+      ) {
+        if (refundCandidates === null) {
+          refundCandidates = [];
+        }
+        refundCandidates.push(tx);
       }
-      refundCandidates.push(tx);
     }
   }
 
-  let orphanedRefundIds: Set<string> | null = null;
+  let validRefundCandidates: Transaction[] | null = null;
+  let refundTargets: Set<string> | null = null;
+  let hasSplitParentRefundTarget = false;
 
   if (refundCandidates !== null) {
-    const refundTargets = new Set<string>();
     for (let i = 0; i < refundCandidates.length; i++) {
       const r = refundCandidates[i];
       if (
@@ -138,112 +141,25 @@ export function normalizeLedger(
       ) {
         continue;
       }
-      refundTargets.add(r.refund_of_tx_id!);
-    }
-
-    const activeExpenseIds = new Set<string>();
-    let splitChildrenByParentId: Map<string, Array<{ id: string; gross: number }>> | null = null;
-
-    if (refundTargets.size > 0) {
-      for (let i = 0; i < transactions.length; i++) {
-        const tx = transactions[i];
-        if (tx.deleted_at_ms !== null) continue;
-        if (tx.type === 'split_parent') continue;
-        if (tx.exclude_from_stats === 1) continue;
-        if (!Number.isFinite(tx.amount)) continue;
-        if (
-          suppressedSplitParentIds !== null &&
-          tx.parent_tx_id !== null &&
-          suppressedSplitParentIds.has(tx.parent_tx_id)
-        ) {
-          continue;
-        }
-        const txType = tx.type;
-        const deposit = txType === 'deposit' || (txType !== 'withdrawal' && tx.amount > 0);
-        const withdrawal = !deposit && (txType === 'withdrawal' || tx.amount < 0);
-        if (!withdrawal) continue;
-
-        if (refundTargets.has(tx.id)) {
-          activeExpenseIds.add(tx.id);
-        }
-        if (
-          activeSplitParentIds !== null &&
-          tx.parent_tx_id !== null &&
-          activeSplitParentIds.has(tx.parent_tx_id) &&
-          refundTargets.has(tx.parent_tx_id)
-        ) {
-          if (splitChildrenByParentId === null) {
-            splitChildrenByParentId = new Map();
-          }
-          let list = splitChildrenByParentId.get(tx.parent_tx_id);
-          if (!list) {
-            list = [];
-            splitChildrenByParentId.set(tx.parent_tx_id, list);
-          }
-          list.push({
-            id: tx.id,
-            gross: tx.amount < 0 ? -tx.amount : tx.amount,
-          });
-        }
+      if (r.amount === 0) continue;
+      if (validRefundCandidates === null) {
+        validRefundCandidates = [];
+        refundTargets = new Set<string>();
       }
-    }
-
-    for (let i = 0; i < refundCandidates.length; i++) {
-      const r = refundCandidates[i];
-      if (
-        suppressedSplitParentIds !== null &&
-        r.parent_tx_id !== null &&
-        suppressedSplitParentIds.has(r.parent_tx_id)
-      ) {
-        continue;
-      }
-      const refundAmt = Math.abs(r.amount);
-      if (refundAmt <= 0) continue;
-
+      validRefundCandidates.push(r);
       const targetId = r.refund_of_tx_id!;
-      if (activeExpenseIds.has(targetId)) {
-        refundTotalByExpenseId.set(
-          targetId,
-          (refundTotalByExpenseId.get(targetId) ?? 0) + refundAmt,
-        );
-      } else if (
+      refundTargets!.add(targetId);
+      if (
+        !hasSplitParentRefundTarget &&
         activeSplitParentIds !== null &&
         activeSplitParentIds.has(targetId)
       ) {
-        const children = splitChildrenByParentId?.get(targetId);
-        let totalChildGross = 0;
-        if (children) {
-          for (let c = 0; c < children.length; c++) {
-            totalChildGross += children[c].gross;
-          }
-        }
-        if (children && children.length > 0 && totalChildGross > 0) {
-          for (let c = 0; c < children.length; c++) {
-            const child = children[c];
-            const share = refundAmt * (child.gross / totalChildGross);
-            refundTotalByExpenseId.set(
-              child.id,
-              (refundTotalByExpenseId.get(child.id) ?? 0) + share,
-            );
-          }
-        } else {
-          if (orphanedRefundIds === null) {
-            orphanedRefundIds = new Set<string>();
-          }
-          orphanedRefundIds.add(r.id);
-        }
-      } else {
-        // Target expense is soft-deleted, excluded, or missing: do not silently drop cash inflow
-        if (orphanedRefundIds === null) {
-          orphanedRefundIds = new Set<string>();
-        }
-        orphanedRefundIds.add(r.id);
+        hasSplitParentRefundTarget = true;
       }
     }
   }
 
-  const hasRefunds = refundTotalByExpenseId.size > 0;
-  const leafEntries: NormalizedLedgerEntry[] = new Array(transactions.length);
+  const leafEntries: NormalizedLedgerEntry[] = new Array(len);
   let leafCount = 0;
   const monthlyTotals = new Map<string, MonthlyCashflowTotals>();
 
@@ -255,8 +171,15 @@ export function normalizeLedger(
   const cacheYms: string[] = new Array(CACHE_SIZE);
   const cacheBuckets: MonthlyCashflowTotals[] = new Array(CACHE_SIZE);
 
-  // Pass 2: Build normalized leaf entries & monthly cashflow totals
-  for (let i = 0; i < transactions.length; i++) {
+  type RefundTargetRef = {
+    entry: NormalizedLedgerEntry;
+    bucket: MonthlyCashflowTotals;
+  };
+  let expenseTargetsById: Map<string, RefundTargetRef> | null = null;
+  let splitChildrenByParentId: Map<string, RefundTargetRef[]> | null = null;
+
+  // Pass 2: Build normalized leaf entries & monthly cashflow totals, capturing only refund targets
+  for (let i = 0; i < len; i++) {
     const tx = transactions[i];
     if (tx.deleted_at_ms !== null) continue;
     if (tx.type === 'split_parent') continue;
@@ -272,13 +195,8 @@ export function normalizeLedger(
 
     const txType = tx.type;
     const deposit = txType === 'deposit' || (txType !== 'withdrawal' && tx.amount > 0);
-    // Linked refund deposits reduce the original expense rather than counting as gross income;
-    // orphaned refunds (target deleted/excluded/missing) fall through as unlinked deposits.
-    if (
-      tx.refund_of_tx_id !== null &&
-      deposit &&
-      (orphanedRefundIds === null || !orphanedRefundIds.has(tx.id))
-    ) {
+    // Defer linked refund deposits to the O(R) post-pass so we know whether their target is active
+    if (tx.refund_of_tx_id !== null && deposit) {
       continue;
     }
 
@@ -332,21 +250,125 @@ export function normalizeLedger(
       };
       bucket.income += grossAmount;
     } else {
-      const refundedAmount = hasRefunds
-        ? (refundTotalByExpenseId.get(tx.id) ?? 0)
-        : 0;
-      const netAmount =
-        grossAmount > refundedAmount ? grossAmount - refundedAmount : 0;
-      leafEntries[leafCount++] = {
+      const entry: NormalizedLedgerEntry = {
         tx,
         kind: 'expense',
         yearMonth,
         day,
         grossAmount,
-        refundedAmount,
-        netAmount,
+        refundedAmount: 0,
+        netAmount: grossAmount,
       };
-      bucket.expenses += netAmount;
+      leafEntries[leafCount++] = entry;
+      bucket.expenses += grossAmount;
+
+      if (refundTargets !== null) {
+        if (refundTargets.has(tx.id)) {
+          if (expenseTargetsById === null) {
+            expenseTargetsById = new Map();
+          }
+          expenseTargetsById.set(tx.id, { entry, bucket });
+        }
+        if (
+          hasSplitParentRefundTarget &&
+          tx.parent_tx_id !== null &&
+          refundTargets.has(tx.parent_tx_id)
+        ) {
+          if (splitChildrenByParentId === null) {
+            splitChildrenByParentId = new Map();
+          }
+          let list = splitChildrenByParentId.get(tx.parent_tx_id);
+          if (!list) {
+            list = [];
+            splitChildrenByParentId.set(tx.parent_tx_id, list);
+          }
+          list.push({ entry, bucket });
+        }
+      }
+    }
+  }
+
+  // Post-pass (O(R) over refund candidates only): apply direct & pro-rata split_parent refunds,
+  // and preserve orphaned refunds (deleted/excluded/missing target) as unlinked income.
+  if (validRefundCandidates !== null) {
+    const touchedTargets: RefundTargetRef[] = [];
+
+    const emitOrphanedRefund = (r: Transaction, refundAmt: number) => {
+      const day = parseDayFromIsoDate(r.date);
+      const yearMonth = r.date.slice(0, 7);
+      let bucket = monthlyTotals.get(yearMonth);
+      if (!bucket) {
+        bucket = { income: 0, expenses: 0 };
+        monthlyTotals.set(yearMonth, bucket);
+      }
+      leafEntries[leafCount++] = {
+        tx: r,
+        kind: 'income',
+        yearMonth,
+        day,
+        grossAmount: refundAmt,
+        refundedAmount: 0,
+        netAmount: refundAmt,
+      };
+      bucket.income += refundAmt;
+    };
+
+    for (let i = 0; i < validRefundCandidates.length; i++) {
+      const r = validRefundCandidates[i];
+      const refundAmt = r.amount < 0 ? -r.amount : r.amount;
+      const targetId = r.refund_of_tx_id!;
+
+      const directTarget = expenseTargetsById?.get(targetId);
+      if (directTarget !== undefined) {
+        const prev = refundTotalByExpenseId.get(targetId) ?? 0;
+        if (prev === 0) {
+          touchedTargets.push(directTarget);
+        }
+        refundTotalByExpenseId.set(targetId, prev + refundAmt);
+      } else if (
+        hasSplitParentRefundTarget &&
+        activeSplitParentIds!.has(targetId)
+      ) {
+        const children = splitChildrenByParentId?.get(targetId);
+        let totalChildGross = 0;
+        if (children) {
+          for (let c = 0; c < children.length; c++) {
+            totalChildGross += children[c].entry.grossAmount;
+          }
+        }
+        if (children && children.length > 0 && totalChildGross > 0) {
+          for (let c = 0; c < children.length; c++) {
+            const child = children[c];
+            const share = refundAmt * (child.entry.grossAmount / totalChildGross);
+            const childId = child.entry.tx.id;
+            const prev = refundTotalByExpenseId.get(childId) ?? 0;
+            if (prev === 0) {
+              touchedTargets.push(child);
+            }
+            refundTotalByExpenseId.set(childId, prev + share);
+          }
+        } else {
+          emitOrphanedRefund(r, refundAmt);
+        }
+      } else {
+        emitOrphanedRefund(r, refundAmt);
+      }
+    }
+
+    for (let i = 0; i < touchedTargets.length; i++) {
+      const target = touchedTargets[i];
+      const totalRefunded = refundTotalByExpenseId.get(target.entry.tx.id) ?? 0;
+      const newNet =
+        target.entry.grossAmount > totalRefunded
+          ? target.entry.grossAmount - totalRefunded
+          : 0;
+      const delta = target.entry.netAmount - newNet;
+      target.entry.refundedAmount = totalRefunded;
+      target.entry.netAmount = newNet;
+      target.bucket.expenses -= delta;
+      if (target.bucket.expenses < 0) {
+        target.bucket.expenses = 0;
+      }
     }
   }
 
