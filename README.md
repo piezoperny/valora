@@ -6,24 +6,24 @@
 
 ## Key Features
 
-- **Offline-First SQLite-WASM (`valora.db`)**: Runs `@sqlite.org/sqlite-wasm` in a dedicated Web Worker using `opfs-sahpool` (with automatic IndexedDB fallback) — zero backend server, zero COOP/COEP headers required, works in Airplane Mode via Workbox precaching.
+- **Offline-First SQLite-WASM (`valora.db`)**: Runs `@sqlite.org/sqlite-wasm` in a dedicated Web Worker using `opfs-sahpool` (with automatic IndexedDB fallback and `.bak` corruption recovery) — zero backend server, zero COOP/COEP headers required, works in Airplane Mode via Workbox precaching with lazy-loaded heavy screens and zero dark-mode FOUC.
 - **Botanical Pine & Apple-Satin Adaptive PWA**:
   - Custom Apple-satin folded-V icon crafted for **Samsung One UI / Android adaptive masks** (`icon-maskable-512.png`, `apple-touch-icon.png`), with WCAG AA+ dark-mode pine contrast and native dark-mode form controls.
-  - **Desktop (`>= 1024px`)**: Collapsible sidebar with live wealth tree, keyboard shortcuts (`N` Quick-Add, `/` search), Privacy Mode (`privacyMask`), and a full **Jan–Dec / H1–H2 Spreadsheet Year Matrix** with inline-editable ETF & Cash Account cells.
-  - **Mobile / Android (`< 1024px`)**: Clean bottom tab bar, contextual header quick-add actions (`+ Add transaction`, `+ Log trade`), compact `Filters` bottom sheet on Transactions, touch-scrubbable charts, and guided **Monthly Check-In** cards.
+  - **Desktop (`>= 1024px`)**: Collapsible sidebar with live wealth tree, keyboard shortcuts (`N` Quick-Add, `/` search), strict **Privacy Mode** (locks inline/check-in editing with one-click *Reveal to edit* and masks chart ticks, percentages, and Pivot heatmaps), and a full **Jan–Dec / H1–H2 Spreadsheet Year Matrix** with inline-editable ETF & Cash Account cells.
+  - **Mobile / Android (`< 1024px`)**: Clean bottom tab bar, persistent global header Quick-Add (`+`) button across all tabs, compact `Filters` bottom sheet on Transactions, custom calendar date picker across forms & filters, unified touch-drag scrubbing across all charts, smart expression amount input (`(...)`, `×`, `÷`, `−`), and guided **Monthly Check-In** cards.
   - **Minimalist Dark-Mode Surface Hierarchy**: 3-tier charcoal surfaces (`#111312` / `#1A1D1B` / `#232724`) with subtle `rgba(255,255,255,0.04)` borders and `0.07` top-edge highlights, `tabular-nums` alignment with muted decimal cents, and a harmonized emerald, desaturated slate-blue (`#6089A8`), and coral chart palette.
 - **Portfolio & Hybrid Trade Ledger**:
-  - Track ETF/stock holdings via monthly snapshots and/or logged buy/sell/split trades with hybrid continuity, Modified Dietz TWR %, and BG Saxo-inspired `Return %` performance chart.
+  - Track ETF/stock holdings via monthly snapshots and/or logged buy/sell/split trades with hybrid continuity, prior month-end `0%` range-anchored Modified Dietz TWR % (`3M`, `6M`, `YTD`, `1Y`, `ALL`), and a BG Saxo-inspired `Return %` performance chart.
 - **Insights & FIRE Analytics**:
-  - Interactive Net Worth scrub chart (`6M`, `1Y`, `ALL`, `+1Y Runway`), Net Worth Drivers (`Saved vs Grown`), Stacked Wealth breakdown, and Cash & Money Flow (`YYYY-MM`, `YYYY`, `ALL`).
-  - Monthly Category Pivot Matrix (`Category × Month`), Spending Pace, Categories Watchlist, and live **FIRE Simulator** (Lean / Regular / Fat FIRE + multi-horizon projection).
+  - Interactive touch-scrubbable Net Worth chart (`6M`, `1Y`, `ALL`, `+1Y Runway`), Net Worth Drivers (`Saved vs Grown`), Stacked Wealth breakdown, and Cash & Money Flow (`YYYY-MM`, `YYYY`, `ALL`).
+  - Category-filterable Monthly Pivot Matrix (`Category × Month`), Spending Pace, Categories Watchlist, and live **FIRE Simulator** (Lean / Regular / Fat FIRE + multi-horizon projection with unified active-month savings pace and effective monthly compounding).
 - **Google Drive Smart Row-Level Sync**:
   - Client-side Google Identity Services (`drive.file` scope) + Google Picker API (see [`GDRIVE_SETUP.md`](./GDRIVE_SETUP.md))
   - In-place `PATCH` updates by `fileId` to preserve Google Drive Version History + `transactions.csv` mirror
-  - Automatic row-by-row `ATTACH DATABASE` merge with topological FK ordering, secondary-key conflict handling, and side-by-side Conflict Resolution modal
-- **Recursive GFS Backups & Portable Export**:
-  - Automatic local Grandfather-Father-Son backups (OPFS / IndexedDB: 30 daily, 24 monthly, unlimited yearly) + Google Drive mirroring
-  - Direct `valora.db` load/download (with SQLite integrity check & rollback) and RFC-4180 / formula-injection-safe `transactions.csv` import & export
+  - Automatic row-by-row `ATTACH DATABASE` merge with topological FK ordering, offline multi-device edit reconciliation, concurrent-edit pull protection, secondary-key conflict handling, side-by-side Conflict Resolution modal, and automatic sync pause with a **Push to Drive / Unlink / Resume** banner after backup restore or `.db` import
+- **Recursive GFS & Pre-Sync Backups + Portable Export**:
+  - Automatic local Grandfather-Father-Son backups (OPFS / metadata-indexed IndexedDB: 30 daily, 24 monthly, unlimited yearly) plus a dedicated rolling 3-slot `pre-sync` tier and Google Drive mirroring
+  - Direct `valora.db` load/download (with SQLite integrity check & rollback) and RFC-4180 / formula-injection-safe `transactions.csv` import & export (with column-wide MDY/DMY date inference and accounting-negative parsing)
 - **Live ETF Quotes**: Optional **TwelveData** or **Finnhub** API key stored strictly in `localStorage` (never in `valora.db`), plus manual unit price override anytime.
 - **Local Security**: Optional PBKDF2-SHA256 device PIN lock, verified **WebAuthn** biometric unlock (Android fingerprint / Touch ID / Windows Hello), and **AES-256-GCM** passphrase-encrypted JSON backup export/import (including full trade history).
 
