@@ -42,11 +42,21 @@ import {
   type QuickAddTransactionPayload,
 } from './components/forms';
 import { HomeScreen } from './screens/HomeScreen';
-import { LedgerScreen } from './screens/LedgerScreen';
 import { PortfolioScreen } from './screens/PortfolioScreen';
-import { SnapshotsMatrixScreen } from './screens/SnapshotsMatrixScreen';
-import { InsightsScreen } from './screens/InsightsScreen';
-import { VaultScreen } from './screens/VaultScreen';
+const LedgerScreen = React.lazy(() =>
+  import('./screens/LedgerScreen').then((m) => ({ default: m.LedgerScreen })),
+);
+const SnapshotsMatrixScreen = React.lazy(() =>
+  import('./screens/SnapshotsMatrixScreen').then((m) => ({
+    default: m.SnapshotsMatrixScreen,
+  })),
+);
+const InsightsScreen = React.lazy(() =>
+  import('./screens/InsightsScreen').then((m) => ({ default: m.InsightsScreen })),
+);
+const VaultScreen = React.lazy(() =>
+  import('./screens/VaultScreen').then((m) => ({ default: m.VaultScreen })),
+);
 import { computeSnapshotAfterTrade } from './domain/portfolio';
 import type { HoldingTrade } from './types/models';
 import { RetireEntityModal } from './components/forms';
@@ -101,10 +111,11 @@ function applyThemeToDocument(mode: ThemeMode): void {
 
   root.classList.toggle('dark', isDark);
 
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) {
-    metaTheme.setAttribute('content', isDark ? '#111312' : '#FAF8F5');
-  }
+  const color = isDark ? '#111312' : '#FAF8F5';
+  const metaThemes = document.querySelectorAll('meta[name="theme-color"]');
+  metaThemes.forEach((meta) => {
+    meta.setAttribute('content', color);
+  });
 }
 
 function createUuid(): string {
@@ -174,7 +185,7 @@ const ConflictRowSummary: React.FC<{
   return (
     <div className="space-y-1 text-[11px]">
       {isDeleted && (
-        <span className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold bg-coral-pastel/15 text-coral-pastel">
+        <span className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold bg-coral/15 text-coral">
           Deleted
         </span>
       )}
@@ -231,6 +242,8 @@ export function App() {
   } | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [syncMeta, setSyncMeta] = useState<Record<string, string>>({});
+  const [restoreSyncBusy, setRestoreSyncBusy] = useState(false);
+  const [restoreSyncError, setRestoreSyncError] = useState<string | null>(null);
 
   const backupManager = useMemo(
     () =>
@@ -501,7 +514,7 @@ export function App() {
     let unsubMutate: (() => void) | null = null;
 
     syncOrchestrator.setBeforeMutateLocalDbHandler(async () => {
-      await backupManager.runBackupCycle({ force: true });
+      await backupManager.runPreSyncBackup();
     });
 
     client
@@ -993,7 +1006,7 @@ export function App() {
     const statements = ids.map((id) => ({
       sql: `UPDATE transactions
             SET category_id = ?, primary_category = ?, secondary_category = ?, updated_at_ms = ?
-            WHERE id = ?`,
+            WHERE id = ? AND type != 'split_parent'`,
       bind: [
         category.category_id,
         category.primary_category,
@@ -1013,8 +1026,8 @@ export function App() {
     const statements = ids.map((id) => ({
       sql: `UPDATE transactions
             SET exclude_from_stats = ?, updated_at_ms = ?
-            WHERE id = ?`,
-      bind: [exclude ? 1 : 0, now, id],
+            WHERE id = ? OR parent_tx_id = ?`,
+      bind: [exclude ? 1 : 0, now, id, id],
     }));
     await client.executeBatch(statements);
     await client.syncMeta.setLocalDirty(true);
@@ -1027,8 +1040,8 @@ export function App() {
     const statements = ids.map((id) => ({
       sql: `UPDATE transactions
             SET deleted_at_ms = ?, updated_at_ms = ?
-            WHERE id = ?`,
-      bind: [now, now, id],
+            WHERE id = ? OR parent_tx_id = ?`,
+      bind: [now, now, id, id],
     }));
     await client.executeBatch(statements);
     await client.syncMeta.setLocalDirty(true);
@@ -1353,6 +1366,7 @@ export function App() {
   ): Promise<Category> => {
     const client = getDbClient();
     const created = await client.categories.create(input);
+    await reloadChangedTables(['categories']);
     return created;
   };
 
@@ -1432,7 +1446,7 @@ export function App() {
               disabled={unlockBusy}
               className="w-full text-center tracking-widest rounded-xl px-4 py-2.5 text-base bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.08]"
             />
-            {pinError && <p className="text-xs text-coral-pastel">{pinError}</p>}
+            {pinError && <p className="text-xs text-coral">{pinError}</p>}
             <button
               type="submit"
               disabled={unlockBusy}
@@ -1492,16 +1506,111 @@ export function App() {
           </div>
         ) : (
           <>
+            {syncState.syncPausedReason === 'restore' && (
+              <div
+                data-testid="restore-sync-paused-banner"
+                role="status"
+                className="mb-4 rounded-2xl px-4 py-3 bg-amber-pastel/12 border border-amber-pastel/35 space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CloudOff className="w-4 h-4 text-amber-pastel shrink-0" />
+                    <span className="font-medium text-ink-light dark:text-ink-dark">
+                      Restored local database — Google Drive auto-sync is paused so cloud data won&apos;t overwrite your restore.
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={restoreSyncBusy}
+                      data-testid="restore-banner-force-push-btn"
+                      onClick={async () => {
+                        setRestoreSyncBusy(true);
+                        setRestoreSyncError(null);
+                        try {
+                          await syncOrchestrator.forcePushToDrive();
+                          await loadAllData();
+                        } catch (err) {
+                          setRestoreSyncError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Failed to push restored database to Google Drive.',
+                          );
+                        } finally {
+                          setRestoreSyncBusy(false);
+                        }
+                      }}
+                      className="rounded-full px-3 py-1 text-[11px] font-semibold bg-pine text-white hover:bg-pine-deep transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {restoreSyncBusy ? 'Working…' : 'Push to Drive'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={restoreSyncBusy}
+                      data-testid="restore-banner-unlink-btn"
+                      onClick={async () => {
+                        setRestoreSyncBusy(true);
+                        setRestoreSyncError(null);
+                        try {
+                          await syncOrchestrator.unlinkDrive();
+                          await loadAllData();
+                        } catch (err) {
+                          setRestoreSyncError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Failed to unlink Google Drive.',
+                          );
+                        } finally {
+                          setRestoreSyncBusy(false);
+                        }
+                      }}
+                      className="rounded-full px-3 py-1 text-[11px] font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-50"
+                    >
+                      Unlink Drive
+                    </button>
+                    <button
+                      type="button"
+                      disabled={restoreSyncBusy}
+                      data-testid="restore-banner-resume-btn"
+                      onClick={async () => {
+                        setRestoreSyncBusy(true);
+                        setRestoreSyncError(null);
+                        try {
+                          await syncOrchestrator.resumeSyncAfterRestore();
+                          await loadAllData();
+                        } catch (err) {
+                          setRestoreSyncError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Failed to resume Google Drive sync.',
+                          );
+                        } finally {
+                          setRestoreSyncBusy(false);
+                        }
+                      }}
+                      className="rounded-full px-3 py-1 text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark cursor-pointer disabled:opacity-50"
+                    >
+                      Resume Sync
+                    </button>
+                  </div>
+                </div>
+                {restoreSyncError && (
+                  <p role="alert" className="text-[11px] text-coral font-medium">
+                    {restoreSyncError}
+                  </p>
+                )}
+              </div>
+            )}
             {syncState.status === 'NEEDS_RECONNECT' &&
               (syncState.pendingChanges || syncMeta.local_dirty === '1') &&
               isOnline &&
               !reconnectBannerDismissed && (
                 <div
                   data-testid="reconnect-unsaved-banner"
-                  className="mb-4 rounded-2xl px-4 py-2.5 bg-coral-pastel/12 border border-coral-pastel/30 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  className="mb-4 rounded-2xl px-4 py-2.5 bg-coral/12 border border-coral/30 flex flex-wrap items-center justify-between gap-2 text-xs"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <CloudOff className="w-4 h-4 text-coral-pastel shrink-0" />
+                    <CloudOff className="w-4 h-4 text-coral shrink-0" />
                     <span className="font-medium">
                       You have unsaved local changes — reconnect Google Drive to sync.
                     </span>
@@ -1510,7 +1619,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={handleSyncPillClick}
-                      className="rounded-full px-3 py-1 text-[11px] font-semibold bg-coral-pastel text-white hover:opacity-90 cursor-pointer"
+                      className="rounded-full px-3 py-1 text-[11px] font-semibold bg-coral text-white hover:opacity-90 cursor-pointer"
                     >
                       Reconnect &amp; Sync
                     </button>
@@ -1552,139 +1661,150 @@ export function App() {
               />
             )}
 
-            {activeTab === 'ledger' && (
-              <LedgerScreen
-                transactions={transactions}
-                categories={categories}
-                settings={settings}
-                onSaveSetting={handleSaveSetting}
-                currency={currency}
-                privacyMask={privacyMask}
-                searchInputRef={ledgerSearchRef}
-                onAddTransaction={() => {
-                  setTxModalMode('create');
-                  setEditingTx(null);
-                  setQuickAddOpen(true);
-                }}
-                onEditTransaction={(tx) => {
-                  setTxModalMode('edit');
-                  setEditingTx(tx);
-                  setQuickAddOpen(true);
-                }}
-                onDuplicateTransaction={(tx) => {
-                  setTxModalMode('duplicate');
-                  setEditingTx(tx);
-                  setQuickAddOpen(true);
-                }}
-                onDeleteTransaction={handleDeleteTransaction}
-                onManageCategories={() => setManageCategoriesOpen(true)}
-                onImportCsv={handleImportCsv}
-                onBulkUpdateCategory={handleBulkUpdateCategory}
-                onBulkToggleExclude={handleBulkToggleExclude}
-                onBulkMoveToTrash={handleBulkMoveToTrash}
-                onRestoreTransaction={handleRestoreTransaction}
-                onHardDeleteTransaction={handleHardDeleteTransaction}
-              />
-            )}
+            <React.Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                  Loading view…
+                </div>
+              }
+            >
+              {activeTab === 'ledger' && (
+                <LedgerScreen
+                  transactions={transactions}
+                  categories={categories}
+                  settings={settings}
+                  onSaveSetting={handleSaveSetting}
+                  currency={currency}
+                  privacyMask={privacyMask}
+                  searchInputRef={ledgerSearchRef}
+                  onAddTransaction={() => {
+                    setTxModalMode('create');
+                    setEditingTx(null);
+                    setQuickAddOpen(true);
+                  }}
+                  onEditTransaction={(tx) => {
+                    setTxModalMode('edit');
+                    setEditingTx(tx);
+                    setQuickAddOpen(true);
+                  }}
+                  onDuplicateTransaction={(tx) => {
+                    setTxModalMode('duplicate');
+                    setEditingTx(tx);
+                    setQuickAddOpen(true);
+                  }}
+                  onDeleteTransaction={handleDeleteTransaction}
+                  onManageCategories={() => setManageCategoriesOpen(true)}
+                  onImportCsv={handleImportCsv}
+                  onBulkUpdateCategory={handleBulkUpdateCategory}
+                  onBulkToggleExclude={handleBulkToggleExclude}
+                  onBulkMoveToTrash={handleBulkMoveToTrash}
+                  onRestoreTransaction={handleRestoreTransaction}
+                  onHardDeleteTransaction={handleHardDeleteTransaction}
+                />
+              )}
 
-            {activeTab === 'portfolio' && (
-              <PortfolioScreen
-                holdings={holdings}
-                holdingSnapshots={holdingSnapshots}
-                holdingTrades={holdingTrades}
-                currency={currency}
-                privacyMask={privacyMask}
-                onLogTrade={handleLogTrade}
-                onDeleteTrade={handleDeleteTrade}
-                onUpdateHoldingPrice={handleUpdateHoldingPrice}
-                onOpenAddHolding={() => setAddEtfOpen(true)}
-                onRetireHolding={(h) =>
-                  setRetireTarget({ kind: 'holding', entity: h })
-                }
-              />
-            )}
+              {activeTab === 'portfolio' && (
+                <PortfolioScreen
+                  holdings={holdings}
+                  holdingSnapshots={holdingSnapshots}
+                  holdingTrades={holdingTrades}
+                  currency={currency}
+                  privacyMask={privacyMask}
+                  onDisablePrivacyMask={() => setPrivacyMask(false)}
+                  onLogTrade={handleLogTrade}
+                  onDeleteTrade={handleDeleteTrade}
+                  onUpdateHoldingPrice={handleUpdateHoldingPrice}
+                  onOpenAddHolding={() => setAddEtfOpen(true)}
+                  onRetireHolding={(h) =>
+                    setRetireTarget({ kind: 'holding', entity: h })
+                  }
+                />
+              )}
 
-            {activeTab === 'snapshots' && (
-              <SnapshotsMatrixScreen
-                accounts={accounts}
-                holdings={holdings}
-                monthlySnapshots={monthlySnapshots}
-                accountSnapshots={accountSnapshots}
-                holdingSnapshots={holdingSnapshots}
-                holdingTrades={holdingTrades}
-                transactions={transactions}
-                currency={currency}
-                privacyMask={privacyMask}
-                onSaveAccountSnapshot={handleSaveAccountSnapshot}
-                onDeleteAccountSnapshot={handleDeleteAccountSnapshot}
-                onDeleteMonthlySnapshot={async (yearMonth) => {
-                  await getDbClient().snapshots.softDeleteMonthly(yearMonth);
-                  await loadAllData();
-                }}
-                onSaveEtfSnapshot={handleSaveEtfSnapshot}
-                onSaveBatchCheckIn={handleSaveBatchCheckIn}
-                onAddAccount={handleAddAccount}
-                onAddEtf={handleAddEtf}
-                onUpdateAccountMetadata={handleUpdateAccountMetadata}
-                onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
-              />
-            )}
+              {activeTab === 'snapshots' && (
+                <SnapshotsMatrixScreen
+                  accounts={accounts}
+                  holdings={holdings}
+                  monthlySnapshots={monthlySnapshots}
+                  accountSnapshots={accountSnapshots}
+                  holdingSnapshots={holdingSnapshots}
+                  holdingTrades={holdingTrades}
+                  transactions={transactions}
+                  currency={currency}
+                  privacyMask={privacyMask}
+                  onDisablePrivacyMask={() => setPrivacyMask(false)}
+                  onSaveAccountSnapshot={handleSaveAccountSnapshot}
+                  onDeleteAccountSnapshot={handleDeleteAccountSnapshot}
+                  onDeleteMonthlySnapshot={async (yearMonth) => {
+                    await getDbClient().snapshots.softDeleteMonthly(yearMonth);
+                    await loadAllData();
+                  }}
+                  onSaveEtfSnapshot={handleSaveEtfSnapshot}
+                  onSaveBatchCheckIn={handleSaveBatchCheckIn}
+                  onAddAccount={handleAddAccount}
+                  onAddEtf={handleAddEtf}
+                  onUpdateAccountMetadata={handleUpdateAccountMetadata}
+                  onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
+                />
+              )}
 
-            {activeTab === 'insights' && (
-              <InsightsScreen
-                transactions={transactions}
-                categories={categories}
-                monthlySnapshots={monthlySnapshots}
-                settings={settings}
-                onSaveSetting={handleSaveSetting}
-                accounts={accounts}
-                holdings={holdings}
-                accountSnapshots={accountSnapshots}
-                holdingSnapshots={holdingSnapshots}
-                privacyMask={privacyMask}
-              />
-            )}
+              {activeTab === 'insights' && (
+                <InsightsScreen
+                  transactions={transactions}
+                  categories={categories}
+                  monthlySnapshots={monthlySnapshots}
+                  settings={settings}
+                  onSaveSetting={handleSaveSetting}
+                  accounts={accounts}
+                  holdings={holdings}
+                  accountSnapshots={accountSnapshots}
+                  holdingSnapshots={holdingSnapshots}
+                  holdingTrades={holdingTrades}
+                  privacyMask={privacyMask}
+                />
+              )}
 
-            {activeTab === 'vault' && (
-              <VaultScreen
-                storageBackend={storageBackend}
-                theme={theme}
-                onThemeChange={setTheme}
-                settings={settings}
-                onSaveSetting={handleSaveSetting}
-                categories={categories}
-                accounts={accounts}
-                holdings={holdings}
-                holdingTrades={holdingTrades}
-                transactions={transactions}
-                monthlySnapshots={monthlySnapshots}
-                accountSnapshots={accountSnapshots}
-                holdingSnapshots={holdingSnapshots}
-                syncState={syncState}
-                backupManager={backupManager}
-                onConnectDrive={(clientId) =>
-                  syncOrchestrator.connectDrive(clientId)
-                }
-                onPickDriveFile={async (apiKey) => {
-                  await syncOrchestrator.pickDriveFile({ apiKey, mode: 'file' });
-                }}
-                onSyncNow={async () => {
-                  await syncOrchestrator.syncNow();
-                }}
-                onOpenConflicts={() => {
-                  setConflictError(null);
-                  setConflictModalOpen(true);
-                }}
-                onLockApp={() => {
-                  setPinSessionUnlocked(false);
-                  setPinUnlocked(false);
-                }}
-                onUpdateAccountMetadata={handleUpdateAccountMetadata}
-                onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
-                onUpdateHoldingPrice={handleUpdateHoldingPrice}
-                onDataReload={loadAllData}
-              />
-            )}
+              {activeTab === 'vault' && (
+                <VaultScreen
+                  storageBackend={storageBackend}
+                  theme={theme}
+                  onThemeChange={setTheme}
+                  settings={settings}
+                  onSaveSetting={handleSaveSetting}
+                  categories={categories}
+                  accounts={accounts}
+                  holdings={holdings}
+                  holdingTrades={holdingTrades}
+                  transactions={transactions}
+                  monthlySnapshots={monthlySnapshots}
+                  accountSnapshots={accountSnapshots}
+                  holdingSnapshots={holdingSnapshots}
+                  syncState={syncState}
+                  backupManager={backupManager}
+                  onConnectDrive={(clientId) =>
+                    syncOrchestrator.connectDrive(clientId)
+                  }
+                  onPickDriveFile={async (apiKey) => {
+                    await syncOrchestrator.pickDriveFile({ apiKey, mode: 'file' });
+                  }}
+                  onSyncNow={async () => {
+                    await syncOrchestrator.syncNow();
+                  }}
+                  onOpenConflicts={() => {
+                    setConflictError(null);
+                    setConflictModalOpen(true);
+                  }}
+                  onLockApp={() => {
+                    setPinSessionUnlocked(false);
+                    setPinUnlocked(false);
+                  }}
+                  onUpdateAccountMetadata={handleUpdateAccountMetadata}
+                  onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
+                  onUpdateHoldingPrice={handleUpdateHoldingPrice}
+                  onDataReload={loadAllData}
+                />
+              )}
+            </React.Suspense>
 
             {retireTarget && (
               <RetireEntityModal
@@ -1779,7 +1899,7 @@ export function App() {
             automatic local backup was saved before merging).
           </p>
           {conflictError && (
-            <p className="text-xs text-coral-pastel" role="alert">
+            <p className="text-xs text-coral" role="alert">
               {conflictError}
             </p>
           )}

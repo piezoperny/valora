@@ -3,6 +3,7 @@ import {
   BACKUP_TIERS,
   createLocalBackupStore,
   type BackupMetadata,
+  type BackupStoreTier,
   type BackupTier,
   type LocalBackupStore,
 } from './localBackupStore';
@@ -10,8 +11,9 @@ import {
 export const DAILY_RETENTION = 30;
 export const MONTHLY_RETENTION = 24;
 export const YEARLY_RETENTION = Number.POSITIVE_INFINITY;
+export const PRE_SYNC_RETENTION = 3;
 
-export function getTierRetentionLimit(tier: BackupTier): number {
+export function getTierRetentionLimit(tier: BackupStoreTier): number {
   switch (tier) {
     case 'daily':
       return DAILY_RETENTION;
@@ -19,6 +21,8 @@ export function getTierRetentionLimit(tier: BackupTier): number {
       return MONTHLY_RETENTION;
     case 'yearly':
       return YEARLY_RETENTION;
+    case 'pre-sync':
+      return PRE_SYNC_RETENTION;
   }
 }
 
@@ -50,6 +54,7 @@ export class BackupManager {
   private readonly store: LocalBackupStore;
   private lastMutationDayKey: string | null = null;
   private cycleInFlight: Promise<BackupCycleResult> | null = null;
+  private preSyncSeq = 0;
 
   constructor(options: { dbClient: ValoraDbClient; store?: LocalBackupStore }) {
     this.dbClient = options.dbClient;
@@ -116,31 +121,36 @@ export class BackupManager {
       for (const tier of tiersToWrite) {
         const fileName = formatBackupFileName(tier, now);
         const periodKey = getPeriodKey(tier, now);
-        const record = {
+        const meta: BackupMetadata = {
           tier,
           fileName,
           periodKey,
           createdAtMs,
           sizeBytes: dbBytes.byteLength,
-          bytes: dbBytes,
         };
-        await this.store.writeBackup(record);
-        written.push({
-          tier,
-          fileName,
-          periodKey,
-          createdAtMs,
-          sizeBytes: dbBytes.byteLength,
+        await this.store.writeBackup({
+          ...meta,
+          bytes: dbBytes,
         });
+        written.push(meta);
+
+        // Update cached tier metadata in place to avoid re-listing the store during pruning
+        const list = existingByTier[tier];
+        const existingIdx = list.findIndex((item) => item.fileName === fileName);
+        if (existingIdx >= 0) {
+          list[existingIdx] = meta;
+        } else {
+          list.push(meta);
+        }
       }
     }
 
-    // Prune expired backups per tier
+    // Prune expired backups per tier using already-fetched metadata
     for (const tier of BACKUP_TIERS) {
       const limit = getTierRetentionLimit(tier);
       if (!Number.isFinite(limit)) continue;
 
-      const list = (await this.store.listBackups(tier)).sort((a, b) =>
+      const list = [...existingByTier[tier]].sort((a, b) =>
         b.periodKey.localeCompare(a.periodKey),
       );
       if (list.length > limit) {
@@ -156,6 +166,48 @@ export class BackupManager {
     return { written, pruned };
   }
 
+  /**
+   * Writes a timestamped rolling snapshot to the dedicated `pre-sync` tier
+   * (`vacuum: false`, retaining the latest 3 snapshots) without touching
+   * daily/monthly/yearly GFS backups.
+   */
+  async runPreSyncBackup(options: { now?: Date } = {}): Promise<void> {
+    const now = options.now ?? new Date();
+    const dbBytes = await this.dbClient.exportDatabaseBytes({ vacuum: false });
+    const createdAtMs = now.getTime();
+    const iso = now.toISOString().replace(/[:.]/g, '-');
+    const seq = String(++this.preSyncSeq).padStart(4, '0');
+    const periodKey = `${iso}-${seq}`;
+    const fileName = `valora-presync-${periodKey}.db`;
+
+    const existing = await this.store.listBackups('pre-sync');
+    const meta: BackupMetadata<'pre-sync'> = {
+      tier: 'pre-sync',
+      fileName,
+      periodKey,
+      createdAtMs,
+      sizeBytes: dbBytes.byteLength,
+    };
+    await this.store.writeBackup({
+      ...meta,
+      bytes: dbBytes,
+    });
+
+    const combined = [...existing.filter((item) => item.fileName !== fileName), meta].sort((a, b) =>
+      b.periodKey.localeCompare(a.periodKey),
+    );
+    if (combined.length > PRE_SYNC_RETENTION) {
+      const expired = combined.slice(PRE_SYNC_RETENTION);
+      for (const item of expired) {
+        await this.store.deleteBackup('pre-sync', item.fileName);
+      }
+    }
+  }
+
+  async listPreSyncBackups(): Promise<BackupMetadata<'pre-sync'>[]> {
+    return this.store.listBackups('pre-sync');
+  }
+
   async listAllBackups(): Promise<Record<BackupTier, BackupMetadata[]>> {
     const [daily, monthly, yearly] = await Promise.all([
       this.store.listBackups('daily'),
@@ -165,11 +217,11 @@ export class BackupManager {
     return { daily, monthly, yearly };
   }
 
-  async readBackupBytes(tier: BackupTier, fileName: string): Promise<Uint8Array | null> {
+  async readBackupBytes(tier: BackupStoreTier, fileName: string): Promise<Uint8Array | null> {
     return this.store.readBackup(tier, fileName);
   }
 
-  async restoreFromBackup(tier: BackupTier, fileName: string): Promise<void> {
+  async restoreFromBackup(tier: BackupStoreTier, fileName: string): Promise<void> {
     const bytes = await this.store.readBackup(tier, fileName);
     if (!bytes) {
       throw new Error(`Backup not found: ${tier}/${fileName}`);

@@ -182,6 +182,67 @@ function getNaturalKey(table: SyncableTableName, row: Record<string, unknown>): 
   }
 }
 
+function isPartialUniqueNaturalKeyTable(table: SyncableTableName): boolean {
+  return table === 'categories' || table === 'accounts' || table === 'holdings';
+}
+
+function buildSentinelNaturalKeyStatement(
+  table: SyncableTableName,
+  rowId: string,
+  seq: number,
+): SqlStatement | null {
+  const token = `__valora_merge_tmp_${rowId}_${seq}`;
+  switch (table) {
+    case 'categories':
+      return {
+        sql: `UPDATE "categories" SET "primary_name" = ?, "secondary_name" = ? WHERE "id" = ?`,
+        bind: ['__valora_merge_tmp__', token, rowId],
+      };
+    case 'accounts':
+      return {
+        sql: `UPDATE "accounts" SET "name" = ? WHERE "id" = ?`,
+        bind: [token, rowId],
+      };
+    case 'holdings':
+      return {
+        sql: `UPDATE "holdings" SET "symbol" = ? WHERE "id" = ?`,
+        bind: [token, rowId],
+      };
+    default:
+      return null;
+  }
+}
+
+function buildDisambiguatedLocalRow(
+  table: SyncableTableName,
+  row: Record<string, unknown>,
+  occupiedNatKeys: Set<string>,
+  now: number,
+): { updatedRow: Record<string, unknown>; newNatKey: string } | null {
+  for (let suffix = 1; suffix <= 1000; suffix++) {
+    const label = suffix === 1 ? ' (local)' : ` (local ${suffix})`;
+    let candidate: Record<string, unknown>;
+    if (table === 'accounts') {
+      candidate = { ...row, name: `${String(row.name ?? '')}${label}`, updated_at_ms: now };
+    } else if (table === 'holdings') {
+      candidate = { ...row, symbol: `${String(row.symbol ?? '')}${label}`, updated_at_ms: now };
+    } else if (table === 'categories') {
+      candidate = {
+        ...row,
+        secondary_name: `${String(row.secondary_name ?? '')}${label}`,
+        updated_at_ms: now,
+      };
+    } else {
+      return null;
+    }
+    const candidateKey = getNaturalKey(table, candidate);
+    if (candidateKey !== null && !occupiedNatKeys.has(candidateKey)) {
+      return { updatedRow: candidate, newNatKey: candidateKey };
+    }
+  }
+  return null;
+}
+
 export async function mergeRemoteDatabase(
   localClient: ValoraDbClient,
   remoteBytes: Uint8Array,
@@ -197,6 +258,7 @@ export async function mergeRemoteDatabase(
   let insertedCount = 0;
   let updatedCount = 0;
   let deletedCount = 0;
+  let sentinelSeq = 0;
 
   function recordIdRemap(table: SyncableTableName, fromId: string, toId: string): void {
     if (fromId === toId) return;
@@ -277,6 +339,18 @@ export async function mergeRemoteDatabase(
       remoteUpdatedAt: number;
     }> = [];
 
+    interface AcceptedUpdate {
+      rowId: string;
+      localRow: Record<string, unknown>;
+      remoteRow: Record<string, unknown>;
+      sharedCols: string[];
+      oldNatKey: string | null;
+      newNatKey: string | null;
+      localUpdatedAt: number;
+      remoteUpdatedAt: number;
+    }
+    const acceptedUpdates: AcceptedUpdate[] = [];
+
     // Pass 1: Process same-ID rows first so soft-deletes/renames evict/update
     // localByNaturalKey before any new remote rows are checked for collisions.
     for (const rawRemoteRow of remoteRows) {
@@ -304,17 +378,16 @@ export async function mergeRemoteDatabase(
       }
 
       if (remoteModified && !localModified) {
-        statements.push(buildUpsertStatement(table, sharedCols, remoteRow));
-        const oldNatKey = getNaturalKey(table, localRow);
-        if (oldNatKey !== null && String(localByNaturalKey.get(oldNatKey)?.[pk] ?? '') === rowId) {
-          localByNaturalKey.delete(oldNatKey);
-        }
-        const newNatKey = getNaturalKey(table, remoteRow);
-        if (newNatKey !== null) {
-          localByNaturalKey.set(newNatKey, remoteRow);
-        }
-        localById.set(rowId, remoteRow);
-        updatedCount++;
+        acceptedUpdates.push({
+          rowId,
+          localRow,
+          remoteRow,
+          sharedCols,
+          oldNatKey: getNaturalKey(table, localRow),
+          newNatKey: getNaturalKey(table, remoteRow),
+          localUpdatedAt,
+          remoteUpdatedAt,
+        });
       } else if (localModified && !remoteModified) {
         // Local is newer; keep local row
         continue;
@@ -328,6 +401,161 @@ export async function mergeRemoteDatabase(
           localUpdatedAtMs: localUpdatedAt,
           remoteUpdatedAtMs: remoteUpdatedAt,
         });
+      } else {
+        // Neither side appears newer than lastSyncedAtMs (e.g., offline edit on another device
+        // timestamped before this device's watermark, or clock skew), yet payloads differ.
+        if (remoteUpdatedAt > localUpdatedAt) {
+          acceptedUpdates.push({
+            rowId,
+            localRow,
+            remoteRow,
+            sharedCols,
+            oldNatKey: getNaturalKey(table, localRow),
+            newNatKey: getNaturalKey(table, remoteRow),
+            localUpdatedAt,
+            remoteUpdatedAt,
+          });
+        } else {
+          // Rare clock skew or equal timestamp with diverging payloads: emit conflict so neither edit is lost
+          conflicts.push({
+            table,
+            rowId,
+            localRow,
+            remoteRow,
+            localUpdatedAtMs: localUpdatedAt,
+            remoteUpdatedAtMs: remoteUpdatedAt,
+          });
+        }
+      }
+    }
+
+    // Apply Pass-1 accepted updates safely, preventing SQLITE_CONSTRAINT_UNIQUE on partial-unique tables
+    if (acceptedUpdates.length > 0) {
+      if (isPartialUniqueNaturalKeyTable(table)) {
+        const finalAccepted = new Map<string, AcceptedUpdate>();
+        for (const u of acceptedUpdates) {
+          finalAccepted.set(u.rowId, u);
+        }
+
+        // Identify local rows slated for remote hard-delete (they free their natural key)
+        const willBeHardDeleted = new Set<string>();
+        if (lastSyncedAtMs > 0) {
+          for (const localRow of localRows) {
+            const rid = String(localRow[pk]);
+            if (remoteIds.has(rid)) continue;
+            const lUpd = Number(localRow.updated_at_ms ?? 0);
+            const lCre = Number(localRow.created_at_ms ?? lUpd);
+            if (lUpd <= lastSyncedAtMs && lCre <= lastSyncedAtMs) {
+              willBeHardDeleted.add(rid);
+            }
+          }
+        }
+
+        // Fixed-point collision check: convert any update that collides with a non-moving active
+        // local row (or another accepted update claiming the same key) into a conflict.
+        let changed = true;
+        while (changed) {
+          changed = false;
+          const claimedNewKeys = new Map<string, string>();
+          for (const [rowId, u] of Array.from(finalAccepted.entries())) {
+            if (u.newNatKey === null) continue;
+
+            const prevClaimer = claimedNewKeys.get(u.newNatKey);
+            if (prevClaimer && prevClaimer !== rowId) {
+              finalAccepted.delete(rowId);
+              conflicts.push({
+                table,
+                rowId,
+                localRow: u.localRow,
+                remoteRow: u.remoteRow,
+                localUpdatedAtMs: u.localUpdatedAt,
+                remoteUpdatedAtMs: u.remoteUpdatedAt,
+              });
+              changed = true;
+              continue;
+            }
+
+            const holder = localByNaturalKey.get(u.newNatKey);
+            if (holder) {
+              const holderId = String(holder[pk]);
+              if (holderId !== rowId) {
+                const holderUpdate = finalAccepted.get(holderId);
+                const holderMovesAway =
+                  (holderUpdate !== undefined && holderUpdate.newNatKey !== u.newNatKey) ||
+                  willBeHardDeleted.has(holderId);
+                if (!holderMovesAway) {
+                  finalAccepted.delete(rowId);
+                  conflicts.push({
+                    table,
+                    rowId,
+                    localRow: u.localRow,
+                    remoteRow: u.remoteRow,
+                    localUpdatedAtMs: u.localUpdatedAt,
+                    remoteUpdatedAtMs: u.remoteUpdatedAt,
+                  });
+                  changed = true;
+                  continue;
+                }
+              }
+            }
+
+            claimedNewKeys.set(u.newNatKey, rowId);
+          }
+        }
+
+        // Stage colliding rows (e.g., A<->B rename swaps or hard-delete + rename) to unique
+        // sentinel natural keys before applying final values inside the same transaction.
+        const rowsToSentinel = new Set<string>();
+        for (const u of finalAccepted.values()) {
+          if (u.newNatKey === null) continue;
+          const holder = localByNaturalKey.get(u.newNatKey);
+          if (holder) {
+            const holderId = String(holder[pk]);
+            if (holderId !== u.rowId) {
+              rowsToSentinel.add(holderId);
+            }
+          }
+        }
+
+        for (const sid of rowsToSentinel) {
+          const stmt = buildSentinelNaturalKeyStatement(table, sid, ++sentinelSeq);
+          if (stmt) {
+            statements.push(stmt);
+          }
+        }
+
+        // Evict all old natural keys first, then apply final upserts and register new keys
+        for (const u of finalAccepted.values()) {
+          if (
+            u.oldNatKey !== null &&
+            String(localByNaturalKey.get(u.oldNatKey)?.[pk] ?? '') === u.rowId
+          ) {
+            localByNaturalKey.delete(u.oldNatKey);
+          }
+        }
+        for (const u of finalAccepted.values()) {
+          statements.push(buildUpsertStatement(table, u.sharedCols, u.remoteRow));
+          if (u.newNatKey !== null) {
+            localByNaturalKey.set(u.newNatKey, u.remoteRow);
+          }
+          localById.set(u.rowId, u.remoteRow);
+          updatedCount++;
+        }
+      } else {
+        for (const u of acceptedUpdates) {
+          statements.push(buildUpsertStatement(table, u.sharedCols, u.remoteRow));
+          if (
+            u.oldNatKey !== null &&
+            String(localByNaturalKey.get(u.oldNatKey)?.[pk] ?? '') === u.rowId
+          ) {
+            localByNaturalKey.delete(u.oldNatKey);
+          }
+          if (u.newNatKey !== null) {
+            localByNaturalKey.set(u.newNatKey, u.remoteRow);
+          }
+          localById.set(u.rowId, u.remoteRow);
+          updatedCount++;
+        }
       }
     }
 
@@ -417,6 +645,8 @@ export async function applyConflictResolutions(
 
   const statements: SqlStatement[] = [];
   const colCache = new Map<SyncableTableName, string[]>();
+  const activeByNatKeyCache = new Map<SyncableTableName, Map<string, Record<string, unknown>>>();
+  let sentinelSeq = 0;
 
   async function getCols(table: SyncableTableName): Promise<string[]> {
     let cols = colCache.get(table);
@@ -426,6 +656,32 @@ export async function applyConflictResolutions(
     }
     return cols;
   }
+
+  async function getActiveByNatKey(
+    table: SyncableTableName,
+  ): Promise<Map<string, Record<string, unknown>>> {
+    let map = activeByNatKeyCache.get(table);
+    if (!map) {
+      const rows = await localClient.query<Record<string, SqlValue>>(
+        `SELECT * FROM "${table}" WHERE deleted_at_ms IS NULL`,
+      );
+      map = new Map<string, Record<string, unknown>>();
+      for (const row of rows) {
+        const nk = getNaturalKey(table, row);
+        if (nk !== null) {
+          map.set(nk, row);
+        }
+      }
+      activeByNatKeyCache.set(table, map);
+    }
+    return map;
+  }
+
+  // Collect remote resolutions on partial-unique tables so we can handle swaps & collisions safely
+  const remotePartialByTable = new Map<
+    SyncableTableName,
+    Array<{ conflict: RowConflict; sharedCols: string[]; newNatKey: string | null }>
+  >();
 
   for (const conflict of resolutions) {
     const choice = conflict.resolution ?? 'local';
@@ -438,18 +694,69 @@ export async function applyConflictResolutions(
     if (sharedCols.length === 0) continue;
 
     if (choice === 'remote') {
-      statements.push(buildUpsertStatement(conflict.table, sharedCols, conflict.remoteRow));
+      if (isPartialUniqueNaturalKeyTable(conflict.table)) {
+        let list = remotePartialByTable.get(conflict.table);
+        if (!list) {
+          list = [];
+          remotePartialByTable.set(conflict.table, list);
+        }
+        list.push({
+          conflict,
+          sharedCols,
+          newNatKey: getNaturalKey(conflict.table, conflict.remoteRow),
+        });
+      } else {
+        statements.push(buildUpsertStatement(conflict.table, sharedCols, conflict.remoteRow));
+      }
       continue;
     }
 
     if (choice === 'both') {
-      if (conflict.table === 'transactions' || conflict.table === 'holding_trades') {
+      if (conflict.table === 'transactions') {
+        const now = Date.now();
+        if (conflict.remoteRow.type === 'split_parent') {
+          // Guard against creating a childless orphan split_parent:
+          // clone active split children pointing to the new parent UUID if present;
+          // otherwise keep local to preserve split integrity.
+          const activeChildren = await localClient.query<Record<string, SqlValue>>(
+            `SELECT * FROM transactions WHERE parent_tx_id = ? AND deleted_at_ms IS NULL`,
+            [conflict.rowId],
+          );
+          if (activeChildren.length === 0) {
+            continue;
+          }
+          const newParentId = generateUuidV4();
+          const duplicateParent: Record<string, unknown> = {
+            ...conflict.remoteRow,
+            id: newParentId,
+            updated_at_ms: now,
+          };
+          statements.push(buildUpsertStatement('transactions', sharedCols, duplicateParent));
+          for (const child of activeChildren) {
+            const childCols = intersectColumns(localCols, child);
+            const clonedChild: Record<string, unknown> = {
+              ...child,
+              id: generateUuidV4(),
+              parent_tx_id: newParentId,
+              updated_at_ms: now,
+            };
+            statements.push(buildUpsertStatement('transactions', childCols, clonedChild));
+          }
+        } else {
+          const duplicateRemote: Record<string, unknown> = {
+            ...conflict.remoteRow,
+            id: generateUuidV4(),
+            updated_at_ms: now,
+          };
+          statements.push(buildUpsertStatement('transactions', sharedCols, duplicateRemote));
+        }
+      } else if (conflict.table === 'holding_trades') {
         const duplicateRemote: Record<string, unknown> = {
           ...conflict.remoteRow,
           id: generateUuidV4(),
           updated_at_ms: Date.now(),
         };
-        statements.push(buildUpsertStatement(conflict.table, sharedCols, duplicateRemote));
+        statements.push(buildUpsertStatement('holding_trades', sharedCols, duplicateRemote));
       } else {
         // For non-transaction tables with unique constraints, keep local to preserve integrity
         continue;
@@ -457,8 +764,73 @@ export async function applyConflictResolutions(
     }
   }
 
+  // Resolve partial-unique 'remote' choices safely (sentinel swaps + disambiguating colliding local rows)
+  for (const [table, items] of remotePartialByTable.entries()) {
+    const pk = getPrimaryKeyColumn(table);
+    const localCols = await getCols(table);
+    const activeByNatKey = await getActiveByNatKey(table);
+    const incomingById = new Map<string, { newNatKey: string | null }>();
+    const occupiedKeys = new Set<string>(activeByNatKey.keys());
+
+    for (const item of items) {
+      incomingById.set(item.conflict.rowId, { newNatKey: item.newNatKey });
+      if (item.newNatKey !== null) {
+        occupiedKeys.add(item.newNatKey);
+      }
+    }
+
+    const now = Date.now();
+    const rowsToSentinel = new Set<string>();
+    const disambiguatedUpdates: SqlStatement[] = [];
+
+    for (const item of items) {
+      if (item.newNatKey === null) continue;
+      const holder = activeByNatKey.get(item.newNatKey);
+      if (!holder) continue;
+      const holderId = String(holder[pk]);
+      if (holderId === item.conflict.rowId) continue;
+
+      const holderIncoming = incomingById.get(holderId);
+      if (holderIncoming && holderIncoming.newNatKey !== item.newNatKey) {
+        // Swap/cycle: stage holder to a sentinel key before applying final values
+        rowsToSentinel.add(holderId);
+      } else {
+        // Different active local row holds this natural key and isn't moving away:
+        // safely disambiguate the local row so the chosen 'remote' value can be applied cleanly.
+        const disambiguated = buildDisambiguatedLocalRow(table, holder, occupiedKeys, now);
+        if (disambiguated) {
+          occupiedKeys.add(disambiguated.newNatKey);
+          activeByNatKey.delete(item.newNatKey);
+          activeByNatKey.set(disambiguated.newNatKey, disambiguated.updatedRow);
+          const holderCols = intersectColumns(localCols, disambiguated.updatedRow);
+          disambiguatedUpdates.push(
+            buildUpsertStatement(table, holderCols, disambiguated.updatedRow),
+          );
+        }
+      }
+    }
+
+    for (const sid of rowsToSentinel) {
+      const stmt = buildSentinelNaturalKeyStatement(table, sid, ++sentinelSeq);
+      if (stmt) {
+        statements.push(stmt);
+      }
+    }
+    statements.push(...disambiguatedUpdates);
+
+    for (const item of items) {
+      statements.push(buildUpsertStatement(table, item.sharedCols, item.conflict.remoteRow));
+      if (item.newNatKey !== null) {
+        activeByNatKey.set(item.newNatKey, item.conflict.remoteRow);
+      }
+    }
+  }
+
   if (statements.length > 0) {
-    await localClient.executeBatch(statements);
+    await localClient.executeBatch([
+      { sql: 'PRAGMA defer_foreign_keys = ON' },
+      ...statements,
+    ]);
   }
 
   await localClient.syncMeta.setLocalDirty(true);

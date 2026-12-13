@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
 export interface BottomSheetOrModalProps {
@@ -11,6 +11,28 @@ export interface BottomSheetOrModalProps {
   maxWidthClass?: string;
 }
 
+// Reference-counted body scroll lock so overlapping drawers/modals never get stuck locked
+let openModalLockCount = 0;
+let savedBodyOverflow: string | null = null;
+
+function acquireBodyScrollLock(): void {
+  if (typeof document === 'undefined') return;
+  if (openModalLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  openModalLockCount += 1;
+}
+
+function releaseBodyScrollLock(): void {
+  if (typeof document === 'undefined') return;
+  openModalLockCount = Math.max(0, openModalLockCount - 1);
+  if (openModalLockCount === 0) {
+    document.body.style.overflow = savedBodyOverflow ?? '';
+    savedBodyOverflow = null;
+  }
+}
+
 export const BottomSheetOrModal: React.FC<BottomSheetOrModalProps> = ({
   open,
   onClose,
@@ -20,21 +42,37 @@ export const BottomSheetOrModal: React.FC<BottomSheetOrModalProps> = ({
   footer,
   maxWidthClass = 'sm:max-w-lg',
 }) => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const backdropPointerDownRef = useRef(false);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    acquireBodyScrollLock();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseBodyScrollLock();
       window.removeEventListener('keydown', handleKeyDown);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        try {
+          prev.focus({ preventScroll: true });
+        } catch {
+          // Ignore focus errors in detached environments
+        }
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -44,7 +82,15 @@ export const BottomSheetOrModal: React.FC<BottomSheetOrModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={title ?? 'Dialog'}
-      onClick={onClose}
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropPointerDownRef.current) {
+          onCloseRef.current();
+        }
+        backdropPointerDownRef.current = false;
+      }}
     >
       <div
         className={[

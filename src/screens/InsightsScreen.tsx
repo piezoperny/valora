@@ -46,6 +46,7 @@ import type {
   Category,
   Holding,
   HoldingSnapshot,
+  HoldingTrade,
   MonthlySnapshot,
   Transaction,
 } from '../types/models';
@@ -74,6 +75,7 @@ export interface InsightsScreenProps {
   holdings?: readonly Holding[];
   accountSnapshots?: readonly AccountSnapshot[];
   holdingSnapshots?: readonly HoldingSnapshot[];
+  holdingTrades?: readonly HoldingTrade[];
   /** Backward-compatible alias for `holdingSnapshots` until M4 wires App.tsx */
   etfSnapshots?: readonly HoldingSnapshot[];
   privacyMask?: boolean;
@@ -151,6 +153,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   holdings = [],
   accountSnapshots = [],
   holdingSnapshots,
+  holdingTrades = [],
   etfSnapshots = [],
   privacyMask = false,
 }) => {
@@ -170,24 +173,36 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
 
   const ledger = useMemo(() => normalizeLedger(activeTxs), [activeTxs]);
 
+  const currentYm = useMemo(() => getCurrentYearMonth(), []);
+
+  const cappedAccountSnapshots = useMemo(
+    () => accountSnapshots.filter((s) => s.year_month <= currentYm),
+    [accountSnapshots, currentYm],
+  );
+  const cappedHoldingSnapshots = useMemo(
+    () => resolvedHoldingSnapshots.filter((s) => s.year_month <= currentYm),
+    [resolvedHoldingSnapshots, currentYm],
+  );
+
   const timeline = useMemo(
     () =>
       filterEffectiveTimeline(
         buildNetWorthTimeline(monthlySnapshots, activeTxs, {
           accounts,
           holdings,
-          accountSnapshots,
-          holdingSnapshots: resolvedHoldingSnapshots,
+          accountSnapshots: cappedAccountSnapshots,
+          holdingSnapshots: cappedHoldingSnapshots,
         }),
-        getCurrentYearMonth(),
+        currentYm,
       ),
     [
       monthlySnapshots,
       activeTxs,
       accounts,
       holdings,
-      accountSnapshots,
-      resolvedHoldingSnapshots,
+      cappedAccountSnapshots,
+      cappedHoldingSnapshots,
+      currentYm,
     ],
   );
 
@@ -196,23 +211,24 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       computePortfolioBreakdown({
         accounts,
         holdings,
-        accountSnapshots,
-        holdingSnapshots: resolvedHoldingSnapshots,
+        accountSnapshots: cappedAccountSnapshots,
+        holdingSnapshots: cappedHoldingSnapshots,
+        activeAtYearMonth: currentYm,
       }),
-    [accounts, holdings, accountSnapshots, resolvedHoldingSnapshots],
+    [accounts, holdings, cappedAccountSnapshots, cappedHoldingSnapshots, currentYm],
   );
 
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
     for (const ms of monthlySnapshots) {
-      if (ms.deleted_at_ms === null) set.add(ms.year_month);
+      if (ms.deleted_at_ms === null && ms.year_month <= currentYm) set.add(ms.year_month);
     }
     for (const t of activeTxs) {
       if (t.date.length >= 7) set.add(t.date.slice(0, 7));
     }
     const arr = Array.from(set).sort((a, b) => a.localeCompare(b));
     return arr;
-  }, [monthlySnapshots, activeTxs]);
+  }, [monthlySnapshots, activeTxs, currentYm]);
 
   const primaryCategories = useMemo(() => {
     const set = new Set<string>();
@@ -268,21 +284,25 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       monthlySnapshots,
       accounts,
       holdings,
-      accountSnapshots,
-      holdingSnapshots: resolvedHoldingSnapshots,
+      accountSnapshots: cappedAccountSnapshots,
+      holdingSnapshots: cappedHoldingSnapshots,
+      holdingTrades,
       portfolioGroup: driversPortfolio === 'ALL' ? undefined : driversPortfolio,
       granularity: driversGranularity,
       fromYearMonth: driversFromYm,
+      toYearMonth: currentYm,
     });
   }, [
     activeView,
     monthlySnapshots,
     accounts,
     holdings,
-    accountSnapshots,
-    resolvedHoldingSnapshots,
+    cappedAccountSnapshots,
+    cappedHoldingSnapshots,
+    holdingTrades,
     driversPortfolio,
     driversGranularity,
+    currentYm,
     driversFromYm,
   ]);
 
@@ -560,8 +580,10 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
     const a = document.createElement('a');
     a.href = url;
     a.download = `valora-pivot-${pivotMetric}-${pivotCols}.csv`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleSavePivotView = () => {
@@ -614,11 +636,22 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       monthlySnapshots,
       accounts,
       holdings,
-      accountSnapshots,
-      holdingSnapshots: resolvedHoldingSnapshots,
+      accountSnapshots: cappedAccountSnapshots,
+      holdingSnapshots: cappedHoldingSnapshots,
+      holdingTrades,
       granularity: 'monthly',
+      toYearMonth: currentYm,
     });
-  }, [activeView, monthlySnapshots, accounts, holdings, accountSnapshots, resolvedHoldingSnapshots]);
+  }, [
+    activeView,
+    monthlySnapshots,
+    accounts,
+    holdings,
+    cappedAccountSnapshots,
+    cappedHoldingSnapshots,
+    holdingTrades,
+    currentYm,
+  ]);
 
   const cashAccumulatedDelta = useMemo(() => {
     if (timeline.length < 2) return 0;
@@ -1001,9 +1034,11 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                       trendsData.periodDelta <= 0 ? 'text-sage-mint dark:text-pine-text' : 'text-coral',
                     ].join(' ')}
                   >
-                    {trendsData.periodDeltaPct === null
-                      ? '—'
-                      : `${trendsData.periodDeltaPct >= 0 ? '+' : ''}${trendsData.periodDeltaPct.toFixed(1)}%`}
+                    {privacyMask
+                      ? '••%'
+                      : trendsData.periodDeltaPct === null
+                        ? '—'
+                        : `${trendsData.periodDeltaPct >= 0 ? '+' : ''}${trendsData.periodDeltaPct.toFixed(1)}%`}
                   </p>
                 </Card>
                 <Card padding="sm" className="rounded-2xl">
@@ -1230,7 +1265,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 </Card>
                 <Card padding="sm" className="rounded-2xl">
                   <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-                    Net Savings ({cashFlowBreakdown.savingsRatePct.toFixed(0)}%)
+                    Net Savings ({privacyMask ? '••%' : `${cashFlowBreakdown.savingsRatePct.toFixed(0)}%`})
                   </span>
                   {privacyMask ? (
                     <span className="block text-base font-semibold mt-0.5 tabular-nums">
@@ -1516,6 +1551,60 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   </label>
                 </div>
 
+                {/* Pivot Category Filter Chips */}
+                {primaryCategories.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark mr-1">
+                      Categories:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPivotCats([])}
+                      className={[
+                        'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                        pivotCats.length === 0
+                          ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                          : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                      ].join(' ')}
+                    >
+                      All
+                    </button>
+                    {primaryCategories.map((cat) => {
+                      const active = pivotCats.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() =>
+                            setPivotCats((prev) =>
+                              prev.includes(cat)
+                                ? prev.filter((c) => c !== cat)
+                                : [...prev, cat],
+                            )
+                          }
+                          className={[
+                            'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                            active
+                              ? 'bg-sage-mint text-white'
+                              : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                          ].join(' ')}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                    {pivotCats.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPivotCats([])}
+                        className="text-[11px] font-medium text-coral hover:underline ml-1 cursor-pointer"
+                      >
+                        Clear ({pivotCats.length})
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Pivot Matrix Table */}
                 {pivotResult.rows.length === 0 ? (
                   <p className="py-10 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
@@ -1566,7 +1655,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                                   key={col}
                                   className="py-2 px-2.5 text-right whitespace-nowrap tabular-nums"
                                   style={
-                                    val !== 0
+                                    !privacyMask && val !== 0
                                       ? {
                                           backgroundColor:
                                             pivotMetric === 'income' || val > 0 && pivotMetric === 'net'

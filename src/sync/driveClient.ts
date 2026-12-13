@@ -12,6 +12,9 @@ const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
 const FILE_FIELDS = 'id,name,headRevisionId,modifiedTime,mimeType,parents,size';
 
+export const DRIVE_METADATA_TIMEOUT_MS = 25_000;
+export const DRIVE_TRANSFER_TIMEOUT_MS = 90_000;
+
 export const SQLITE_MIME_TYPE = 'application/x-sqlite3';
 export const CSV_MIME_TYPE = 'text/csv';
 export const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
@@ -37,6 +40,52 @@ export class DriveHttpError extends Error {
     this.status = status;
     this.isAuthError = status === 401 || status === 403;
     this.isNotFound = status === 404;
+  }
+}
+
+export class DriveNetworkError extends Error {
+  readonly isTransient = true;
+  readonly isTimeout: boolean;
+
+  constructor(message: string, options: { isTimeout?: boolean; cause?: unknown } = {}) {
+    super(message);
+    this.name = 'DriveNetworkError';
+    this.isTimeout = options.isTimeout === true;
+    if (options.cause !== undefined) {
+      (this as { cause?: unknown }).cause = options.cause;
+    }
+  }
+}
+
+export function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.name === 'AbortError' || err.name === 'TimeoutError')
+    ) {
+      throw new DriveNetworkError(
+        `Google Drive request timed out after ${Math.round(timeoutMs / 1000)}s`,
+        { isTimeout: true, cause: err },
+      );
+    }
+    throw new DriveNetworkError(
+      err instanceof Error ? err.message : String(err),
+      { isTimeout: false, cause: err },
+    );
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -90,33 +139,53 @@ function buildMultipartBody(
 
 export async function listFiles(
   accessToken: string,
-  options: { query?: string; folderId?: string; pageSize?: number } = {},
+  options: { query?: string; folderId?: string; pageSize?: number; paginateAll?: boolean } = {},
 ): Promise<DriveFileMetadata[]> {
   const qParts: string[] = ['trashed = false'];
   if (options.folderId) {
-    qParts.push(`'${options.folderId.replace(/'/g, "\\'")}' in parents`);
+    qParts.push(`'${escapeDriveQueryValue(options.folderId)}' in parents`);
   }
   if (options.query) {
     qParts.push(options.query);
   }
 
-  const params = new URLSearchParams({
-    q: qParts.join(' and '),
-    fields: `files(${FILE_FIELDS})`,
-    pageSize: String(options.pageSize ?? 50),
-    orderBy: 'modifiedTime desc',
-  });
+  const allFiles: DriveFileMetadata[] = [];
+  let pageToken: string | undefined;
 
-  const resp = await assertOk(
-    await fetch(`${DRIVE_API_BASE}/files?${params.toString()}`, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }),
-  );
+  do {
+    const params = new URLSearchParams({
+      q: qParts.join(' and '),
+      fields: `nextPageToken,files(${FILE_FIELDS})`,
+      pageSize: String(options.pageSize ?? 50),
+      orderBy: 'modifiedTime desc',
+    });
+    if (pageToken) {
+      params.set('pageToken', pageToken);
+    }
 
-  const json = (await resp.json()) as { files?: DriveFileMetadata[] };
-  return json.files ?? [];
+    const resp = await assertOk(
+      await fetchWithTimeout(
+        `${DRIVE_API_BASE}/files?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        DRIVE_METADATA_TIMEOUT_MS,
+      ),
+    );
+
+    const json = (await resp.json()) as {
+      files?: DriveFileMetadata[];
+      nextPageToken?: string;
+    };
+    if (json.files) {
+      allFiles.push(...json.files);
+    }
+    pageToken = options.paginateAll ? json.nextPageToken : undefined;
+  } while (pageToken);
+
+  return allFiles;
 }
 
 export async function getFileMetadata(
@@ -125,13 +194,14 @@ export async function getFileMetadata(
 ): Promise<DriveFileMetadata> {
   const params = new URLSearchParams({ fields: FILE_FIELDS });
   const resp = await assertOk(
-    await fetch(
+    await fetchWithTimeout(
       `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?${params.toString()}`,
       {
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
       },
+      DRIVE_METADATA_TIMEOUT_MS,
     ),
   );
   return (await resp.json()) as DriveFileMetadata;
@@ -142,11 +212,15 @@ export async function downloadFileBytes(
   fileId: string,
 ): Promise<Uint8Array> {
   const resp = await assertOk(
-    await fetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
+    await fetchWithTimeout(
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       },
-    }),
+      DRIVE_TRANSFER_TIMEOUT_MS,
+    ),
   );
   const buffer = await resp.arrayBuffer();
   return new Uint8Array(buffer);
@@ -156,7 +230,7 @@ export async function findOrCreateValoraFolder(
   accessToken: string,
   folderName = 'Valora',
 ): Promise<DriveFileMetadata> {
-  const escaped = folderName.replace(/'/g, "\\'");
+  const escaped = escapeDriveQueryValue(folderName);
   const existing = await listFiles(accessToken, {
     query: `name = '${escaped}' and mimeType = '${FOLDER_MIME_TYPE}'`,
     pageSize: 1,
@@ -166,17 +240,21 @@ export async function findOrCreateValoraFolder(
   }
 
   const resp = await assertOk(
-    await fetch(`${DRIVE_API_BASE}/files?fields=${encodeURIComponent(FILE_FIELDS)}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
+    await fetchWithTimeout(
+      `${DRIVE_API_BASE}/files?fields=${encodeURIComponent(FILE_FIELDS)}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: folderName,
+          mimeType: FOLDER_MIME_TYPE,
+        }),
       },
-      body: JSON.stringify({
-        name: folderName,
-        mimeType: FOLDER_MIME_TYPE,
-      }),
-    }),
+      DRIVE_METADATA_TIMEOUT_MS,
+    ),
   );
   return (await resp.json()) as DriveFileMetadata;
 }
@@ -186,7 +264,7 @@ export async function findFileInFolder(
   folderId: string,
   fileName: string,
 ): Promise<DriveFileMetadata | null> {
-  const escaped = fileName.replace(/'/g, "\\'");
+  const escaped = escapeDriveQueryValue(fileName);
   const files = await listFiles(accessToken, {
     folderId,
     query: `name = '${escaped}'`,
@@ -214,7 +292,7 @@ export async function createMultipartFile(
 
   const { body, boundary } = buildMultipartBody(metadata, params.content, params.mimeType);
   const resp = await assertOk(
-    await fetch(
+    await fetchWithTimeout(
       `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=${encodeURIComponent(FILE_FIELDS)}`,
       {
         method: 'POST',
@@ -224,6 +302,7 @@ export async function createMultipartFile(
         },
         body: body as unknown as BodyInit,
       },
+      DRIVE_TRANSFER_TIMEOUT_MS,
     ),
   );
   return (await resp.json()) as DriveFileMetadata;
@@ -245,7 +324,7 @@ export async function updateMultipartFile(
 
   const { body, boundary } = buildMultipartBody(metadata, params.content, params.mimeType);
   const resp = await assertOk(
-    await fetch(
+    await fetchWithTimeout(
       `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(fileId)}?uploadType=multipart&fields=${encodeURIComponent(FILE_FIELDS)}`,
       {
         method: 'PATCH',
@@ -255,6 +334,7 @@ export async function updateMultipartFile(
         },
         body: body as unknown as BodyInit,
       },
+      DRIVE_TRANSFER_TIMEOUT_MS,
     ),
   );
   return (await resp.json()) as DriveFileMetadata;
@@ -270,7 +350,12 @@ export async function uploadValoraDbAndCsvMirror(
     transactionsCsv?: string | null;
     csvFileId?: string | null;
   },
-): Promise<{ dbFile: DriveFileMetadata; csvFile: DriveFileMetadata | null; csvWarning?: string }> {
+): Promise<{
+  dbFile: DriveFileMetadata;
+  csvFile: DriveFileMetadata | null;
+  csvFileId?: string | null;
+  csvWarning?: string;
+}> {
   const dbName = params.dbFileName ?? 'valora.db';
 
   let dbFile: DriveFileMetadata;
@@ -306,14 +391,35 @@ export async function uploadValoraDbAndCsvMirror(
   }
 
   let csvFile: DriveFileMetadata | null = null;
+  let resolvedCsvFileId: string | null = params.csvFileId ?? null;
   let csvWarning: string | undefined;
   if (params.transactionsCsv !== undefined && params.transactionsCsv !== null) {
     try {
       if (params.csvFileId) {
-        csvFile = await updateMultipartFile(accessToken, params.csvFileId, {
-          content: params.transactionsCsv,
-          mimeType: CSV_MIME_TYPE,
-        });
+        try {
+          csvFile = await updateMultipartFile(accessToken, params.csvFileId, {
+            content: params.transactionsCsv,
+            mimeType: CSV_MIME_TYPE,
+          });
+          resolvedCsvFileId = csvFile.id;
+        } catch (err) {
+          if (err instanceof DriveHttpError && err.status === 404) {
+            resolvedCsvFileId = null;
+            if (targetFolderId) {
+              csvFile = await createMultipartFile(accessToken, {
+                name: 'transactions.csv',
+                mimeType: CSV_MIME_TYPE,
+                content: params.transactionsCsv,
+                parentId: targetFolderId,
+              });
+              resolvedCsvFileId = csvFile.id;
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
       } else if (targetFolderId) {
         const existingCsv = await findFileInFolder(accessToken, targetFolderId, 'transactions.csv');
         if (existingCsv) {
@@ -329,13 +435,22 @@ export async function uploadValoraDbAndCsvMirror(
             parentId: targetFolderId,
           });
         }
+        resolvedCsvFileId = csvFile.id;
+      } else {
+        csvWarning =
+          'Skipped transactions.csv mirror: parent folder ID is unavailable for valora.db';
       }
     } catch (err) {
       csvWarning = err instanceof Error ? err.message : String(err);
     }
   }
 
-  return { dbFile, csvFile, ...(csvWarning ? { csvWarning } : {}) };
+  return {
+    dbFile,
+    csvFile,
+    csvFileId: resolvedCsvFileId,
+    ...(csvWarning ? { csvWarning } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -347,7 +462,7 @@ export async function findOrCreateSubfolder(
   parentId: string,
   folderName: string,
 ): Promise<DriveFileMetadata> {
-  const escaped = folderName.replace(/'/g, "\\'");
+  const escaped = escapeDriveQueryValue(folderName);
   const existing = await listFiles(accessToken, {
     folderId: parentId,
     query: `name = '${escaped}' and mimeType = '${FOLDER_MIME_TYPE}'`,
@@ -358,30 +473,38 @@ export async function findOrCreateSubfolder(
   }
 
   const resp = await assertOk(
-    await fetch(`${DRIVE_API_BASE}/files?fields=${encodeURIComponent(FILE_FIELDS)}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
+    await fetchWithTimeout(
+      `${DRIVE_API_BASE}/files?fields=${encodeURIComponent(FILE_FIELDS)}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: folderName,
+          mimeType: FOLDER_MIME_TYPE,
+          parents: [parentId],
+        }),
       },
-      body: JSON.stringify({
-        name: folderName,
-        mimeType: FOLDER_MIME_TYPE,
-        parents: [parentId],
-      }),
-    }),
+      DRIVE_METADATA_TIMEOUT_MS,
+    ),
   );
   return (await resp.json()) as DriveFileMetadata;
 }
 
 export async function deleteFile(accessToken: string, fileId: string): Promise<void> {
   await assertOk(
-    await fetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}`, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
+    await fetchWithTimeout(
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       },
-    }),
+      DRIVE_METADATA_TIMEOUT_MS,
+    ),
   );
 }
 
@@ -430,15 +553,18 @@ export async function uploadAndPruneDriveBackups(
   params: {
     dbBytes: Uint8Array;
     valoraFolderId?: string;
+    cachedFolders?: DriveBackupFolders;
     now?: Date;
     dailyRetention?: number;
     monthlyRetention?: number;
   },
-): Promise<{ uploaded: string[]; pruned: string[] }> {
+): Promise<{ uploaded: string[]; pruned: string[]; folders?: DriveBackupFolders }> {
   const now = params.now ?? new Date();
   const dailyRetention = params.dailyRetention ?? 30;
   const monthlyRetention = params.monthlyRetention ?? 24;
-  const folders = await ensureDriveBackupFolders(accessToken, params.valoraFolderId);
+  const folders =
+    params.cachedFolders ??
+    (await ensureDriveBackupFolders(accessToken, params.valoraFolderId));
   const targetNames = formatDriveBackupNames(now);
 
   const uploaded: string[] = [];
@@ -456,6 +582,7 @@ export async function uploadAndPruneDriveBackups(
       folderId,
       query: `mimeType != '${FOLDER_MIME_TYPE}'`,
       pageSize: 100,
+      paginateAll: true,
     });
 
     const alreadyExists = existing.some((f) => f.name === fileName);
@@ -484,6 +611,6 @@ export async function uploadAndPruneDriveBackups(
     }
   }
 
-  return { uploaded, pruned };
+  return { uploaded, pruned, folders };
 }
 

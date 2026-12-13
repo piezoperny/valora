@@ -251,4 +251,228 @@ describe('Recursive GFS Backups (M1)', () => {
 
     await dbClient.close();
   });
+
+  it('aborts OPFS writable stream on write failure without calling close()', async () => {
+    const { createOpfsBackupStore } = await import('../../src/backup/localBackupStore');
+    const closeSpy = vi.fn(async () => {});
+    const abortSpy = vi.fn(async () => {});
+    const writeSpy = vi.fn(async () => {
+      throw new Error('QuotaExceededError');
+    });
+
+    const mockDir = {
+      getDirectoryHandle: vi.fn(async () => mockDir),
+      getFileHandle: vi.fn(async () => ({
+        createWritable: vi.fn(async () => ({
+          write: writeSpy,
+          close: closeSpy,
+          abort: abortSpy,
+        })),
+      })),
+    };
+    vi.stubGlobal('navigator', {
+      storage: {
+        getDirectory: vi.fn(async () => mockDir),
+      },
+    });
+
+    const opfsStore = createOpfsBackupStore();
+    await expect(
+      opfsStore.writeBackup({
+        tier: 'daily',
+        fileName: 'valora-2026-12-10.db',
+        periodKey: '2026-12-10',
+        createdAtMs: 1000,
+        sizeBytes: 3,
+        bytes: new Uint8Array([1, 2, 3]),
+      }),
+    ).rejects.toThrow('QuotaExceededError');
+
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(abortSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('migrates legacy IDB backup store to split backup_meta/backup_blobs and never opens backup_blobs during listBackups()', async () => {
+    const {
+      createIdbBackupStore,
+      IDB_BACKUP_META_STORE,
+      IDB_BACKUP_BLOBS_STORE,
+    } = await import('../../src/backup/localBackupStore');
+
+    // Simulate an existing v1 IDB with legacy `backups` store containing a record
+    const dbStores = new Map<string, Map<string, unknown>>();
+    dbStores.set(
+      'backups',
+      new Map([
+        [
+          'daily/valora-2026-11-01.db',
+          {
+            key: 'daily/valora-2026-11-01.db',
+            tier: 'daily',
+            fileName: 'valora-2026-11-01.db',
+            periodKey: '2026-11-01',
+            createdAtMs: 1000,
+            sizeBytes: 4,
+            bytes: new Uint8Array([10, 20, 30, 40]),
+          },
+        ],
+      ]),
+    );
+    let currentVersion = 1;
+    const openedTransactionStores: string[][] = [];
+
+    const makeObjectStore = (storeName: string, tx: Record<string, unknown>) => ({
+      put: (val: { key: string }) => {
+        dbStores.get(storeName)!.set(val.key, val);
+        queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+      },
+      delete: (key: string) => {
+        dbStores.get(storeName)!.delete(key);
+        queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+      },
+      get: (key: string) => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          req.result = dbStores.get(storeName)!.get(key);
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+      getAll: () => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          req.result = Array.from(dbStores.get(storeName)!.values());
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+      openCursor: () => {
+        const req: Record<string, unknown> = {};
+        const entries = Array.from(dbStores.get(storeName)!.values());
+        let idx = 0;
+        const emitNext = () => {
+          if (idx < entries.length) {
+            req.result = {
+              value: entries[idx],
+              continue: () => {
+                idx++;
+                queueMicrotask(emitNext);
+              },
+            };
+          } else {
+            req.result = null;
+          }
+          (req.onsuccess as (() => void) | undefined)?.();
+        };
+        queueMicrotask(emitNext);
+        return req;
+      },
+    });
+
+    vi.stubGlobal('indexedDB', {
+      open: (_name: string, version: number) => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          const upgradeTx: Record<string, unknown> = {
+            objectStore: (n: string) => makeObjectStore(n, upgradeTx),
+          };
+          const db = {
+            objectStoreNames: { contains: (n: string) => dbStores.has(n) },
+            createObjectStore: (n: string) => {
+              if (!dbStores.has(n)) dbStores.set(n, new Map());
+              return makeObjectStore(n, upgradeTx);
+            },
+            deleteObjectStore: (n: string) => {
+              dbStores.delete(n);
+            },
+            transaction: (names: string | string[]) => {
+              const list = Array.isArray(names) ? names : [names];
+              openedTransactionStores.push(list);
+              const tx: Record<string, unknown> = {
+                objectStore: (n: string) => makeObjectStore(n, tx),
+              };
+              return tx;
+            },
+            close: () => {},
+          };
+          req.result = db;
+          req.transaction = upgradeTx;
+          if (version > currentVersion) {
+            currentVersion = version;
+            (req.onupgradeneeded as (() => void) | undefined)?.();
+            // Wait a tick for async cursor migration to finish before firing onsuccess
+            setTimeout(() => {
+              (req.onsuccess as (() => void) | undefined)?.();
+            }, 10);
+          } else {
+            (req.onsuccess as (() => void) | undefined)?.();
+          }
+        });
+        return req;
+      },
+    });
+
+    const idbStore = createIdbBackupStore('test-split-backups');
+    const listed = await idbStore.listBackups('daily');
+    expect(listed).toHaveLength(1);
+    expect(listed[0].fileName).toBe('valora-2026-11-01.db');
+    // Legacy store was migrated and deleted
+    expect(dbStores.has('backups')).toBe(false);
+    // listBackups() ONLY touched backup_meta, never backup_blobs!
+    expect(openedTransactionStores).toEqual([[IDB_BACKUP_META_STORE]]);
+
+    // readBackup reads from backup_blobs and returns exact migrated bytes
+    const bytes = await idbStore.readBackup('daily', 'valora-2026-11-01.db');
+    expect(Array.from(bytes ?? [])).toEqual([10, 20, 30, 40]);
+    expect(openedTransactionStores.at(-1)).toEqual([IDB_BACKUP_BLOBS_STORE]);
+  });
+
+  it('fetches backup metadata once per tier in doRunBackupCycle and supports rolling 3-slot pre-sync backup tier without overwriting GFS tiers', async () => {
+    const listSpy = vi.spyOn(store, 'listBackups');
+    const exportSpy = vi.spyOn(dbClient, 'exportDatabaseBytes');
+    const manager = createBackupManager({ dbClient, store });
+
+    const now = new Date(2026, 11, 5, 12, 0, 0);
+    await manager.runBackupCycle({ now });
+    // Exactly 1 listBackups call per GFS tier (3 total, NOT 6)
+    expect(listSpy).toHaveBeenCalledTimes(3);
+
+    const gfsBefore = await manager.listAllBackups();
+    const dailyBytesBefore = await manager.readBackupBytes('daily', gfsBefore.daily[0].fileName);
+
+    // Mutate DB and run 5 pre-sync backups
+    await dbClient.transactions.create({
+      date: '2026-12-05',
+      type: 'withdrawal',
+      amount: -19,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'After GFS backup',
+    });
+
+    exportSpy.mockClear();
+    for (let i = 0; i < 5; i++) {
+      await manager.runPreSyncBackup({ now: new Date(2026, 11, 5, 12, 0, i) });
+    }
+
+    // All pre-sync backups used vacuum: false
+    expect(exportSpy).toHaveBeenCalledTimes(5);
+    for (const call of exportSpy.mock.calls) {
+      expect(call[0]).toEqual({ vacuum: false });
+    }
+
+    // Retained only latest 3 rolling pre-sync snapshots
+    const preSyncList = await manager.listPreSyncBackups();
+    expect(preSyncList).toHaveLength(3);
+    expect(preSyncList[0].tier).toBe('pre-sync');
+
+    // GFS daily/monthly/yearly backups were NOT overwritten or polluted by pre-sync snapshots
+    const gfsAfter = await manager.listAllBackups();
+    expect(gfsAfter.daily).toHaveLength(1);
+    expect(gfsAfter.monthly).toHaveLength(1);
+    expect(gfsAfter.yearly).toHaveLength(1);
+    const dailyBytesAfter = await manager.readBackupBytes('daily', gfsAfter.daily[0].fileName);
+    expect(dailyBytesAfter).toEqual(dailyBytesBefore);
+  });
 });

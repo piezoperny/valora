@@ -318,4 +318,76 @@ describe('QuickAddTransactionModal', () => {
       amount: -25,
     });
   });
+
+  it('accepts parentheses and Unicode math operators in tx-amount-input', () => {
+    const onSubmit = vi.fn();
+    render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={CATEGORIES}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const input = screen.getByTestId('tx-amount-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '(10+5)÷2' } });
+    fireEvent.click(screen.getByTestId('tx-date-today-pill'));
+
+    expect(screen.getByTestId('tx-amount-expr-preview').textContent).toContain('7.50');
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].amount).toBe(-7.5);
+  });
+
+  it('preserves unsaved edits when background reload passes a fresh initialSplits array', () => {
+    const onSubmit = vi.fn();
+    const initialTx = {
+      id: 'tx-edit-bg',
+      date: '2026-02-14',
+      type: 'withdrawal' as const,
+      amount: -40,
+      category_id: 'cat-exp-1',
+      primary_category: 'Food',
+      secondary_category: 'Groceries',
+      notes: 'Original note',
+      parent_tx_id: null,
+      refund_of_tx_id: null,
+      exclude_from_stats: 0,
+      created_at_ms: 1000,
+      updated_at_ms: 1000,
+      deleted_at_ms: null,
+    };
+
+    const { rerender } = render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={CATEGORIES}
+        mode="edit"
+        initialTransaction={initialTx}
+        initialSplits={[]}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const amountInput = screen.getByTestId('tx-amount-input') as HTMLInputElement;
+    fireEvent.change(amountInput, { target: { value: '99.50' } });
+
+    // Background sync re-renders with new initialSplits array reference
+    rerender(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={[...CATEGORIES]}
+        mode="edit"
+        initialTransaction={initialTx}
+        initialSplits={[]}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect((screen.getByTestId('tx-amount-input') as HTMLInputElement).value).toBe('99.50');
+  });
 });

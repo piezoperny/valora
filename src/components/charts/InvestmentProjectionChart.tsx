@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import type { CompoundProjectionHorizon } from '../../domain/analytics';
 import { TabularAmount } from '../ui/TabularAmount';
+import { useSvgChartScrub } from './useSvgChartScrub';
 
 export interface InvestmentProjectionChartProps {
   currentNw: number;
@@ -19,6 +20,7 @@ const PAD_BOTTOM = 28;
 const BASE_COLOR = '#6089A8';
 const CONTRIB_COLOR = '#3B966E';
 const GROWTH_COLOR = '#2D7A59';
+const NEG_COLOR = '#E57373';
 
 export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps> = ({
   currentNw,
@@ -28,8 +30,6 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
   height = 240,
   className = '',
 }) => {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-
   const items = useMemo(() => {
     const basePoint = {
       label: 'Now',
@@ -43,8 +43,8 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
       label: `${h.years}y`,
       years: h.years,
       baseNw: currentNw,
-      contributions: Math.max(0, h.totalContributions),
-      growth: Math.max(0, h.totalGrowth),
+      contributions: h.totalContributions,
+      growth: h.totalGrowth,
       projectedNetWorth: h.projectedNetWorth,
     }));
     return [basePoint, ...rest];
@@ -54,8 +54,15 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
     let minVal = 0;
     let maxVal = 0;
     for (const item of items) {
-      minVal = Math.min(minVal, item.baseNw, item.projectedNetWorth);
-      const posStack = Math.max(0, item.baseNw) + item.contributions + item.growth;
+      const posStack =
+        Math.max(0, item.baseNw) +
+        Math.max(0, item.contributions) +
+        Math.max(0, item.growth);
+      const negStack =
+        Math.min(0, item.baseNw) +
+        Math.min(0, item.contributions) +
+        Math.min(0, item.growth);
+      minVal = Math.min(minVal, negStack, item.projectedNetWorth);
       maxVal = Math.max(maxVal, posStack, item.projectedNetWorth);
     }
     if (maxVal === minVal) maxVal = minVal + 100;
@@ -70,32 +77,50 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
 
     const bars = items.map((item, i) => {
       const centerX = PAD_X + i * slotW + slotW / 2;
-      const basePosH = item.baseNw > 0 ? (item.baseNw / span) * innerH : 0;
-      const baseNegH = item.baseNw < 0 ? (Math.abs(item.baseNw) / span) * innerH : 0;
-      const contribH = (item.contributions / span) * innerH;
-      const growthH = (item.growth / span) * innerH;
+      let posCursor = baselineY;
+      let negCursor = baselineY;
 
-      const baseY = item.baseNw >= 0 ? baselineY - basePosH : baselineY;
-      const baseH = item.baseNw >= 0 ? basePosH : baseNegH;
-      const posAnchorY = item.baseNw >= 0 ? baseY : baselineY;
-      const contribY = posAnchorY - contribH;
-      const growthY = contribY - growthH;
+      const placeSegment = (val: number) => {
+        const h = (Math.abs(val) / span) * innerH;
+        if (val >= 0) {
+          posCursor -= h;
+          return { y: posCursor, h, isNeg: false };
+        }
+        const y = negCursor;
+        negCursor += h;
+        return { y, h, isNeg: true };
+      };
+
+      const baseSeg = placeSegment(item.baseNw);
+      const contribSeg = placeSegment(item.contributions);
+      const growthSeg = placeSegment(item.growth);
 
       return {
         centerX,
         barX: centerX - barW / 2,
-        baseY,
-        baseH,
-        isNegBase: item.baseNw < 0,
-        contribY,
-        contribH,
-        growthY,
-        growthH,
+        baseY: baseSeg.y,
+        baseH: baseSeg.h,
+        isNegBase: baseSeg.isNeg,
+        contribY: contribSeg.y,
+        contribH: contribSeg.h,
+        isNegContrib: contribSeg.isNeg,
+        growthY: growthSeg.y,
+        growthH: growthSeg.h,
+        isNegGrowth: growthSeg.isNeg,
       };
     });
 
     return { baselineY, slotW, barW, bars };
   }, [items, height]);
+
+  const pointXs = useMemo(() => geometry.bars.map((b) => b.centerX), [geometry.bars]);
+  const { svgRef, activeIndex: hoverIdx, setActiveIndex: setHoverIdx, svgHandlers } =
+    useSvgChartScrub({
+      pointXs,
+      viewBoxWidth: CHART_W,
+      viewBoxHeight: height,
+      resetKey: `${currentNw}:${horizons.length}`,
+    });
 
   const activeItem =
     hoverIdx !== null && items[hoverIdx]
@@ -149,7 +174,12 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
                   amount={activeItem.contributions}
                   currency={currency}
                   decimals={0}
-                  className="font-medium text-pine-bright dark:text-[#4EB889]"
+                  showSign
+                  className={
+                    activeItem.contributions < 0
+                      ? 'font-medium text-coral'
+                      : 'font-medium text-pine-bright dark:text-[#4EB889]'
+                  }
                 />
               )}
             </span>
@@ -162,7 +192,12 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
                   amount={activeItem.growth}
                   currency={currency}
                   decimals={0}
-                  className="font-medium text-sage-mint dark:text-[#4EB889]"
+                  showSign
+                  className={
+                    activeItem.growth < 0
+                      ? 'font-medium text-coral'
+                      : 'font-medium text-sage-mint dark:text-[#4EB889]'
+                  }
                 />
               )}
             </span>
@@ -171,12 +206,12 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
       )}
 
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${CHART_W} ${height}`}
-        className="w-full h-auto overflow-visible"
+        className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
         role="img"
         aria-label="Investment compound projection chart"
-        onMouseLeave={() => setHoverIdx(null)}
-        onPointerCancel={() => setHoverIdx(null)}
+        {...svgHandlers}
       >
         <line
           x1={PAD_X}
@@ -204,7 +239,7 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
                   width={geometry.barW}
                   height={bar.baseH}
                   rx={3}
-                  fill={bar.isNegBase ? '#E57373' : BASE_COLOR}
+                  fill={bar.isNegBase ? NEG_COLOR : BASE_COLOR}
                 />
               )}
               {bar.contribH > 0 && (
@@ -214,7 +249,8 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
                   width={geometry.barW}
                   height={bar.contribH}
                   rx={3}
-                  fill={CONTRIB_COLOR}
+                  fill={bar.isNegContrib ? NEG_COLOR : CONTRIB_COLOR}
+                  fillOpacity={bar.isNegContrib ? 0.8 : 1}
                 />
               )}
               {bar.growthH > 0 && (
@@ -224,7 +260,8 @@ export const InvestmentProjectionChart: React.FC<InvestmentProjectionChartProps>
                   width={geometry.barW}
                   height={bar.growthH}
                   rx={3}
-                  fill={GROWTH_COLOR}
+                  fill={bar.isNegGrowth ? NEG_COLOR : GROWTH_COLOR}
+                  fillOpacity={bar.isNegGrowth ? 0.65 : 1}
                 />
               )}
               <text

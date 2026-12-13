@@ -34,14 +34,29 @@ export function decodeSetupBundle(raw: string): ValoraSetupBundle {
     throw new Error('Invalid setup bundle (must start with valora-setup:v1:)');
   }
   const b64url = trimmed.slice(PREFIX.length);
-  const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
+  if (!b64url) {
+    throw new Error('Invalid setup bundle (empty payload)');
   }
-  const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<ValoraSetupBundle>;
+
+  let parsedRaw: unknown;
+  try {
+    const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    parsedRaw = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new Error('Invalid setup bundle (malformed payload)');
+  }
+
+  if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
+    throw new Error('Invalid setup bundle (payload must be an object)');
+  }
+
+  const parsed = parsedRaw as Partial<ValoraSetupBundle>;
   if (parsed.v !== 1) {
     throw new Error('Unsupported Valora setup bundle version');
   }

@@ -576,4 +576,274 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
     await expect(retryClient.init()).resolves.toBe('memory');
     await retryClient.close();
   });
+
+  it('seeds default categories and financial_settings with updated_at_ms = 0 and preserves v5+ PRAGMA user_version', async () => {
+    const cats = repos.categories.list();
+    expect(cats.length).toBe(44);
+    expect(cats.every((c) => c.updated_at_ms === 0)).toBe(true);
+
+    const settingRows = engine.query<{ key: string; updated_at_ms: number }>(
+      `SELECT key, updated_at_ms FROM financial_settings`,
+    );
+    expect(settingRows.length).toBeGreaterThan(0);
+    expect(settingRows.every((r) => r.updated_at_ms === 0)).toBe(true);
+
+    // Create a v5 database and verify importDatabaseBytes does NOT downgrade user_version to 4
+    const v5Engine = new SqliteEngine({ storageMode: 'memory' });
+    await v5Engine.init();
+    v5Engine.getRawDb().exec('PRAGMA user_version = 5;');
+    const v5Bytes = await v5Engine.exportDatabaseBytes();
+    await v5Engine.close();
+
+    await engine.importDatabaseBytes(v5Bytes);
+    expect(engine.getRawDb().selectValue('PRAGMA user_version;')).toBe(5);
+  });
+
+  it('recovers corrupted IDB live image from valora.db.bak or throws DatabaseIntegrityError without silent wipe, and captures .v3.bak', async () => {
+    // Minimal mock IndexedDB storing key-value entries in a Map
+    const stores = new Map<string, Map<string, unknown>>();
+    const getStoreMap = (dbName: string, storeName: string) => {
+      const k = `${dbName}:${storeName}`;
+      let m = stores.get(k);
+      if (!m) {
+        m = new Map();
+        stores.set(k, m);
+      }
+      return m;
+    };
+    const mockIndexedDB = {
+      open: (dbName: string) => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          const storeNames = new Set<string>(['db_images']);
+          const db = {
+            objectStoreNames: { contains: (n: string) => storeNames.has(n) },
+            createObjectStore: (n: string) => {
+              storeNames.add(n);
+              return {};
+            },
+            transaction: (storeName: string) => {
+              const map = getStoreMap(dbName, storeName);
+              const tx: Record<string, unknown> = {
+                objectStore: () => ({
+                  get: (key: string) => {
+                    const getReq: Record<string, unknown> = {};
+                    queueMicrotask(() => {
+                      getReq.result = map.get(key);
+                      (getReq.onsuccess as (() => void) | undefined)?.();
+                    });
+                    return getReq;
+                  },
+                  put: (val: unknown, key: string) => {
+                    map.set(key, val);
+                    queueMicrotask(() => {
+                      (tx.oncomplete as (() => void) | undefined)?.();
+                    });
+                  },
+                }),
+              };
+              return tx;
+            },
+            close: () => {},
+          };
+          req.result = db;
+          (req.onupgradeneeded as (() => void) | undefined)?.();
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+    };
+    vi.stubGlobal('indexedDB', mockIndexedDB);
+
+    // Build a valid DB with a transaction
+    repos.transactions.create({
+      date: '2026-12-01',
+      type: 'withdrawal',
+      amount: -55,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Persisted before crash',
+    });
+    const validBytes = await engine.exportDatabaseBytes();
+
+    // Case 1: Live IDB image is corrupt, backup is valid -> recovers cleanly from valora.db.bak
+    const dbName1 = 'test-idb-recover';
+    const map1 = getStoreMap(dbName1, 'db_images');
+    map1.set('valora.db', new Uint8Array([0, 1, 2, 3, 4])); // corrupt live
+    map1.set('valora.db.bak', validBytes); // valid backup
+
+    const recoveredEngine = new SqliteEngine({ storageMode: 'idb', idbName: dbName1 });
+    await recoveredEngine.init();
+    const recoveredRepos = createRepositories(recoveredEngine);
+    expect(recoveredRepos.transactions.list().map((t) => t.notes)).toContain('Persisted before crash');
+    await recoveredEngine.close();
+
+    // Case 2: Both live and backup are corrupt/missing -> throws DatabaseIntegrityError (never wipes silently)
+    const dbName2 = 'test-idb-corrupt';
+    const map2 = getStoreMap(dbName2, 'db_images');
+    map2.set('valora.db', new Uint8Array([9, 9, 9, 9]));
+
+    const corruptEngine = new SqliteEngine({ storageMode: 'idb', idbName: dbName2 });
+    await expect(corruptEngine.init()).rejects.toThrow(DatabaseIntegrityError);
+
+    // Case 3: Migrating v3 -> v4 captures valora.db.v3.bak in IDB
+    const v3Engine = new SqliteEngine({ storageMode: 'memory' });
+    await v3Engine.init();
+    v3Engine.getRawDb().exec('DROP INDEX IF EXISTS idx_categories_unique_active; PRAGMA user_version = 3;');
+    const v3Bytes = await v3Engine.exportDatabaseBytes();
+    await v3Engine.close();
+
+    const dbName3 = 'test-idb-v3-bak';
+    const map3 = getStoreMap(dbName3, 'db_images');
+    map3.set('valora.db', v3Bytes);
+    const migratedEngine = new SqliteEngine({ storageMode: 'idb', idbName: dbName3 });
+    await migratedEngine.init();
+    expect(migratedEngine.getRawDb().selectValue('PRAGMA user_version;')).toBe(4);
+    expect(map3.get('valora.db.v3.bak')).toBeInstanceOf(Uint8Array);
+    await migratedEngine.close();
+  });
+
+  it('flushes syncMeta writes without emitting onMutate and returns [] from extractTablesFromSql for _sync_meta-only SQL', async () => {
+    const { shouldFlushRepoMethod, shouldEmitMutationEvent } = await import('../../src/db/rpcTypes');
+    const { extractTablesFromSql } = await import('../../src/db/dbClient');
+
+    expect(shouldFlushRepoMethod('syncMeta', 'set')).toBe(true);
+    expect(shouldFlushRepoMethod('syncMeta', 'setLocalDirty')).toBe(true);
+    expect(shouldFlushRepoMethod('syncMeta', 'get')).toBe(false);
+    expect(shouldEmitMutationEvent('syncMeta', 'set')).toBe(false);
+    expect(shouldEmitMutationEvent('syncMeta', 'setLocalDirty')).toBe(false);
+
+    expect(extractTablesFromSql([`UPDATE _sync_meta SET value = '1' WHERE key = 'local_dirty'`])).toEqual([]);
+    expect(
+      extractTablesFromSql([
+        `INSERT INTO _sync_meta (key, value) VALUES ('k', 'v')`,
+        `UPDATE transactions SET notes = 'x'`,
+      ]),
+    ).toEqual(['transactions']);
+
+    const flushSpy = vi.spyOn(engine, 'flush');
+    const client = createDirectDbClient(engine);
+    await client.init();
+    flushSpy.mockClear();
+
+    const mutated: Array<readonly string[]> = [];
+    const unsub = client.onMutate((t) => mutated.push(t));
+
+    await client.syncMeta.set('last_synced_drive_file_name', 'valora.db');
+    await client.syncMeta.setLocalDirty(true);
+    expect(flushSpy).toHaveBeenCalledTimes(2);
+    expect(mutated).toHaveLength(0);
+
+    await client.execute(`UPDATE _sync_meta SET value = '0' WHERE key = 'local_dirty'`);
+    expect(mutated).toHaveLength(0);
+
+    unsub();
+  });
+
+  it('handles legacy UUID snapshot/budget rows, finite number guards, LIKE wildcard escaping, and category rename cascade', () => {
+    // 1. Legacy UUID rows in account_snapshots & holding_snapshots
+    const acc = repos.accounts.create({ name: 'Legacy Acc', group_type: 'cash_liquidity' });
+    const hold = repos.holdings.create({ symbol: 'LGCY', name: 'Legacy Hold' });
+    repos.snapshots.upsertMonthly({ year_month: '2026-05' });
+
+    engine.execute(
+      `INSERT INTO account_snapshots (id, year_month, account_id, balance, updated_at_ms, deleted_at_ms)
+       VALUES ('legacy-uuid-acc-snap', '2026-05', ?, 1000, 1000, NULL)`,
+      [acc.id],
+    );
+    engine.execute(
+      `INSERT INTO holding_snapshots (id, year_month, holding_id, shares, unit_price, updated_at_ms, deleted_at_ms)
+       VALUES ('legacy-uuid-hold-snap', '2026-05', ?, 5, 100, 1000, NULL)`,
+      [hold.id],
+    );
+
+    const updatedAccSnap = repos.snapshots.upsertAccountSnapshot('2026-05', acc.id, 1500);
+    expect(updatedAccSnap).not.toBeNull();
+    expect(updatedAccSnap.id).toBe('legacy-uuid-acc-snap');
+    expect(updatedAccSnap.balance).toBe(1500);
+    expect(repos.snapshots.softDeleteAccountSnapshot('2026-05', acc.id)).toBe(true);
+    expect(repos.snapshots.listAccountSnapshots('2026-05')).toHaveLength(0);
+
+    const updatedHoldSnap = repos.snapshots.upsertHoldingSnapshot('2026-05', hold.id, 8, 120);
+    expect(updatedHoldSnap).not.toBeNull();
+    expect(updatedHoldSnap.id).toBe('legacy-uuid-hold-snap');
+    expect(updatedHoldSnap.shares).toBe(8);
+    expect(repos.snapshots.softDeleteHoldingSnapshot('2026-05', hold.id)).toBe(true);
+    expect(repos.snapshots.listHoldingSnapshots('2026-05')).toHaveLength(0);
+
+    // 2. CategoryBudgetsRepo.upsert handles legacy UUID row matching primary_category
+    engine.execute(
+      `INSERT INTO category_budgets (id, primary_category, is_watchlisted, monthly_budget, sort_order, updated_at_ms, deleted_at_ms)
+       VALUES ('legacy-budget-uuid', 'Dining Out', 1, 200, 3, 1000, NULL)`,
+    );
+    const upsertedBudget = repos.categoryBudgets.upsert({
+      primary_category: 'Dining Out',
+      is_watchlisted: 1,
+      monthly_budget: 350,
+    });
+    expect(upsertedBudget.id).toBe('legacy-budget-uuid');
+    expect(upsertedBudget.monthly_budget).toBe(350);
+    expect(upsertedBudget.sort_order).toBe(3);
+
+    // 3. Number.isFinite guards
+    expect(() =>
+      repos.transactions.create({
+        date: '2026-12-01',
+        type: 'withdrawal',
+        amount: Number.NaN,
+        primary_category: 'food',
+      }),
+    ).toThrow(/finite/i);
+    const validTx = repos.transactions.create({
+      date: '2026-12-01',
+      type: 'withdrawal',
+      amount: -10,
+      primary_category: 'food',
+      notes: '100% organic_tea \\ herbal',
+    });
+    expect(() => repos.transactions.update(validTx.id, { amount: Number.POSITIVE_INFINITY })).toThrow(
+      /finite/i,
+    );
+    expect(() => repos.snapshots.upsertAccountSnapshot('2026-05', acc.id, Number.NaN)).toThrow(/finite/i);
+    expect(() => repos.snapshots.upsertHoldingSnapshot('2026-05', hold.id, Number.POSITIVE_INFINITY, 10)).toThrow(
+      /finite/i,
+    );
+    expect(() => repos.snapshots.upsertHoldingSnapshot('2026-05', hold.id, 10, Number.NaN)).toThrow(/finite/i);
+
+    // 4. LIKE wildcard escaping (% _ \)
+    repos.transactions.create({
+      date: '2026-12-02',
+      type: 'withdrawal',
+      amount: -12,
+      primary_category: 'food',
+      notes: 'Regular coffee shop',
+    });
+    expect(repos.transactions.list({ search: '100%' })).toHaveLength(1);
+    expect(repos.transactions.list({ search: 'organic_tea' })).toHaveLength(1);
+    expect(repos.transactions.list({ search: '\\' })).toHaveLength(1);
+    expect(repos.transactions.list({ search: '%' })).toHaveLength(1);
+
+    // 5. CategoriesRepo.update cascades renamed primary_name / secondary_name to transactions
+    const cat = repos.categories.create({
+      primary_name: 'OldPrimary',
+      secondary_name: 'OldSecondary',
+      type: 'expense',
+    });
+    const linkedTx = repos.transactions.create({
+      date: '2026-12-03',
+      type: 'withdrawal',
+      amount: -25,
+      category_id: cat.id,
+      primary_category: 'OldPrimary',
+      secondary_category: 'OldSecondary',
+      notes: 'Linked tx',
+    });
+    repos.categories.update(cat.id, {
+      primary_name: 'NewPrimary',
+      secondary_name: 'NewSecondary',
+    });
+    const reloadedTx = repos.transactions.getById(linkedTx.id)!;
+    expect(reloadedTx.primary_category).toBe('NewPrimary');
+    expect(reloadedTx.secondary_category).toBe('NewSecondary');
+  });
 });

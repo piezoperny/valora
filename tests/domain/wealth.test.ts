@@ -183,7 +183,8 @@ describe('wealth.ts — Multi-Asset, Liabilities & Credit Utilization', () => {
     expect(summary.holdingItems[1].unitPrice).toBe(80);
     expect(summary.holdingItems[1].usedMetadataPriceFallback).toBe(true);
     expect(summary.holdingItems[2].unitPrice).toBe(30);
-    expect(summary.holdingItems[2].usedMetadataPriceFallback).toBe(true);
+    // Zero-share holding with no snapshot must NOT flag usedMetadataPriceFallback
+    expect(summary.holdingItems[2].usedMetadataPriceFallback).toBe(false);
     expect(summary.totalHoldings).toBe(10 * 100 + 5 * 80);
   });
 
@@ -278,5 +279,83 @@ describe('wealth.ts — Multi-Asset, Liabilities & Credit Utilization', () => {
     expect(isEntityActiveInYear(retiredMeta, 2024, '2025-02')).toBe(false);
     expect(isEntityActiveInYear(retiredMeta, 2025, '2025-02')).toBe(true);
     expect(isEntityActiveInYear(retiredMeta, 2026, '2025-02')).toBe(false);
+  });
+
+  it('ignores snapshots newer than activeAtYearMonth when yearMonth is omitted in computeWealthSnapshot', () => {
+    const accounts = [makeAccount('a1', 'Checking', 'cash_liquidity')];
+    const holdings = [makeHolding('h1', 'VWCE')];
+    const accountSnapshots: AccountSnapshot[] = [
+      { id: '2026-01:a1', year_month: '2026-01', account_id: 'a1', balance: 2000, updated_at_ms: 1, deleted_at_ms: null },
+      { id: '2026-04:a1', year_month: '2026-04', account_id: 'a1', balance: 9000, updated_at_ms: 1, deleted_at_ms: null },
+    ];
+    const holdingSnapshots: HoldingSnapshot[] = [
+      { id: '2026-01:h1', year_month: '2026-01', holding_id: 'h1', shares: 10, unit_price: 100, updated_at_ms: 1, deleted_at_ms: null },
+      { id: '2026-04:h1', year_month: '2026-04', holding_id: 'h1', shares: 50, unit_price: 150, updated_at_ms: 1, deleted_at_ms: null },
+    ];
+
+    const snapAtFeb = computeWealthSnapshot({
+      accounts,
+      holdings,
+      accountSnapshots,
+      holdingSnapshots,
+      activeAtYearMonth: '2026-02',
+    });
+    expect(snapAtFeb.totalLiquidity).toBe(2000);
+    expect(snapAtFeb.totalHoldings).toBe(1000);
+    expect(snapAtFeb.accountItems[0].yearMonth).toBe('2026-01');
+    expect(snapAtFeb.holdingItems[0].yearMonth).toBe('2026-01');
+  });
+
+  it('filters retired credit cards and enforces activeAtYearMonth upper bound in computeCreditUtilization', () => {
+    const cards: Account[] = [
+      makeAccount('cc_active', 'Active Visa', 'credit_card', {
+        metadata_json: JSON.stringify({ creditLimit: 4000 }),
+      }),
+      makeAccount('cc_retired', 'Retired Amex', 'credit_card', {
+        metadata_json: JSON.stringify({ creditLimit: 6000, retiredAfterYm: '2026-01' }),
+      }),
+    ];
+    const snaps: AccountSnapshot[] = [
+      { id: '2026-01:cc_active', year_month: '2026-01', account_id: 'cc_active', balance: 800, updated_at_ms: 1, deleted_at_ms: null },
+      { id: '2026-04:cc_active', year_month: '2026-04', account_id: 'cc_active', balance: 3200, updated_at_ms: 1, deleted_at_ms: null },
+      { id: '2026-01:cc_retired', year_month: '2026-01', account_id: 'cc_retired', balance: 1200, updated_at_ms: 1, deleted_at_ms: null },
+    ];
+
+    // Exact yearMonth '2026-02' filters out retired card
+    const exactFeb = computeCreditUtilization(cards, snaps, '2026-02');
+    expect(exactFeb.cards.map((c) => c.account.id)).toEqual(['cc_active']);
+    expect(exactFeb.totalBalance).toBe(0);
+
+    // activeAtYearMonth '2026-02' picks latest <= '2026-02' (ignoring '2026-04') and filters retired card
+    const asOfFeb = computeCreditUtilization(cards, snaps, undefined, {
+      activeAtYearMonth: '2026-02',
+    });
+    expect(asOfFeb.cards.map((c) => c.account.id)).toEqual(['cc_active']);
+    expect(asOfFeb.totalBalance).toBe(800);
+    expect(asOfFeb.totalCreditLimit).toBe(4000);
+    expect(asOfFeb.aggregateUtilizationPct).toBeCloseTo(20, 6);
+
+    // includeRetired: true keeps the retired card
+    const asOfFebWithRetired = computeCreditUtilization(cards, snaps, undefined, {
+      activeAtYearMonth: '2026-02',
+      includeRetired: true,
+    });
+    expect(asOfFebWithRetired.cards).toHaveLength(2);
+    expect(asOfFebWithRetired.totalBalance).toBe(2000);
+  });
+
+  it('handles inverted lifecycle ranges and pads years < 1000 in isEntityActiveInYear', () => {
+    const invertedMeta = JSON.stringify({
+      activeFromYm: '2026-09',
+      retiredAfterYm: '2026-03',
+    });
+    expect(isEntityActiveInYear(invertedMeta, 2026)).toBe(false);
+    expect(isEntityActiveInYear(invertedMeta, 2025)).toBe(false);
+    expect(isEntityActiveInYear(invertedMeta, 2027)).toBe(false);
+
+    // Year 999 zero-padded to '0999' compares accurately against '2025-01'
+    const modernMeta = JSON.stringify({ activeFromYm: '2025-01' });
+    expect(isEntityActiveInYear(modernMeta, 999)).toBe(false);
+    expect(isEntityActiveInYear('{}', 999)).toBe(true);
   });
 });

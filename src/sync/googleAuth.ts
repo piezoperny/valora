@@ -25,7 +25,40 @@ export type GoogleAuthErrorCode =
   | 'NOT_CONFIGURED'
   | 'SCRIPT_LOAD_FAILED'
   | 'AUTH_CANCELLED'
-  | 'AUTH_ERROR';
+  | 'AUTH_ERROR'
+  | 'TRANSIENT_ERROR';
+
+export const AUTH_FETCH_TIMEOUT_MS = 25_000;
+
+async function fetchAuthWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = AUTH_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.name === 'AbortError' || err.name === 'TimeoutError')
+    ) {
+      throw new GoogleAuthError(
+        'TRANSIENT_ERROR',
+        `Google OAuth request timed out after ${Math.round(timeoutMs / 1000)}s`,
+        false,
+      );
+    }
+    throw new GoogleAuthError(
+      'TRANSIENT_ERROR',
+      err instanceof Error ? err.message : String(err),
+      false,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export class GoogleAuthError extends Error {
   readonly code: GoogleAuthErrorCode;
@@ -287,30 +320,53 @@ export async function loadGisScript(): Promise<void> {
         resolve();
         return;
       }
-      existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener(
-        'error',
-        () => {
-          gisLoadPromise = null;
-          reject(
-            new GoogleAuthError(
-              'SCRIPT_LOAD_FAILED',
-              'Failed to load Google Identity Services script',
-              true,
-            ),
-          );
-        },
-        { once: true },
-      );
-      return;
+      // If a stale tag already failed previously or finished loading without initializing GIS,
+      // remove it and inject a fresh script element instead of hanging forever.
+      if (
+        existing.dataset?.valoraLoadFailed === '1' ||
+        existing.dataset?.valoraLoaded === '1'
+      ) {
+        existing.remove?.();
+      } else {
+        existing.addEventListener(
+          'load',
+          () => {
+            if (existing.dataset) existing.dataset.valoraLoaded = '1';
+            resolve();
+          },
+          { once: true },
+        );
+        existing.addEventListener(
+          'error',
+          () => {
+            if (existing.dataset) existing.dataset.valoraLoadFailed = '1';
+            existing.remove?.();
+            gisLoadPromise = null;
+            reject(
+              new GoogleAuthError(
+                'SCRIPT_LOAD_FAILED',
+                'Failed to load Google Identity Services script',
+                true,
+              ),
+            );
+          },
+          { once: true },
+        );
+        return;
+      }
     }
 
     const script = document.createElement('script');
     script.src = GIS_SCRIPT_URL;
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
+    script.onload = () => {
+      if (script.dataset) script.dataset.valoraLoaded = '1';
+      resolve();
+    };
     script.onerror = () => {
+      if (script.dataset) script.dataset.valoraLoadFailed = '1';
+      script.remove?.();
       gisLoadPromise = null;
       reject(
         new GoogleAuthError(
@@ -339,7 +395,7 @@ async function exchangeAuthCodeForTokens(params: {
     grant_type: 'authorization_code',
   });
 
-  const resp = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+  const resp = await fetchAuthWithTimeout(GOOGLE_TOKEN_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
@@ -357,6 +413,9 @@ async function exchangeAuthCodeForTokens(params: {
       data.error_description ||
       data.error ||
       `Failed to exchange Google authorization code (${resp.status})`;
+    if (resp.status >= 500 || resp.status === 429) {
+      throw new GoogleAuthError('TRANSIENT_ERROR', errMsg, false);
+    }
     throw new GoogleAuthError('AUTH_ERROR', errMsg, true);
   }
 
@@ -396,7 +455,7 @@ export async function refreshAccessTokenWithRefreshToken(
       grant_type: 'refresh_token',
     });
 
-    const resp = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+    const resp = await fetchAuthWithTimeout(GOOGLE_TOKEN_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
@@ -441,7 +500,19 @@ export async function refreshAccessTokenWithRefreshToken(
       );
     }
 
-    return null;
+    if (resp.status === 429 || resp.status >= 500) {
+      throw new GoogleAuthError(
+        'TRANSIENT_ERROR',
+        data.error_description || data.error || `Temporary Google OAuth error (${resp.status})`,
+        false,
+      );
+    }
+
+    throw new GoogleAuthError(
+      'TRANSIENT_ERROR',
+      data.error_description || data.error || `Unexpected token refresh response (${resp.status})`,
+      false,
+    );
   };
 
   refreshInFlight = run().finally(() => {
@@ -602,13 +673,15 @@ export async function requestAccessToken(
 }
 
 export async function revokeAccessToken(): Promise<void> {
-  const token = currentSession?.accessToken ?? getStoredRefreshToken();
+  const refreshToken = getStoredRefreshToken();
+  const accessToken = currentSession?.accessToken ?? null;
+  const token = refreshToken ?? accessToken;
   invalidateAccessToken();
   setStoredRefreshToken(null);
   if (!token) return;
   const revoke =
     typeof window !== 'undefined' ? window.google?.accounts?.oauth2?.revoke : undefined;
-  if (typeof revoke === 'function') {
+  if (!refreshToken && typeof revoke === 'function') {
     await new Promise<void>((resolve) => {
       revoke(token, () => resolve());
     });
@@ -616,9 +689,14 @@ export async function revokeAccessToken(): Promise<void> {
   }
   if (typeof fetch === 'function') {
     try {
-      await fetch(
-        `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`,
-        { method: 'POST' },
+      await fetchAuthWithTimeout(
+        'https://oauth2.googleapis.com/revoke',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token }).toString(),
+        },
+        AUTH_FETCH_TIMEOUT_MS,
       );
     } catch {
       // best-effort non-blocking revocation

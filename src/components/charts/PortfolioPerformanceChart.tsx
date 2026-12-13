@@ -620,7 +620,7 @@ export const PortfolioPerformanceChart: React.FC<
                         fillOpacity={0.5}
                         className="tabular-nums"
                       >
-                        {t.value}%
+                        {privacyMask ? '••%' : `${t.value}%`}
                       </text>
                     </g>
                   ))}

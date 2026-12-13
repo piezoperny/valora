@@ -10,6 +10,7 @@
  */
 
 import type { Transaction } from '../types/models';
+import { addMonthsToYearMonth } from './analytics';
 import { normalizeLedger, type NormalizedLedger } from './ledger';
 
 export type PivotRowMode = 'primary' | 'primary_secondary';
@@ -56,11 +57,39 @@ function toColumnKey(yearMonth: string, mode: PivotColumnMode): string {
   }
   if (mode === 'quarter') {
     const year = yearMonth.slice(0, 4);
-    const m = Number(yearMonth.slice(5, 7));
-    const q = Math.ceil((Number.isFinite(m) && m >= 1 ? m : 1) / 3);
+    const rawM = Number(yearMonth.slice(5, 7));
+    const clampedM = Number.isFinite(rawM)
+      ? Math.min(12, Math.max(1, Math.trunc(rawM)))
+      : 1;
+    const q = Math.ceil(clampedM / 3);
     return `${year}-Q${q}`;
   }
   return yearMonth;
+}
+
+function isImmediateCalendarPredecessor(
+  prevCol: string,
+  currCol: string,
+  mode: PivotColumnMode,
+): boolean {
+  if (mode === 'month') {
+    if (!/^\d{4}-\d{2}$/.test(prevCol) || !/^\d{4}-\d{2}$/.test(currCol)) {
+      return false;
+    }
+    return addMonthsToYearMonth(currCol, -1) === prevCol;
+  }
+  if (mode === 'quarter') {
+    const prevMatch = /^(\d{4})-Q([1-4])$/.exec(prevCol);
+    const currMatch = /^(\d{4})-Q([1-4])$/.exec(currCol);
+    if (!prevMatch || !currMatch) return false;
+    const prevIndex = Number(prevMatch[1]) * 4 + (Number(prevMatch[2]) - 1);
+    const currIndex = Number(currMatch[1]) * 4 + (Number(currMatch[2]) - 1);
+    return currIndex - prevIndex === 1;
+  }
+  const prevYear = /^(\d{4})$/.exec(prevCol);
+  const currYear = /^(\d{4})$/.exec(currCol);
+  if (!prevYear || !currYear) return false;
+  return Number(currYear[1]) - Number(prevYear[1]) === 1;
 }
 
 function matchesDateRange(date: string, range?: PivotDateRange): boolean {
@@ -170,7 +199,10 @@ export function buildPivotTable(
       columnTotals[col] += val;
 
       if (includePeriodDelta) {
-        if (c === 0) {
+        if (
+          c === 0 ||
+          !isImmediateCalendarPredecessor(columns[c - 1], col, columnMode)
+        ) {
           periodDeltaPct[col] = null;
         } else {
           const prevVal = cells[columns[c - 1]];

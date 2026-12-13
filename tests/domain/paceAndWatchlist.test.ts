@@ -126,5 +126,19 @@ describe('paceAndWatchlist.ts', () => {
     const pace = computeSpendingPace(txs, '2026-04', { asOfDay: 15 });
     expect(pace.threeMonthAvgAtSameDay).toBe(300);
     expect(pace.pctVsThreeMonthAvg).toBeCloseTo(0, 5);
+    expect(pace.trailingMonthsUsed).toEqual(['2026-03']);
+  });
+
+  it('guards NaN asOfDay and clamps out-of-range days like 2026-02-30 into month bounds', () => {
+    const txs: Transaction[] = [
+      makeTx('f1', '2026-02-10', -200, 'food'),
+      makeTx('f2', '2026-02-30', -100, 'food'), // invalid day 30 in 28-day Feb -> clamped to day 28
+    ];
+
+    const pace = computeSpendingPace(txs, '2026-02', { asOfDay: Number.NaN });
+    expect(pace.daysInMonth).toBe(28);
+    expect(pace.asOfDay).toBe(28);
+    expect(pace.currentSpentToDate).toBe(300);
+    expect(pace.trailingMonthsUsed).toEqual([]);
   });
 });

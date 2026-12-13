@@ -66,6 +66,7 @@ const IDB_LIVE_KEY = 'valora.db';
 const IDB_BAK_KEY = 'valora.db.bak';
 const IDB_V1_BAK_KEY = 'valora.db.v1.bak';
 const IDB_V2_BAK_KEY = 'valora.db.v2.bak';
+const IDB_V3_BAK_KEY = 'valora.db.v3.bak';
 
 function openIdb(dbName: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -255,22 +256,64 @@ export class SqliteEngine {
       throw err;
     }
 
+    // Sweep any orphaned temporary merge files from prior crashed sessions so SAHPool slots never exhaust
+    try {
+      for (const fileName of this.poolUtil.getFileNames()) {
+        if (fileName.startsWith('/remote_merge_') && fileName.endsWith('.db')) {
+          try {
+            this.poolUtil.unlink(fileName);
+          } catch {
+            // ignore unlink errors
+          }
+        }
+      }
+    } catch {
+      // ignore sweep errors
+    }
+
     this.db = new this.poolUtil.OpfsSAHPoolDb('/valora.db');
+  }
+
+  private tryLoadIdbBytes(bytes: Uint8Array): boolean {
+    if (!hasSqliteMagicHeader(bytes)) {
+      return false;
+    }
+    this.openMemoryDb();
+    try {
+      const db = this.getRawDb();
+      this.deserializeIntoDb(db, 'main', bytes);
+      const qc = db.selectValue('PRAGMA quick_check;');
+      if (qc !== 'ok') {
+        throw new DatabaseIntegrityError(`PRAGMA quick_check failed: ${String(qc)}`);
+      }
+      return true;
+    } catch {
+      this.db?.close();
+      this.db = null;
+      return false;
+    }
   }
 
   private async openIdbDb(): Promise<void> {
     const existing = await idbGetBytes(this.idbName, IDB_LIVE_KEY);
-    if (existing && hasSqliteMagicHeader(existing)) {
+    if (existing === null) {
       this.openMemoryDb();
-      try {
-        this.deserializeIntoDb(this.getRawDb(), 'main', existing);
-        return;
-      } catch {
-        this.db?.close();
-        this.db = null;
-      }
+      return;
     }
-    this.openMemoryDb();
+    if (this.tryLoadIdbBytes(existing)) {
+      return;
+    }
+
+    // Live persisted image is present but corrupt: attempt recovery from IDB_BAK_KEY
+    const backup = await idbGetBytes(this.idbName, IDB_BAK_KEY);
+    if (backup !== null && this.tryLoadIdbBytes(backup)) {
+      await idbPutBytes(this.idbName, IDB_LIVE_KEY, backup);
+      return;
+    }
+
+    throw new DatabaseIntegrityError(
+      'Persisted IndexedDB database is corrupted and could not be recovered from backup.',
+    );
   }
 
   private deserializeIntoDb(targetDb: Database, schemaName: string, bytes: Uint8Array): void {
@@ -319,10 +362,24 @@ export class SqliteEngine {
     }
 
     if (detectSchemaVersion(db) === 3) {
+      const v3Backup = this.exportRawBytesNoVacuum();
+      this.lastBackupBytes = v3Backup;
+      if (this.backend === 'opfs-sahpool' && this.poolUtil) {
+        await this.poolUtil.importDb('/valora.db.v3.bak', v3Backup);
+      } else if (this.backend === 'idb') {
+        await idbPutBytes(this.idbName, IDB_V3_BAK_KEY, v3Backup);
+      }
       migrateV3ToV4(db);
     }
 
+    const versionBeforeDdl = detectSchemaVersion(db);
     db.exec(SCHEMA_DDL);
+    const currentUserVersion = Number(db.selectValue('PRAGMA user_version;') ?? 0);
+    if (versionBeforeDdl < 4 || currentUserVersion < 4) {
+      if (currentUserVersion < 4) {
+        db.exec('PRAGMA user_version = 4;');
+      }
+    }
 
     // Seed _sync_meta defaults
     db.exec({
@@ -334,8 +391,9 @@ export class SqliteEngine {
       bind: ['local_dirty', '0'],
     });
 
-    // Seed 44 default categories idempotently
-    const now = Date.now();
+    // Seed 44 default categories idempotently with updated_at_ms = 0 so factory defaults
+    // never cause spurious sync conflicts on fresh devices
+    const seedUpdatedAtMs = 0;
     db.transaction(() => {
       const catStmt = db.prepare(
         `INSERT OR IGNORE INTO categories
@@ -353,7 +411,7 @@ export class SqliteEngine {
               cat.icon_key,
               cat.color_hex,
               cat.sort_order,
-              now,
+              seedUpdatedAtMs,
             ])
             .stepReset();
         }
@@ -366,7 +424,7 @@ export class SqliteEngine {
       );
       try {
         for (const entry of DEFAULT_SETTINGS_ENTRIES) {
-          settingStmt.bind([entry.key, entry.value, now]).stepReset();
+          settingStmt.bind([entry.key, entry.value, seedUpdatedAtMs]).stepReset();
         }
       } finally {
         settingStmt.finalize();
@@ -602,6 +660,10 @@ export class SqliteEngine {
         await this.ensureSchemaAndSeed();
       } else {
         liveDb.exec(SCHEMA_DDL);
+        const currentUserVersion = Number(liveDb.selectValue('PRAGMA user_version;') ?? 0);
+        if (currentUserVersion < 4) {
+          liveDb.exec('PRAGMA user_version = 4;');
+        }
       }
 
       if (this.backend === 'idb') {
@@ -654,56 +716,31 @@ export class SqliteEngine {
     const sqlite3 = this.getSqlite3();
     const safeAlias = alias.replace(/[^a-zA-Z0-9_]/g, '_');
 
-    if (this.backend === 'opfs-sahpool' && this.poolUtil) {
-      const tmpName = `/remote_merge_${Date.now()}.db`;
-      await this.poolUtil.importDb(tmpName, remoteBytes);
-      db.exec(`ATTACH '${tmpName}' AS "${safeAlias}"`);
-      try {
-        if (detectSchemaVersion(db, safeAlias) === 1) {
-          migrateV1ToV2(db, safeAlias);
-        }
-        if (detectSchemaVersion(db, safeAlias) === 2) {
-          migrateV2ToV3(db, safeAlias);
-        }
-        if (detectSchemaVersion(db, safeAlias) === 3) {
-          migrateV3ToV4(db, safeAlias);
-        }
-        return await fn(db, sqlite3);
-      } finally {
+    let attached = false;
+    try {
+      db.exec(`ATTACH ':memory:' AS "${safeAlias}"`);
+      attached = true;
+      this.deserializeIntoDb(db, safeAlias, remoteBytes);
+      if (detectSchemaVersion(db, safeAlias) === 1) {
+        migrateV1ToV2(db, safeAlias);
+      }
+      if (detectSchemaVersion(db, safeAlias) === 2) {
+        migrateV2ToV3(db, safeAlias);
+      }
+      if (detectSchemaVersion(db, safeAlias) === 3) {
+        migrateV3ToV4(db, safeAlias);
+      }
+      const result = await fn(db, sqlite3);
+      if (this.backend === 'idb') {
+        await this.flush();
+      }
+      return result;
+    } finally {
+      if (attached) {
         try {
           db.exec(`DETACH "${safeAlias}"`);
         } catch {
           // ignore if already detached
-        }
-        try {
-          this.poolUtil.unlink(tmpName);
-        } catch {
-          // ignore
-        }
-      }
-    } else {
-      db.exec(`ATTACH ':memory:' AS "${safeAlias}"`);
-      try {
-        this.deserializeIntoDb(db, safeAlias, remoteBytes);
-        if (detectSchemaVersion(db, safeAlias) === 1) {
-          migrateV1ToV2(db, safeAlias);
-        }
-        if (detectSchemaVersion(db, safeAlias) === 2) {
-          migrateV2ToV3(db, safeAlias);
-        }
-        if (detectSchemaVersion(db, safeAlias) === 3) {
-          migrateV3ToV4(db, safeAlias);
-        }
-        const result = await fn(db, sqlite3);
-        if (this.backend === 'idb') {
-          await this.flush();
-        }
-        return result;
-      } finally {
-        try {
-          db.exec(`DETACH "${safeAlias}"`);
-        } catch {
-          // ignore
         }
       }
     }

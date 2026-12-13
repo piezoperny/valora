@@ -90,4 +90,47 @@ describe('pivot.ts — Configurable Pivot Table', () => {
     expect(res.columns).toEqual(['2026']);
     expect(res.grandTotal).toBe(1500); // 2000 income - 500 net expenses
   });
+
+  it('returns null periodDeltaPct across non-consecutive calendar gaps and computes deltas across year boundaries', () => {
+    const gappedTxs: Transaction[] = [
+      makeTx('g1', '2025-12-10', -100, 'Food'),
+      makeTx('g2', '2026-01-10', -150, 'Food'), // consecutive after 2025-12 -> +50%
+      makeTx('g3', '2026-06-10', -300, 'Food'), // gap from 2026-01 -> null (NOT +100% MoM)
+    ];
+
+    const monthly = buildPivotTable(gappedTxs, {
+      rows: 'primary',
+      columns: 'month',
+      metric: 'expense',
+      includePeriodDelta: true,
+    });
+    expect(monthly.columns).toEqual(['2025-12', '2026-01', '2026-06']);
+    expect(monthly.rows[0].periodDeltaPct['2025-12']).toBeNull();
+    expect(monthly.rows[0].periodDeltaPct['2026-01']).toBeCloseTo(50, 5);
+    expect(monthly.rows[0].periodDeltaPct['2026-06']).toBeNull();
+
+    const quarterly = buildPivotTable(
+      [
+        makeTx('q1', '2025-11-10', -100, 'Food'), // 2025-Q4
+        makeTx('q2', '2026-02-10', -120, 'Food'), // 2026-Q1 (consecutive -> +20%)
+        makeTx('q3', '2026-08-10', -240, 'Food'), // 2026-Q3 (gap from Q1 -> null)
+      ],
+      {
+        rows: 'primary',
+        columns: 'quarter',
+        metric: 'expense',
+        includePeriodDelta: true,
+      },
+    );
+    expect(quarterly.columns).toEqual(['2025-Q4', '2026-Q1', '2026-Q3']);
+    expect(quarterly.rows[0].periodDeltaPct['2026-Q1']).toBeCloseTo(20, 5);
+    expect(quarterly.rows[0].periodDeltaPct['2026-Q3']).toBeNull();
+
+    // Out-of-range month 13 clamps cleanly to Q4
+    const clamped = buildPivotTable(
+      [makeTx('bad_m', '2026-13-05', -50, 'Food')],
+      { rows: 'primary', columns: 'quarter', metric: 'expense' },
+    );
+    expect(clamped.columns).toEqual(['2026-Q4']);
+  });
 });

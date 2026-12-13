@@ -183,6 +183,10 @@ export class CategoriesRepo {
     const existing = this.getById(id);
     if (!existing) return null;
     const type = patch.type !== undefined ? assertCategoryType(patch.type) : existing.type;
+    const nextPrimary = patch.primary_name ?? existing.primary_name;
+    const nextSecondary = patch.secondary_name ?? existing.secondary_name;
+    const namesChanged =
+      nextPrimary !== existing.primary_name || nextSecondary !== existing.secondary_name;
     const now = Date.now();
     this.engine.transaction(() => {
       this.engine.execute(
@@ -191,8 +195,8 @@ export class CategoriesRepo {
              sort_order = ?, is_archived = ?, updated_at_ms = ?
          WHERE id = ? AND deleted_at_ms IS NULL`,
         [
-          patch.primary_name ?? existing.primary_name,
-          patch.secondary_name ?? existing.secondary_name,
+          nextPrimary,
+          nextSecondary,
           type,
           patch.icon_key ?? existing.icon_key,
           patch.color_hex ?? existing.color_hex,
@@ -202,6 +206,14 @@ export class CategoriesRepo {
           id,
         ],
       );
+      if (namesChanged) {
+        this.engine.execute(
+          `UPDATE transactions
+           SET primary_category = ?, secondary_category = ?, updated_at_ms = ?
+           WHERE category_id = ?`,
+          [nextPrimary, nextSecondary, now, id],
+        );
+      }
       markLocalDirty(this.engine);
     });
     return this.getById(id);
@@ -256,21 +268,33 @@ export class CategoryBudgetsRepo {
   }
 
   getByPrimaryCategory(primaryCategory: string): CategoryBudget | null {
-    const id = primaryCategory.trim().toLowerCase();
-    return this.getById(id);
+    const trimmed = primaryCategory.trim();
+    const id = trimmed.toLowerCase();
+    return this.engine.queryOne<CategoryBudget & Record<string, never>>(
+      `SELECT * FROM category_budgets
+       WHERE (id = ? OR primary_category = ? OR LOWER(primary_category) = LOWER(?))
+         AND deleted_at_ms IS NULL
+       LIMIT 1`,
+      [id, trimmed, trimmed],
+    );
   }
 
   upsert(input: UpsertCategoryBudgetInput): CategoryBudget {
     const primary = input.primary_category.trim();
-    const id = primary.toLowerCase();
+    const defaultId = primary.toLowerCase();
     const now = Date.now();
+    let targetId = defaultId;
     this.engine.transaction(() => {
+      const existing = this.engine.queryOne<{ id: string; sort_order: number }>(
+        `SELECT id, sort_order FROM category_budgets
+         WHERE id = ? OR primary_category = ? OR LOWER(primary_category) = LOWER(?)
+         LIMIT 1`,
+        [defaultId, primary, primary],
+      );
+      targetId = existing ? existing.id : defaultId;
+
       let sortOrder = input.sort_order;
       if (sortOrder === undefined) {
-        const existing = this.engine.queryOne<{ sort_order: number }>(
-          `SELECT sort_order FROM category_budgets WHERE id = ?`,
-          [id],
-        );
         if (existing) {
           sortOrder = existing.sort_order;
         } else {
@@ -293,7 +317,7 @@ export class CategoryBudgetsRepo {
            updated_at_ms = excluded.updated_at_ms,
            deleted_at_ms = NULL`,
         [
-          id,
+          targetId,
           primary,
           input.is_watchlisted ?? 0,
           input.monthly_budget ?? null,
@@ -303,7 +327,7 @@ export class CategoryBudgetsRepo {
       );
       markLocalDirty(this.engine);
     });
-    return this.getById(id)!;
+    return this.getById(targetId)!;
   }
 
   reorder(orderedIds: readonly string[]): void {
@@ -434,9 +458,10 @@ export class TransactionsRepo {
       }
     }
     if (filter.search) {
-      const q = `%${filter.search}%`;
+      const escapedSearch = filter.search.replace(/[\\%_]/g, '\\$&');
+      const q = `%${escapedSearch}%`;
       conditions.push(
-        '(notes LIKE ? OR primary_category LIKE ? OR secondary_category LIKE ?)',
+        `(notes LIKE ? ESCAPE '\\' OR primary_category LIKE ? ESCAPE '\\' OR secondary_category LIKE ? ESCAPE '\\')`,
       );
       bind.push(q, q, q);
     }
@@ -464,6 +489,9 @@ export class TransactionsRepo {
 
   create(input: CreateTransactionInput): Transaction {
     const type = assertTransactionType(input.type);
+    if (!Number.isFinite(input.amount)) {
+      throw new Error('Invalid amount: must be a finite number');
+    }
     const now = Date.now();
     const id = input.id ?? crypto.randomUUID();
     const createdAt = input.created_at_ms ?? now;
@@ -499,6 +527,9 @@ export class TransactionsRepo {
   update(id: string, patch: UpdateTransactionInput): Transaction | null {
     const existing = this.getById(id);
     if (!existing) return null;
+    if (patch.amount !== undefined && !Number.isFinite(patch.amount)) {
+      throw new Error('Invalid amount: must be a finite number');
+    }
     const now = Date.now();
     const nextType =
       patch.type !== undefined ? assertTransactionType(patch.type) : existing.type;
@@ -967,6 +998,9 @@ export class SnapshotsRepo {
     accountId: string,
     balance: number,
   ): AccountSnapshot {
+    if (!Number.isFinite(balance)) {
+      throw new Error('Invalid balance: must be a finite number');
+    }
     const now = Date.now();
     const id = `${yearMonth}:${accountId}`;
     this.engine.transaction(() => {
@@ -984,21 +1018,20 @@ export class SnapshotsRepo {
       markLocalDirty(this.engine);
     });
     return this.engine.queryOne<AccountSnapshot & Record<string, never>>(
-      `SELECT * FROM account_snapshots WHERE id = ?`,
-      [id],
+      `SELECT * FROM account_snapshots WHERE year_month = ? AND account_id = ?`,
+      [yearMonth, accountId],
     )!;
   }
 
   softDeleteAccountSnapshot(yearMonth: string, accountId: string): boolean {
     const now = Date.now();
-    const id = `${yearMonth}:${accountId}`;
     let changes = 0;
     this.engine.transaction(() => {
       const res = this.engine.execute(
         `UPDATE account_snapshots
          SET deleted_at_ms = ?, updated_at_ms = ?
-         WHERE id = ? AND deleted_at_ms IS NULL`,
-        [now, now, id],
+         WHERE year_month = ? AND account_id = ? AND deleted_at_ms IS NULL`,
+        [now, now, yearMonth, accountId],
       );
       changes = res.changes;
       if (changes > 0) {
@@ -1014,6 +1047,12 @@ export class SnapshotsRepo {
     shares: number,
     unitPrice: number,
   ): HoldingSnapshot {
+    if (!Number.isFinite(shares)) {
+      throw new Error('Invalid shares: must be a finite number');
+    }
+    if (!Number.isFinite(unitPrice)) {
+      throw new Error('Invalid unitPrice: must be a finite number');
+    }
     const now = Date.now();
     const id = `${yearMonth}:${holdingId}`;
     this.engine.transaction(() => {
@@ -1032,21 +1071,20 @@ export class SnapshotsRepo {
       markLocalDirty(this.engine);
     });
     return this.engine.queryOne<HoldingSnapshot & Record<string, never>>(
-      `SELECT * FROM holding_snapshots WHERE id = ?`,
-      [id],
+      `SELECT * FROM holding_snapshots WHERE year_month = ? AND holding_id = ?`,
+      [yearMonth, holdingId],
     )!;
   }
 
   softDeleteHoldingSnapshot(yearMonth: string, holdingId: string): boolean {
     const now = Date.now();
-    const id = `${yearMonth}:${holdingId}`;
     let changes = 0;
     this.engine.transaction(() => {
       const res = this.engine.execute(
         `UPDATE holding_snapshots
          SET deleted_at_ms = ?, updated_at_ms = ?
-         WHERE id = ? AND deleted_at_ms IS NULL`,
-        [now, now, id],
+         WHERE year_month = ? AND holding_id = ? AND deleted_at_ms IS NULL`,
+        [now, now, yearMonth, holdingId],
       );
       changes = res.changes;
       if (changes > 0) {

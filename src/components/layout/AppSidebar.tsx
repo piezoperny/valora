@@ -806,6 +806,17 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
             <button
               type="button"
+              onClick={onAddTransaction}
+              data-testid="mobile-quick-add-btn"
+              aria-label="Add transaction"
+              title="Add transaction"
+              className="p-2 rounded-full bg-pine text-white hover:bg-pine-deep transition-colors cursor-pointer shadow-xs"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={onTogglePrivacyMask}
               aria-label={privacyMask ? 'Show amounts' : 'Hide amounts'}
               className="p-2 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"

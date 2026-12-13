@@ -57,13 +57,22 @@ export interface CategoriesWatchlistOptions {
 }
 
 export function getDaysInYearMonth(yearMonth: string): number {
-  const [yStr, mStr] = yearMonth.split('-');
+  const parts = yearMonth.split('-');
+  if (parts.length !== 2) return 30;
+  const yStr = parts[0].trim();
+  const mStr = parts[1].trim();
+  if (!yStr || !mStr) return 30;
   const year = Number(yStr);
   const month = Number(mStr);
-  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12
+  ) {
     return 30;
   }
-  return new Date(year, month, 0).getDate();
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
 /**
@@ -77,7 +86,10 @@ export function computeSpendingPace(
 ): SpendingPaceResult {
   const ledger = options?.ledger ?? normalizeLedger(transactions);
   const daysInMonth = getDaysInYearMonth(activeYearMonth);
-  const rawAsOf = options?.asOfDay ?? daysInMonth;
+  const rawAsOf =
+    options?.asOfDay !== undefined && Number.isFinite(options.asOfDay)
+      ? options.asOfDay
+      : daysInMonth;
   const asOfDay = Math.max(1, Math.min(daysInMonth, Math.floor(rawAsOf)));
   const daysRemaining = Math.max(0, daysInMonth - asOfDay);
 
@@ -87,23 +99,29 @@ export function computeSpendingPace(
     addMonthsToYearMonth(activeYearMonth, -1),
   ];
   const trailingSet = new Set(trailingMonths);
+  const trailingMonthDays = new Map<string, number>();
 
   // Daily non-cumulative arrays indexed 1..31
   const currentDaily = new Float64Array(32);
   const trailingDaily = new Map<string, Float64Array>();
   for (const ym of trailingMonths) {
     trailingDaily.set(ym, new Float64Array(32));
+    trailingMonthDays.set(ym, getDaysInYearMonth(ym));
   }
 
   for (let i = 0; i < ledger.leafEntries.length; i++) {
     const entry = ledger.leafEntries[i];
     if (entry.kind !== 'expense' || entry.netAmount <= 0) continue;
-    const day = entry.day >= 1 && entry.day <= 31 ? entry.day : 1;
 
     if (entry.yearMonth === activeYearMonth) {
-      currentDaily[day] += entry.netAmount;
+      const clampedDay =
+        entry.day >= 1 ? Math.min(daysInMonth, entry.day) : 1;
+      currentDaily[clampedDay] += entry.netAmount;
     } else if (trailingSet.has(entry.yearMonth)) {
-      trailingDaily.get(entry.yearMonth)![day] += entry.netAmount;
+      const monthDays = trailingMonthDays.get(entry.yearMonth) ?? 31;
+      const clampedDay =
+        entry.day >= 1 ? Math.min(monthDays, entry.day) : 1;
+      trailingDaily.get(entry.yearMonth)![clampedDay] += entry.netAmount;
     }
   }
 
@@ -114,6 +132,7 @@ export function computeSpendingPace(
   }
 
   const trailingCumArrays: Float64Array[] = [];
+  const trailingMonthsUsed: string[] = [];
   for (const ym of trailingMonths) {
     const raw = trailingDaily.get(ym)!;
     const cum = new Float64Array(32);
@@ -121,10 +140,12 @@ export function computeSpendingPace(
       cum[d] = cum[d - 1] + raw[d];
     }
     trailingCumArrays.push(cum);
+    if (cum[31] > 0) {
+      trailingMonthsUsed.push(ym);
+    }
   }
 
-  const populatedMonthCount = trailingCumArrays.filter((arr) => arr[31] > 0).length;
-  const divisor = Math.max(1, populatedMonthCount);
+  const divisor = Math.max(1, trailingMonthsUsed.length);
 
   const curve: SpendingPaceDayPoint[] = [];
   for (let d = 1; d <= 31; d++) {
@@ -161,7 +182,7 @@ export function computeSpendingPace(
     threeMonthAvgTotal,
     projectedMonthEndSpend,
     pctVsThreeMonthAvg,
-    trailingMonthsUsed: trailingMonths,
+    trailingMonthsUsed,
     curve,
   };
 }

@@ -6,6 +6,7 @@ import type {
 } from '../../types/models';
 import type { HoldingPositionSummary } from '../../domain/portfolio';
 import { BottomSheetOrModal } from '../ui/BottomSheetOrModal';
+import { DatePickerField } from '../ui/DatePickerField';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { TabularAmount } from '../ui/TabularAmount';
 
@@ -58,6 +59,14 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
     () => holdings.filter((h) => h.deleted_at_ms === null && h.is_archived === 0),
     [holdings],
   );
+  const selectableHoldings = useMemo(() => {
+    if (!editingTrade) return activeHoldings;
+    if (activeHoldings.some((h) => h.id === editingTrade.holding_id)) {
+      return activeHoldings;
+    }
+    const archivedMatch = holdings.find((h) => h.id === editingTrade.holding_id);
+    return archivedMatch ? [archivedMatch, ...activeHoldings] : activeHoldings;
+  }, [activeHoldings, editingTrade, holdings]);
 
   const [type, setType] = useState<HoldingTradeType>('buy');
   const [holdingId, setHoldingId] = useState('');
@@ -130,7 +139,13 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
   };
 
   const sharesNum = Number(sharesStr);
-  const unitPriceNum = type === 'split' && unitPriceStr.trim() === '' ? 0 : Number(unitPriceStr);
+  const unitPriceTrimmed = unitPriceStr.trim();
+  const unitPriceNum =
+    type === 'split' && unitPriceTrimmed === ''
+      ? 0
+      : unitPriceTrimmed === ''
+        ? Number.NaN
+        : Number(unitPriceTrimmed);
   const feesNum = feesStr.trim() === '' ? 0 : Number(feesStr);
 
   const isValid =
@@ -243,55 +258,45 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
             disabled={Boolean(editingTrade)}
             className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3 py-2 text-sm text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-[#2D7A59]/40 disabled:opacity-60"
           >
-            {activeHoldings.length === 0 ? (
+            {selectableHoldings.length === 0 ? (
               <option value="">No active holdings</option>
             ) : (
-              activeHoldings.map((h) => (
+              selectableHoldings.map((h) => (
                 <option key={h.id} value={h.id}>
-                  {h.symbol} — {h.name}
+                  {h.symbol} — {h.name}{h.is_archived === 1 ? ' (Archived)' : ''}
                 </option>
               ))
             )}
           </select>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor={`${uid}-date`}
-              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
-            >
-              Date
-            </label>
-            <input
-              id={`${uid}-date`}
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              required
-              className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3 py-2 text-sm tabular-nums text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-[#2D7A59]/40"
-            />
-          </div>
+        <DatePickerField
+          id={`${uid}-date`}
+          testId="trade-date-input"
+          label="Date"
+          value={date}
+          onChange={setDate}
+          showQuickPills={true}
+        />
 
-          <div>
-            <label
-              htmlFor={`${uid}-shares`}
-              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
-            >
-              {type === 'split' ? 'Bonus shares (+)' : 'Shares'}
-            </label>
-            <input
-              id={`${uid}-shares`}
-              type="number"
-              step="any"
-              min="0.0001"
-              placeholder="0.00"
-              value={sharesStr}
-              onChange={(e) => setSharesStr(e.target.value)}
-              required
-              className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3 py-2 text-sm tabular-nums text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-[#2D7A59]/40"
-            />
-          </div>
+        <div>
+          <label
+            htmlFor={`${uid}-shares`}
+            className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+          >
+            {type === 'split' ? 'Bonus shares (+)' : 'Shares'}
+          </label>
+          <input
+            id={`${uid}-shares`}
+            type="number"
+            step="any"
+            min="0.0001"
+            placeholder="0.00"
+            value={sharesStr}
+            onChange={(e) => setSharesStr(e.target.value)}
+            required
+            className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3 py-2 text-sm tabular-nums text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-[#2D7A59]/40"
+          />
         </div>
 
         <div className="grid grid-cols-2 gap-3">

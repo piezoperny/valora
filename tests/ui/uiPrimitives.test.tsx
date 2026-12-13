@@ -123,6 +123,46 @@ describe('BottomSheetOrModal', () => {
     unmount();
     expect(document.body.style.overflow).toBe('auto');
   });
+
+  it('does not close on backdrop click if pointerdown began inside modal content', () => {
+    const onClose = vi.fn();
+    render(
+      <BottomSheetOrModal open={true} onClose={onClose} title="Drag Test">
+        <input data-testid="inside-input" />
+      </BottomSheetOrModal>,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const inside = screen.getByTestId('inside-input');
+    // Simulate drag-select starting inside modal and releasing on backdrop
+    fireEvent.pointerDown(inside);
+    fireEvent.click(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // True backdrop click (pointerDown + click on backdrop) DOES close
+    fireEvent.pointerDown(dialog);
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps body scroll locked across overlapping modals until the last one closes', () => {
+    document.body.style.overflow = 'auto';
+    const first = render(
+      <BottomSheetOrModal open={true} onClose={() => {}} title="Modal 1">
+        <span>One</span>
+      </BottomSheetOrModal>,
+    );
+    const second = render(
+      <BottomSheetOrModal open={true} onClose={() => {}} title="Modal 2">
+        <span>Two</span>
+      </BottomSheetOrModal>,
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+    second.unmount();
+    expect(document.body.style.overflow).toBe('hidden');
+    first.unmount();
+    expect(document.body.style.overflow).toBe('auto');
+  });
 });
 
 describe('ValoraLogo', () => {

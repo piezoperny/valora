@@ -28,6 +28,8 @@ export interface SyncLogEntry {
   message: string;
 }
 
+export type SyncPausedReason = 'restore' | null;
+
 export interface SyncState {
   status: SyncStatus;
   lastSyncedAtMs: number | null;
@@ -37,11 +39,14 @@ export interface SyncState {
   driveModifiedTime: string | null;
   driveFileSizeBytes: number | null;
   headRevisionId: string | null;
+  syncPausedReason: SyncPausedReason;
   syncLog: SyncLogEntry[];
   conflicts: RowConflict[];
   error: string | null;
   isOnline: boolean;
 }
+
+export type SyncOrchestratorState = SyncState;
 
 export type SyncStateListener = (state: SyncState) => void;
 
@@ -60,6 +65,19 @@ export const DEFAULT_VISIBILITY_COOLDOWN_MS = 120_000;
 const MAX_SYNC_LOG_ENTRIES = 20;
 export const CSV_MIRROR_STORAGE_KEY = 'valora_gdrive_csv_mirror';
 export const AUTO_SYNC_STORAGE_KEY = 'valora_auto_sync';
+export const SYNC_PAUSED_REASON_META_KEY = 'sync_paused_reason';
+export const LAST_SYNCED_CSV_FILE_ID_META_KEY = 'last_synced_csv_file_id';
+
+function parseSyncPausedReason(raw: string | null | undefined): SyncPausedReason {
+  return raw === 'restore' ? 'restore' : null;
+}
+
+function getLocalDayKey(now: Date = new Date()): string {
+  const y = String(now.getFullYear());
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 function readCsvMirrorToggle(): boolean {
   if (typeof localStorage === 'undefined') return false;
@@ -106,6 +124,10 @@ export class SyncOrchestrator {
   private syncInFlight: Promise<SyncState> | null = null;
   private localMutationSeq = 0;
   private suppressMutateEvents = false;
+  private lastCheckedAtMs = 0;
+  private lastMirroredDayKey: string | null = null;
+  private cachedBackupFolders: driveClient.DriveBackupFolders | null = null;
+  private mirrorInFlight: Promise<void> | null = null;
 
   private boundOnlineHandler: (() => void) | null = null;
   private boundOfflineHandler: (() => void) | null = null;
@@ -131,6 +153,7 @@ export class SyncOrchestrator {
       driveModifiedTime: null,
       driveFileSizeBytes: null,
       headRevisionId: null,
+      syncPausedReason: null,
       syncLog: [],
       conflicts: [],
       error: null,
@@ -148,6 +171,18 @@ export class SyncOrchestrator {
 
   private hasAuthSessionOrRefresh(): boolean {
     return googleAuth.isTokenValid() || googleAuth.hasRefreshToken();
+  }
+
+  private clearBackupMirrorCache(): void {
+    this.lastMirroredDayKey = null;
+    this.cachedBackupFolders = null;
+  }
+
+  private async isDbLocalDirty(): Promise<boolean> {
+    if (typeof this.dbClient.syncMeta.isLocalDirty === 'function') {
+      return this.dbClient.syncMeta.isLocalDirty();
+    }
+    return (await this.dbClient.syncMeta.get('local_dirty')) === '1';
   }
 
   private async runPreMutateBackup(): Promise<void> {
@@ -207,16 +242,18 @@ export class SyncOrchestrator {
     }
   }
 
-  async init(): Promise<void> {
-    if (this.initialized) return;
-    this.initialized = true;
-
+  async refreshStateFromDb(): Promise<SyncState> {
     const meta = await this.dbClient.syncMeta.getAll();
     const driveFileId = meta.last_synced_drive_file_id || null;
     const driveFileName = meta.last_synced_drive_file_name || null;
     const headRevisionId = meta.last_synced_revision_id || null;
-    const lastSyncedAtMs = meta.last_synced_at_ms ? Number(meta.last_synced_at_ms) : null;
+    const parsedLastSynced = meta.last_synced_at_ms ? Number(meta.last_synced_at_ms) : null;
+    const lastSyncedAtMs =
+      parsedLastSynced !== null && Number.isFinite(parsedLastSynced) && parsedLastSynced > 0
+        ? parsedLastSynced
+        : null;
     const pendingChanges = meta.local_dirty === '1';
+    const syncPausedReason = parseSyncPausedReason(meta[SYNC_PAUSED_REASON_META_KEY]);
     const isOnline = googleAuth.isNavigatorOnline();
 
     let status: SyncStatus = 'UNLINKED';
@@ -235,10 +272,19 @@ export class SyncOrchestrator {
       driveFileId,
       driveFileName,
       headRevisionId,
-      lastSyncedAtMs: Number.isFinite(lastSyncedAtMs) ? lastSyncedAtMs : null,
+      lastSyncedAtMs,
       pendingChanges,
+      syncPausedReason,
       isOnline,
     });
+    return this.getSyncState();
+  }
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+
+    await this.refreshStateFromDb();
 
     this.unsubMutate = this.dbClient.onMutate(() => {
       if (this.suppressMutateEvents) return;
@@ -252,7 +298,15 @@ export class SyncOrchestrator {
         this.setState({ isOnline: true });
         if (this.state.driveFileId) {
           if (this.hasAuthSessionOrRefresh()) {
-            void this.syncNow();
+            if (
+              this.isAutoSyncEnabled() &&
+              this.state.status !== 'CONFLICT' &&
+              this.state.syncPausedReason === null
+            ) {
+              void this.syncNow();
+            } else if (this.state.status === 'OFFLINE') {
+              this.setState({ status: 'SYNCED' });
+            }
           } else {
             this.setState({ status: 'NEEDS_RECONNECT' });
           }
@@ -266,6 +320,7 @@ export class SyncOrchestrator {
       this.boundPageHideHandler = () => {
         if (
           this.isAutoSyncEnabled() &&
+          this.state.syncPausedReason === null &&
           googleAuth.isNavigatorOnline() &&
           this.state.driveFileId &&
           this.hasAuthSessionOrRefresh() &&
@@ -284,6 +339,7 @@ export class SyncOrchestrator {
       this.boundVisibilityHandler = () => {
         if (
           !this.isAutoSyncEnabled() ||
+          this.state.syncPausedReason !== null ||
           !googleAuth.isNavigatorOnline() ||
           !this.state.driveFileId ||
           !this.hasAuthSessionOrRefresh() ||
@@ -298,8 +354,8 @@ export class SyncOrchestrator {
           return;
         }
         if (document.visibilityState === 'visible') {
-          const lastSync = this.state.lastSyncedAtMs ?? 0;
-          const elapsed = Date.now() - lastSync;
+          const lastCheck = Math.max(this.lastCheckedAtMs, this.state.lastSyncedAtMs ?? 0);
+          const elapsed = Date.now() - lastCheck;
           if (this.state.pendingChanges || elapsed >= this.visibilityCooldownMs) {
             void this.syncNow();
           }
@@ -332,7 +388,58 @@ export class SyncOrchestrator {
     if (typeof document !== 'undefined' && this.boundVisibilityHandler) {
       document.removeEventListener('visibilitychange', this.boundVisibilityHandler);
     }
+    this.clearBackupMirrorCache();
     this.initialized = false;
+  }
+
+  async pauseSyncAfterRestore(): Promise<void> {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    await this.dbClient.syncMeta.set(SYNC_PAUSED_REASON_META_KEY, 'restore');
+    await this.dbClient.syncMeta.setLocalDirty(true);
+    this.setState({
+      syncPausedReason: 'restore',
+      pendingChanges: true,
+    });
+  }
+
+  async resumeSyncAfterRestore(): Promise<void> {
+    await this.dbClient.syncMeta.set(SYNC_PAUSED_REASON_META_KEY, '');
+    this.setState({ syncPausedReason: null });
+    await this.syncNow();
+  }
+
+  async unlinkDrive(): Promise<void> {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    await this.dbClient.syncMeta.set('last_synced_drive_file_id', '');
+    await this.dbClient.syncMeta.set('last_synced_drive_file_name', '');
+    await this.dbClient.syncMeta.set('last_synced_revision_id', '');
+    await this.dbClient.syncMeta.set('last_synced_at_ms', '0');
+    await this.dbClient.syncMeta.set(LAST_SYNCED_CSV_FILE_ID_META_KEY, '');
+    await this.dbClient.syncMeta.set(SYNC_PAUSED_REASON_META_KEY, '');
+    this.clearBackupMirrorCache();
+    this.setState({
+      status: googleAuth.isNavigatorOnline() ? 'UNLINKED' : 'OFFLINE',
+      driveFileId: null,
+      driveFileName: null,
+      driveModifiedTime: null,
+      driveFileSizeBytes: null,
+      headRevisionId: null,
+      lastSyncedAtMs: null,
+      conflicts: [],
+      syncPausedReason: null,
+      error: null,
+    });
+  }
+
+  async disconnectDrive(): Promise<void> {
+    await googleAuth.revokeAccessToken();
+    await this.unlinkDrive();
   }
 
   handleHttpError(status: number, message?: string): void {
@@ -356,18 +463,44 @@ export class SyncOrchestrator {
   async linkDriveFileId(fileId: string, fileName?: string): Promise<void> {
     const cleanId = fileId.trim();
     if (!cleanId) return;
+    const prevId =
+      this.state.driveFileId ?? (await this.dbClient.syncMeta.get('last_synced_drive_file_id'));
+    const switchedFile = prevId !== cleanId;
+    const cleanName = fileName?.trim() || null;
+
     await this.dbClient.syncMeta.set('last_synced_drive_file_id', cleanId);
-    if (fileName?.trim()) {
-      await this.dbClient.syncMeta.set('last_synced_drive_file_name', fileName.trim());
+    if (switchedFile) {
+      await this.dbClient.syncMeta.set('last_synced_revision_id', '');
+      await this.dbClient.syncMeta.set('last_synced_at_ms', '0');
+      await this.dbClient.syncMeta.set(LAST_SYNCED_CSV_FILE_ID_META_KEY, '');
+      await this.dbClient.syncMeta.set('last_synced_drive_file_name', cleanName ?? '');
+      this.clearBackupMirrorCache();
+    } else if (cleanName) {
+      await this.dbClient.syncMeta.set('last_synced_drive_file_name', cleanName);
     }
-    const canSync = googleAuth.isNavigatorOnline() && this.hasAuthSessionOrRefresh();
+
+    const canSync =
+      googleAuth.isNavigatorOnline() &&
+      this.hasAuthSessionOrRefresh() &&
+      this.state.syncPausedReason === null;
     this.setState({
       driveFileId: cleanId,
-      driveFileName: fileName?.trim() || this.state.driveFileName,
+      driveFileName: cleanName ?? (switchedFile ? null : this.state.driveFileName),
+      ...(switchedFile
+        ? {
+            headRevisionId: null,
+            lastSyncedAtMs: null,
+            driveModifiedTime: null,
+            driveFileSizeBytes: null,
+            conflicts: [],
+          }
+        : {}),
       status: !googleAuth.isNavigatorOnline()
         ? 'OFFLINE'
-        : canSync
-          ? 'SYNCING'
+        : this.hasAuthSessionOrRefresh()
+          ? canSync
+            ? 'SYNCING'
+            : 'SYNCED'
           : 'NEEDS_RECONNECT',
       error: null,
     });
@@ -394,12 +527,20 @@ export class SyncOrchestrator {
       const driveFileId =
         this.state.driveFileId ?? (await this.dbClient.syncMeta.get('last_synced_drive_file_id'));
       if (driveFileId) {
-        this.setState({
-          driveFileId,
-          status: 'SYNCING',
-          error: null,
-        });
-        await this.syncNow();
+        if (this.state.syncPausedReason !== null) {
+          this.setState({
+            driveFileId,
+            status: 'SYNCED',
+            error: null,
+          });
+        } else {
+          this.setState({
+            driveFileId,
+            status: 'SYNCING',
+            error: null,
+          });
+          await this.syncNow();
+        }
       } else {
         this.setState({
           driveFileId: null,
@@ -440,16 +581,41 @@ export class SyncOrchestrator {
       return token;
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      const isPermanentAuthError =
+        err instanceof googleAuth.GoogleAuthError &&
+        (err.code === 'TOKEN_EXPIRED' || err.code === 'AUTH_ERROR') &&
+        err.needsReconnect;
+
+      if (isPermanentAuthError) {
+        this.setState({
+          status: 'NEEDS_RECONNECT',
+          ...(driveFileId ? { driveFileId } : {}),
+          error: errMsg,
+          syncLog: this.appendSyncLog({
+            action: 'AUTH',
+            message: errMsg,
+          }),
+        });
+        this.onAuthExpired?.();
+        return null;
+      }
+
+      // Transient network error / timeout / HTTP 5xx during token refresh:
+      // Keep link & credentials intact and report transient error without requiring reconnect.
+      const nextStatus: SyncStatus = googleAuth.isNavigatorOnline()
+        ? driveFileId
+          ? 'SYNCED'
+          : 'UNLINKED'
+        : 'OFFLINE';
       this.setState({
-        status: 'NEEDS_RECONNECT',
+        status: nextStatus,
         ...(driveFileId ? { driveFileId } : {}),
         error: errMsg,
         syncLog: this.appendSyncLog({
-          action: 'AUTH',
+          action: 'ERROR',
           message: errMsg,
         }),
       });
-      this.onAuthExpired?.();
       return null;
     }
   }
@@ -484,23 +650,42 @@ export class SyncOrchestrator {
       return null;
     }
 
+    const prevId =
+      this.state.driveFileId ?? (await this.dbClient.syncMeta.get('last_synced_drive_file_id'));
+
     if (picked.isFolder) {
       const dbBytes = await this.dbClient.exportDatabaseBytes();
       const csv = this.getIncludeCsvMirror()
         ? exportTransactionsToCsv(await this.dbClient.transactions.list())
         : null;
-      const { dbFile, csvWarning } = await driveClient.uploadValoraDbAndCsvMirror(token, {
-        folderId: picked.id,
-        dbBytes,
-        transactionsCsv: csv,
-      });
+      const { dbFile, csvFile, csvFileId, csvWarning } =
+        await driveClient.uploadValoraDbAndCsvMirror(token, {
+          folderId: picked.id,
+          dbBytes,
+          transactionsCsv: csv,
+        });
+      const switchedFile = prevId !== dbFile.id;
       await this.dbClient.syncMeta.set('last_synced_drive_file_id', dbFile.id);
+      await this.dbClient.syncMeta.set('last_synced_drive_file_name', dbFile.name);
       if (dbFile.headRevisionId) {
         await this.dbClient.syncMeta.set('last_synced_revision_id', dbFile.headRevisionId);
+      } else if (switchedFile) {
+        await this.dbClient.syncMeta.set('last_synced_revision_id', '');
+      }
+      const resolvedCsvId = csvFile?.id ?? csvFileId;
+      if (resolvedCsvId) {
+        await this.dbClient.syncMeta.set(LAST_SYNCED_CSV_FILE_ID_META_KEY, resolvedCsvId);
+      } else if (switchedFile) {
+        await this.dbClient.syncMeta.set(LAST_SYNCED_CSV_FILE_ID_META_KEY, '');
+      }
+      if (switchedFile) {
+        this.clearBackupMirrorCache();
       }
       const now = Date.now();
+      this.lastCheckedAtMs = now;
       await this.dbClient.syncMeta.set('last_synced_at_ms', String(now));
       await this.dbClient.syncMeta.setLocalDirty(false);
+      await this.dbClient.syncMeta.set(SYNC_PAUSED_REASON_META_KEY, '');
       const driveFileSizeBytes = parseFileSizeBytes(dbFile.size, dbBytes.byteLength);
       this.setState({
         driveFileId: dbFile.id,
@@ -510,6 +695,7 @@ export class SyncOrchestrator {
         headRevisionId: dbFile.headRevisionId ?? null,
         lastSyncedAtMs: now,
         pendingChanges: false,
+        syncPausedReason: null,
         status: 'SYNCED',
         error: null,
         syncLog: this.appendSyncLog({
@@ -523,13 +709,32 @@ export class SyncOrchestrator {
         }),
       });
     } else {
+      const switchedFile = prevId !== picked.id;
       await this.dbClient.syncMeta.set('last_synced_drive_file_id', picked.id);
+      await this.dbClient.syncMeta.set('last_synced_drive_file_name', picked.name);
+      if (switchedFile) {
+        await this.dbClient.syncMeta.set('last_synced_revision_id', '');
+        await this.dbClient.syncMeta.set('last_synced_at_ms', '0');
+        await this.dbClient.syncMeta.set(LAST_SYNCED_CSV_FILE_ID_META_KEY, '');
+        this.clearBackupMirrorCache();
+      }
       this.setState({
         driveFileId: picked.id,
         driveFileName: picked.name,
+        ...(switchedFile
+          ? {
+              headRevisionId: null,
+              lastSyncedAtMs: null,
+              driveModifiedTime: null,
+              driveFileSizeBytes: null,
+              conflicts: [],
+            }
+          : {}),
         error: null,
       });
-      await this.syncNow();
+      if (this.state.syncPausedReason === null) {
+        await this.syncNow();
+      }
     }
 
     return picked;
@@ -540,13 +745,14 @@ export class SyncOrchestrator {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
-    if (!this.isAutoSyncEnabled()) {
+    if (!this.isAutoSyncEnabled() || this.state.syncPausedReason !== null) {
       return;
     }
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       if (
         this.isAutoSyncEnabled() &&
+        this.state.syncPausedReason === null &&
         googleAuth.isNavigatorOnline() &&
         this.state.driveFileId &&
         this.hasAuthSessionOrRefresh() &&
@@ -565,10 +771,13 @@ export class SyncOrchestrator {
     if (this.syncInFlight) {
       return this.syncInFlight;
     }
-    this.syncInFlight = this.doSyncNow().finally(() => {
-      this.syncInFlight = null;
+    const current = this.doSyncNow().finally(() => {
+      if (this.syncInFlight === current) {
+        this.syncInFlight = null;
+      }
     });
-    return this.syncInFlight;
+    this.syncInFlight = current;
+    return current;
   }
 
   private isTransientDrive403(message: string): boolean {
@@ -648,6 +857,22 @@ export class SyncOrchestrator {
       });
       return this.getSyncState();
     }
+    if (err instanceof driveClient.DriveNetworkError) {
+      const nextStatus: SyncStatus = googleAuth.isNavigatorOnline()
+        ? this.state.driveFileId
+          ? 'SYNCED'
+          : 'UNLINKED'
+        : 'OFFLINE';
+      this.setState({
+        status: nextStatus,
+        error: err.message,
+        syncLog: this.appendSyncLog({
+          action: 'ERROR',
+          message: err.message,
+        }),
+      });
+      return this.getSyncState();
+    }
     const message = err instanceof Error ? err.message : String(err);
     this.setState({
       status: googleAuth.isNavigatorOnline() ? 'NEEDS_RECONNECT' : 'OFFLINE',
@@ -667,6 +892,15 @@ export class SyncOrchestrator {
     }
 
     const meta = await this.dbClient.syncMeta.getAll();
+    const pausedReason =
+      this.state.syncPausedReason ?? parseSyncPausedReason(meta[SYNC_PAUSED_REASON_META_KEY]);
+    if (pausedReason !== null) {
+      if (this.state.syncPausedReason !== pausedReason) {
+        this.setState({ syncPausedReason: pausedReason });
+      }
+      return this.getSyncState();
+    }
+
     const driveFileId = this.state.driveFileId ?? (meta.last_synced_drive_file_id || null);
     if (!driveFileId) {
       this.setState({ status: 'UNLINKED', driveFileId: null });
@@ -681,19 +915,27 @@ export class SyncOrchestrator {
     this.setState({ status: 'SYNCING', error: null, driveFileId });
 
     try {
+      const seqBeforeDownload = this.localMutationSeq;
       const remoteMeta = await driveClient.getFileMetadata(token, driveFileId);
       const lastRevId = meta.last_synced_revision_id || null;
       const lastSyncedAtMs = meta.last_synced_at_ms ? Number(meta.last_synced_at_ms) : 0;
-      const localDirty = meta.local_dirty === '1';
+      const initialLocalDirty = meta.local_dirty === '1';
+      const mutatedDuringMeta =
+        this.localMutationSeq !== seqBeforeDownload ||
+        (!initialLocalDirty && (await this.isDbLocalDirty()));
+      const localDirty = initialLocalDirty || mutatedDuringMeta;
       const remoteChanged = !lastRevId || remoteMeta.headRevisionId !== lastRevId;
 
       if (!remoteChanged && !localDirty) {
-        const now = Date.now();
-        await this.dbClient.syncMeta.set('last_synced_at_ms', String(now));
+        // Do NOT overwrite `_sync_meta.last_synced_at_ms` on a no-op check:
+        // track an in-memory cooldown timestamp instead so offline peer edits aren't masked.
+        this.lastCheckedAtMs = Date.now();
+        if (remoteMeta.name && remoteMeta.name !== meta.last_synced_drive_file_name) {
+          await this.dbClient.syncMeta.set('last_synced_drive_file_name', remoteMeta.name);
+        }
         const driveFileSizeBytes = parseFileSizeBytes(remoteMeta.size);
         this.setState({
           status: 'SYNCED',
-          lastSyncedAtMs: now,
           pendingChanges: false,
           driveFileName: remoteMeta.name,
           driveModifiedTime: remoteMeta.modifiedTime ?? null,
@@ -755,14 +997,36 @@ export class SyncOrchestrator {
         }
       }
 
+      // Re-verify no concurrent local writes happened while metadata/file were in flight
+      if (treatAsCleanPull) {
+        const concurrentWrite =
+          this.localMutationSeq !== seqBeforeDownload ||
+          (!initialLocalDirty && (await this.isDbLocalDirty()));
+        if (concurrentWrite) {
+          treatAsCleanPull = false;
+        }
+      }
+
+      if (treatAsCleanPull) {
+        await this.runPreMutateBackup();
+        // Re-check once more after async pre-mutate backup before overwriting live DB
+        const concurrentAfterBackup =
+          this.localMutationSeq !== seqBeforeDownload ||
+          (!initialLocalDirty && (await this.isDbLocalDirty()));
+        if (concurrentAfterBackup) {
+          treatAsCleanPull = false;
+        }
+      }
+
       if (treatAsCleanPull) {
         // Local clean: replace local DB with validated remote DB
-        await this.runPreMutateBackup();
         await this.runSuppressedMutate(() =>
           this.dbClient.importDatabaseBytes(remoteBytes),
         );
         const now = Date.now();
+        this.lastCheckedAtMs = now;
         await this.dbClient.syncMeta.set('last_synced_drive_file_id', driveFileId);
+        await this.dbClient.syncMeta.set('last_synced_drive_file_name', remoteMeta.name);
         if (remoteMeta.headRevisionId) {
           await this.dbClient.syncMeta.set('last_synced_revision_id', remoteMeta.headRevisionId);
         }
@@ -870,7 +1134,7 @@ export class SyncOrchestrator {
 
       this.setState({ status: 'SYNCING', error: null, driveFileId });
       try {
-        await this.pushLocalToDrive(token, driveFileId);
+        await this.pushLocalToDrive(token, driveFileId, { clearPausedReason: true });
         return this.getSyncState();
       } catch (err) {
         return this.handleSyncFailure(err);
@@ -919,18 +1183,22 @@ export class SyncOrchestrator {
         );
 
         const now = Date.now();
+        this.lastCheckedAtMs = now;
         await this.dbClient.syncMeta.set('last_synced_drive_file_id', driveFileId);
+        await this.dbClient.syncMeta.set('last_synced_drive_file_name', remoteMeta.name);
         if (remoteMeta.headRevisionId) {
           await this.dbClient.syncMeta.set('last_synced_revision_id', remoteMeta.headRevisionId);
         }
         await this.dbClient.syncMeta.set('last_synced_at_ms', String(now));
         await this.dbClient.syncMeta.setLocalDirty(false);
+        await this.dbClient.syncMeta.set(SYNC_PAUSED_REASON_META_KEY, '');
 
         const driveFileSizeBytes = parseFileSizeBytes(remoteMeta.size, remoteBytes.byteLength);
         this.setState({
           status: 'SYNCED',
           lastSyncedAtMs: now,
           pendingChanges: false,
+          syncPausedReason: null,
           conflicts: [],
           driveFileId,
           driveFileName: remoteMeta.name,
@@ -960,52 +1228,98 @@ export class SyncOrchestrator {
     valoraFolderId?: string,
   ): Promise<void> {
     if (!this.initialized) return;
-    try {
-      const { uploaded, pruned } = await driveClient.uploadAndPruneDriveBackups(token, {
-        dbBytes,
-        valoraFolderId,
-      });
-      if (!this.initialized) return;
-      if (uploaded.length > 0 || pruned.length > 0) {
+    const todayKey = getLocalDayKey();
+    if (this.lastMirroredDayKey === todayKey) {
+      return;
+    }
+    if (this.mirrorInFlight) {
+      return this.mirrorInFlight;
+    }
+
+    const run = (async () => {
+      try {
+        const cachedFolders =
+          this.cachedBackupFolders &&
+          (!valoraFolderId || this.cachedBackupFolders.valoraFolderId === valoraFolderId)
+            ? this.cachedBackupFolders
+            : undefined;
+        const result = await driveClient.uploadAndPruneDriveBackups(token, {
+          dbBytes,
+          valoraFolderId,
+          cachedFolders,
+        });
+        if (!this.initialized) return;
+        this.lastMirroredDayKey = todayKey;
+        if (result.folders) {
+          this.cachedBackupFolders = result.folders;
+        }
+        if (result.uploaded.length > 0 || result.pruned.length > 0) {
+          this.setState({
+            syncLog: this.appendSyncLog({
+              action: 'BACKUP',
+              statusCode: 200,
+              message: `Drive backups mirrored (uploaded: ${result.uploaded.length}, pruned: ${result.pruned.length})`,
+            }),
+          });
+        }
+      } catch (err) {
+        if (!this.initialized) return;
+        const msg = err instanceof Error ? err.message : String(err);
         this.setState({
           syncLog: this.appendSyncLog({
             action: 'BACKUP',
-            statusCode: 200,
-            message: `Drive backups mirrored (uploaded: ${uploaded.length}, pruned: ${pruned.length})`,
+            message: `Drive backup warning (non-fatal): ${msg}`,
           }),
         });
       }
-    } catch (err) {
-      if (!this.initialized) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      this.setState({
-        syncLog: this.appendSyncLog({
-          action: 'BACKUP',
-          message: `Drive backup warning (non-fatal): ${msg}`,
-        }),
-      });
-    }
+    })();
+
+    this.mirrorInFlight = run.finally(() => {
+      if (this.mirrorInFlight === run) {
+        this.mirrorInFlight = null;
+      }
+    });
+    return this.mirrorInFlight;
   }
 
-  private async pushLocalToDrive(token: string, driveFileId: string): Promise<void> {
+  private async pushLocalToDrive(
+    token: string,
+    driveFileId: string,
+    options: { clearPausedReason?: boolean } = {},
+  ): Promise<void> {
     const seqBeforeExport = this.localMutationSeq;
     const dbBytes = await this.dbClient.exportDatabaseBytes();
-    const csv = this.getIncludeCsvMirror()
+    const includeCsv = this.getIncludeCsvMirror();
+    const csv = includeCsv
       ? exportTransactionsToCsv(await this.dbClient.transactions.list())
       : null;
+    const cachedCsvFileId = includeCsv
+      ? await this.dbClient.syncMeta.get(LAST_SYNCED_CSV_FILE_ID_META_KEY)
+      : null;
 
-    const { dbFile, csvWarning } = await driveClient.uploadValoraDbAndCsvMirror(token, {
-      fileId: driveFileId,
-      dbBytes,
-      transactionsCsv: csv,
-    });
+    const { dbFile, csvFile, csvFileId, csvWarning } =
+      await driveClient.uploadValoraDbAndCsvMirror(token, {
+        fileId: driveFileId,
+        dbBytes,
+        transactionsCsv: csv,
+        csvFileId: cachedCsvFileId || undefined,
+      });
 
     const now = Date.now();
+    this.lastCheckedAtMs = now;
     await this.dbClient.syncMeta.set('last_synced_drive_file_id', dbFile.id);
+    await this.dbClient.syncMeta.set('last_synced_drive_file_name', dbFile.name);
     if (dbFile.headRevisionId) {
       await this.dbClient.syncMeta.set('last_synced_revision_id', dbFile.headRevisionId);
     }
+    const resolvedCsvId = csvFile?.id ?? csvFileId ?? null;
+    if (includeCsv && resolvedCsvId && resolvedCsvId !== cachedCsvFileId) {
+      await this.dbClient.syncMeta.set(LAST_SYNCED_CSV_FILE_ID_META_KEY, resolvedCsvId);
+    }
     await this.dbClient.syncMeta.set('last_synced_at_ms', String(now));
+    if (options.clearPausedReason) {
+      await this.dbClient.syncMeta.set(SYNC_PAUSED_REASON_META_KEY, '');
+    }
 
     const hasNewMutations = this.localMutationSeq !== seqBeforeExport;
     await this.dbClient.syncMeta.setLocalDirty(hasNewMutations);
@@ -1015,6 +1329,7 @@ export class SyncOrchestrator {
       status: 'SYNCED',
       lastSyncedAtMs: now,
       pendingChanges: hasNewMutations,
+      ...(options.clearPausedReason ? { syncPausedReason: null } : {}),
       conflicts: [],
       driveFileId: dbFile.id,
       driveFileName: dbFile.name,
@@ -1041,6 +1356,7 @@ export class SyncOrchestrator {
   async resolveConflicts(resolutions: RowConflict[]): Promise<SyncState> {
     return this.runExclusive(async () => {
       try {
+        const expectedHeadRev = this.state.headRevisionId;
         await this.runSuppressedMutate(() =>
           applyConflictResolutions(this.dbClient, resolutions),
         );
@@ -1054,6 +1370,15 @@ export class SyncOrchestrator {
 
         if (token && driveFileId && googleAuth.isNavigatorOnline()) {
           this.setState({ status: 'SYNCING', error: null, driveFileId });
+          // Guard against blindly overwriting a newer remote revision uploaded while user resolved conflicts
+          const latestRemoteMeta = await driveClient.getFileMetadata(token, driveFileId);
+          if (
+            expectedHeadRev &&
+            latestRemoteMeta.headRevisionId &&
+            latestRemoteMeta.headRevisionId !== expectedHeadRev
+          ) {
+            return await this.doSyncNow();
+          }
           await this.pushLocalToDrive(token, driveFileId);
         } else {
           this.setState({

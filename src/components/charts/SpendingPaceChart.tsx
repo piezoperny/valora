@@ -1,6 +1,7 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useId, useMemo } from 'react';
 import type { SpendingPaceResult } from '../../domain/paceAndWatchlist';
 import { TabularAmount } from '../ui/TabularAmount';
+import { useSvgChartScrub } from './useSvgChartScrub';
 
 export interface SpendingPaceChartProps {
   pace: SpendingPaceResult;
@@ -24,7 +25,6 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
 }) => {
   const rawId = useId();
   const gradId = `spendingPaceGrad-${rawId.replace(/:/g, '')}`;
-  const [hoveredDay, setHoveredDay] = useState<number | null>(null);
 
   const { coords, currentPath, avgPath, areaPath, lastCurrent } = useMemo(() => {
     const days = pace.curve.slice(0, pace.daysInMonth);
@@ -102,12 +102,25 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
     };
   }, [pace, height]);
 
+  const pointXs = useMemo(() => coords.map((c) => c.x), [coords]);
+  const {
+    svgRef,
+    activeIndex: hoveredIdx,
+    setActiveIndex: setHoveredIdx,
+    svgHandlers,
+  } = useSvgChartScrub({
+    pointXs,
+    viewBoxWidth: CHART_WIDTH,
+    viewBoxHeight: height,
+    resetKey: `${pace.activeYearMonth}:${pace.daysInMonth}`,
+  });
+
   const activeCoord = useMemo(() => {
-    if (hoveredDay !== null) {
-      return coords.find((c) => c.point.day === hoveredDay) ?? null;
+    if (hoveredIdx !== null && coords[hoveredIdx]) {
+      return coords[hoveredIdx];
     }
     return lastCurrent ?? (coords.length > 0 ? coords[coords.length - 1] : null);
-  }, [hoveredDay, coords, lastCurrent]);
+  }, [hoveredIdx, coords, lastCurrent]);
 
   const isAboveAvg =
     pace.pctVsThreeMonthAvg !== null && pace.pctVsThreeMonthAvg > 5;
@@ -166,12 +179,12 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
       </div>
 
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${CHART_WIDTH} ${height}`}
-        className="w-full h-auto overflow-visible"
+        className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
         role="img"
         aria-label="Spending pace cumulative curve versus 3-month average"
-        onMouseLeave={() => setHoveredDay(null)}
-        onPointerCancel={() => setHoveredDay(null)}
+        {...svgHandlers}
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -255,10 +268,8 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
           return (
             <g
               key={c.point.day}
-              onMouseEnter={() => setHoveredDay(c.point.day)}
-              onClick={() =>
-                setHoveredDay(hoveredDay === c.point.day ? null : c.point.day)
-              }
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onClick={() => setHoveredIdx(hoveredIdx === idx ? null : idx)}
               className="cursor-crosshair"
             >
               <rect

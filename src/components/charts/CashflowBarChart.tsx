@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { NetWorthTimelinePoint } from '../../domain/analytics';
 import { TabularAmount } from '../ui/TabularAmount';
+import { useSvgChartScrub } from './useSvgChartScrub';
 
 export interface CashflowBarChartProps {
   timeline: readonly NetWorthTimelinePoint[];
@@ -24,7 +25,6 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
   height = 220,
   className = '',
 }) => {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [chartWidth, setChartWidth] = useState<number>(DEFAULT_CHART_WIDTH);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -109,6 +109,19 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
     return { maxVal: max, bars: mappedBars, trendPath: path, slotW: slot };
   }, [visible, height, chartWidth]);
 
+  const pointXs = useMemo(() => bars.map((b) => b.centerX), [bars]);
+  const {
+    svgRef,
+    activeIndex: hoveredIdx,
+    setActiveIndex: setHoveredIdx,
+    svgHandlers,
+  } = useSvgChartScrub({
+    pointXs,
+    viewBoxWidth: chartWidth,
+    viewBoxHeight: height,
+    resetKey: `${visible.length}:${maxMonths}`,
+  });
+
   const activePoint =
     hoveredIdx !== null && bars[hoveredIdx]
       ? bars[hoveredIdx].point
@@ -180,13 +193,13 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
       {/* SVG */}
       <div ref={containerRef} className="w-full">
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${chartWidth} ${height}`}
-          className="w-full overflow-visible"
+          className="w-full overflow-visible touch-pan-y cursor-crosshair"
           style={{ height }}
-          onMouseLeave={() => setHoveredIdx(null)}
-          onPointerCancel={() => setHoveredIdx(null)}
           role="img"
           aria-label="Monthly cashflow bar chart"
+          {...svgHandlers}
         >
           {/* Baseline */}
           <line

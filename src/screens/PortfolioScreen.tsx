@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  EyeOff,
   Pencil,
   Plus,
   Search,
@@ -30,7 +31,7 @@ import {
 } from '../components/forms/LogTradeModal';
 
 export type PortfolioSubTab = 'holdings' | 'activity';
-export type ActivityFilter = 'all' | 'buy' | 'sell';
+export type ActivityFilter = 'all' | 'buy' | 'sell' | 'split';
 
 export interface PortfolioScreenProps {
   holdings: readonly Holding[];
@@ -38,6 +39,7 @@ export interface PortfolioScreenProps {
   holdingTrades: readonly HoldingTrade[];
   currency?: string;
   privacyMask?: boolean;
+  onDisablePrivacyMask?: () => void;
   onLogTrade: (payload: LogTradePayload) => Promise<void>;
   onDeleteTrade: (tradeId: string) => Promise<void>;
   onUpdateHoldingPrice: (
@@ -76,6 +78,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
   holdingTrades,
   currency = '€',
   privacyMask = false,
+  onDisablePrivacyMask,
   onLogTrade,
   onDeleteTrade,
   onUpdateHoldingPrice,
@@ -101,10 +104,19 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
   // Inline 1-click price editing state
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [editingPriceValue, setEditingPriceValue] = useState('');
+  const priceEditCommittedRef = useRef(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Trade delete confirmation state
   const [pendingDeleteTrade, setPendingDeleteTrade] = useState<HoldingTrade | null>(null);
   const [deletingTrade, setDeletingTrade] = useState(false);
+
+  // Close inline price editor immediately if privacy mask is enabled
+  useEffect(() => {
+    if (privacyMask) {
+      setEditingPriceId(null);
+    }
+  }, [privacyMask]);
 
   const portfolioGroups = useMemo(() => {
     const groups = new Set<string>();
@@ -151,13 +163,22 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
     [groupPositionsWithRetired],
   );
 
-  const positions = useMemo(
-    () =>
-      showRetired
-        ? groupPositionsWithRetired
-        : groupPositionsWithRetired.filter((p) => !p.isRetired),
-    [groupPositionsWithRetired, showRetired],
-  );
+  const positions = useMemo(() => {
+    const visible = showRetired
+      ? groupPositionsWithRetired
+      : groupPositionsWithRetired.filter((p) => !p.isRetired);
+    const totalVisibleValue = visible.reduce(
+      (sum, p) => sum + Math.max(0, p.marketValue),
+      0,
+    );
+    return visible.map((p) => ({
+      ...p,
+      weightPct:
+        totalVisibleValue > 0
+          ? (Math.max(0, p.marketValue) / totalVisibleValue) * 100
+          : 0,
+    }));
+  }, [groupPositionsWithRetired, showRetired]);
 
   const filteredPositions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -228,22 +249,71 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
   };
 
   const startInlinePriceEdit = (pos: HoldingPositionSummary) => {
+    if (privacyMask) return;
+    priceEditCommittedRef.current = false;
+    setActionError(null);
     setEditingPriceId(pos.holding.id);
     setEditingPriceValue(pos.unitPrice > 0 ? String(pos.unitPrice) : '');
   };
 
   const commitInlinePriceEdit = async (pos: HoldingPositionSummary) => {
+    if (priceEditCommittedRef.current) return;
+    priceEditCommittedRef.current = true;
     const trimmed = editingPriceValue.trim();
     setEditingPriceId(null);
     if (trimmed === '') return;
     const parsed = Number(trimmed);
     if (!Number.isFinite(parsed) || parsed < 0) return;
     if (parsed === pos.unitPrice) return;
-    await onUpdateHoldingPrice(pos.holding.id, currentYm, parsed);
+    try {
+      setActionError(null);
+      await onUpdateHoldingPrice(pos.holding.id, currentYm, parsed);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to update holding price.',
+      );
+    }
   };
 
   return (
     <div className="space-y-5">
+      {privacyMask && (
+        <div
+          data-testid="portfolio-privacy-lock-banner"
+          className="rounded-2xl px-4 py-2.5 bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <span className="inline-flex items-center gap-2 text-ink-muted-light dark:text-ink-muted-dark">
+            <EyeOff className="w-3.5 h-3.5 text-coral shrink-0" />
+            Privacy mode is on — inline price editing is locked to keep values hidden.
+          </span>
+          {onDisablePrivacyMask && (
+            <button
+              type="button"
+              onClick={onDisablePrivacyMask}
+              className="rounded-full px-3 py-1 text-[11px] font-semibold bg-pine text-white hover:bg-pine-deep transition-colors cursor-pointer"
+            >
+              Reveal to edit
+            </button>
+          )}
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-2xl px-4 py-2.5 bg-coral/12 border border-coral/30 text-xs text-coral flex items-center justify-between gap-2"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="font-semibold hover:underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -344,10 +414,18 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
           </div>
         ) : (
           <div className="flex items-center gap-1.5">
-            {(['all', 'buy', 'sell'] as const).map((f) => (
+            {(['all', 'buy', 'sell', 'split'] as const).map((f) => (
               <FilterChip
                 key={f}
-                label={f === 'all' ? 'All' : f === 'buy' ? 'Buys' : 'Sells'}
+                label={
+                  f === 'all'
+                    ? 'All'
+                    : f === 'buy'
+                      ? 'Buys'
+                      : f === 'sell'
+                        ? 'Sells'
+                        : 'Splits'
+                }
                 selected={activityFilter === f}
                 onClick={() => setActivityFilter(f)}
               />
@@ -383,7 +461,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                   </thead>
                   <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06] text-xs">
                     {filteredPositions.map((pos) => {
-                      const isEditingPrice = editingPriceId === pos.holding.id;
+                      const isEditingPrice = !privacyMask && editingPriceId === pos.holding.id;
                       return (
                         <tr
                           key={pos.holding.id}
@@ -429,8 +507,10 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                                 onBlur={() => void commitInlinePriceEdit(pos)}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') {
+                                    e.preventDefault();
                                     void commitInlinePriceEdit(pos);
                                   } else if (e.key === 'Escape') {
+                                    priceEditCommittedRef.current = true;
                                     setEditingPriceId(null);
                                   }
                                 }}
@@ -439,9 +519,14 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                             ) : (
                               <button
                                 type="button"
+                                disabled={privacyMask}
                                 onClick={() => startInlinePriceEdit(pos)}
-                                title="Click to update price"
-                                className="inline-flex items-center rounded-lg px-2 py-1 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                                title={
+                                  privacyMask
+                                    ? 'Disable privacy mode to edit price'
+                                    : 'Click to update price'
+                                }
+                                className="inline-flex items-center rounded-lg px-2 py-1 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-75"
                               >
                                 <TabularAmount
                                   amount={pos.unitPrice}
@@ -592,7 +677,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                             : `${formatShares(pos.shares)} shares`}
                         </span>
                         <div className="flex items-center gap-2">
-                          {isEditingPrice ? (
+                          {!privacyMask && editingPriceId === pos.holding.id ? (
                             <input
                               type="number"
                               step="any"
@@ -605,8 +690,10 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                               onBlur={() => void commitInlinePriceEdit(pos)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
+                                  e.preventDefault();
                                   void commitInlinePriceEdit(pos);
                                 } else if (e.key === 'Escape') {
+                                  priceEditCommittedRef.current = true;
                                   setEditingPriceId(null);
                                 }
                               }}
@@ -615,8 +702,14 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                           ) : (
                             <button
                               type="button"
+                              disabled={privacyMask}
                               onClick={() => startInlinePriceEdit(pos)}
-                              className="rounded-lg bg-black/[0.04] dark:bg-white/[0.06] px-2 py-0.5 text-xs"
+                              title={
+                                privacyMask
+                                  ? 'Disable privacy mode to edit price'
+                                  : 'Click to update price'
+                              }
+                              className="rounded-lg bg-black/[0.04] dark:bg-white/[0.06] px-2 py-0.5 text-xs disabled:opacity-75 disabled:cursor-not-allowed"
                             >
                               @{' '}
                               <TabularAmount
@@ -670,7 +763,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
         <Card padding="none">
           {filteredTrades.length === 0 ? (
             <div className="p-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
-              No trades logged yet. Click "+ Log trade" to record a buy or sell.
+              No trades logged yet. Click "+ Log trade" to record a buy, sell, or split.
             </div>
           ) : (
             <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
@@ -680,7 +773,21 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                 const total =
                   trade.type === 'buy'
                     ? gross + trade.fees
-                    : Math.max(0, gross - trade.fees);
+                    : trade.type === 'sell'
+                      ? Math.max(0, gross - trade.fees)
+                      : trade.fees;
+                const badgeVariant =
+                  trade.type === 'buy'
+                    ? 'mint'
+                    : trade.type === 'sell'
+                      ? 'coral'
+                      : 'lavender';
+                const badgeLabel =
+                  trade.type === 'buy'
+                    ? 'Buy'
+                    : trade.type === 'sell'
+                      ? 'Sell'
+                      : 'Split';
                 return (
                   <div
                     key={trade.id}
@@ -688,13 +795,8 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <PillBadge
-                          variant={
-                            trade.type === 'buy' ? 'mint' : 'coral'
-                          }
-                          size="sm"
-                        >
-                          {trade.type === 'buy' ? 'Buy' : 'Sell'}
+                        <PillBadge variant={badgeVariant} size="sm">
+                          {badgeLabel}
                         </PillBadge>
                         <span className="font-semibold text-[#111312] dark:text-[#FAF8F5]">
                           {h ? h.symbol : 'Holding'}
@@ -709,7 +811,9 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                         {formatTradeDate(trade.date)} ·{' '}
                         {privacyMask
                           ? '••••'
-                          : `${formatShares(trade.shares)} shares`}
+                          : trade.type === 'split'
+                            ? `+${formatShares(trade.shares)} bonus shares`
+                            : `${formatShares(trade.shares)} shares`}
                         {trade.fees > 0 && !privacyMask
                           ? ` · Fee ${currency}${trade.fees.toFixed(2)}`
                           : ''}
@@ -724,14 +828,16 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                           privacyMask={privacyMask}
                           className="font-semibold text-[#111312] dark:text-[#FAF8F5]"
                         />
-                        <div className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-                          @{' '}
-                          <TabularAmount
-                            amount={trade.unit_price}
-                            currency={currency}
-                            privacyMask={privacyMask}
-                          />
-                        </div>
+                        {trade.type !== 'split' && (
+                          <div className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                            @{' '}
+                            <TabularAmount
+                              amount={trade.unit_price}
+                              currency={currency}
+                              privacyMask={privacyMask}
+                            />
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1">
@@ -777,12 +883,16 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
           {pendingDeleteTrade && (
             <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark leading-relaxed">
               Delete{' '}
-              <span className="font-semibold text-ink-light dark:text-ink-dark uppercase">
-                {pendingDeleteTrade.type}
+              <span className="font-semibold text-ink-light dark:text-ink-dark">
+                {pendingDeleteTrade.type === 'buy'
+                  ? 'Buy'
+                  : pendingDeleteTrade.type === 'sell'
+                    ? 'Sell'
+                    : 'Split'}
               </span>{' '}
               of{' '}
               <span className="font-semibold text-ink-light dark:text-ink-dark tabular-nums">
-                {formatShares(pendingDeleteTrade.shares)}
+                {privacyMask ? '••••' : formatShares(pendingDeleteTrade.shares)}
               </span>{' '}
               shares on{' '}
               <span className="font-semibold text-ink-light dark:text-ink-dark tabular-nums">
@@ -806,9 +916,16 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
               onClick={async () => {
                 if (!pendingDeleteTrade) return;
                 setDeletingTrade(true);
+                setActionError(null);
                 try {
                   await onDeleteTrade(pendingDeleteTrade.id);
                   setPendingDeleteTrade(null);
+                } catch (err) {
+                  setActionError(
+                    err instanceof Error
+                      ? err.message
+                      : 'Failed to delete trade.',
+                  );
                 } finally {
                   setDeletingTrade(false);
                 }

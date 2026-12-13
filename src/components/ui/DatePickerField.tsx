@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
 
 export interface DatePickerFieldProps {
   id?: string;
@@ -14,6 +14,9 @@ export interface DatePickerFieldProps {
   errorMessage?: string;
   shakeKey?: number;
   showQuickPills?: boolean;
+  clearable?: boolean;
+  compact?: boolean;
+  popoverOverlay?: boolean;
 }
 
 const WEEKDAY_HEADERS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
@@ -149,18 +152,27 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
   errorMessage,
   shakeKey = 0,
   showQuickPills = true,
+  clearable = false,
+  compact = false,
+  popoverOverlay = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isOpen = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
 
-  const setOpen = (next: boolean) => {
-    if (controlledOpen === undefined) {
+  const controlledOpenRef = useRef(controlledOpen);
+  controlledOpenRef.current = controlledOpen;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+
+  const setOpen = useCallback((next: boolean) => {
+    if (controlledOpenRef.current === undefined) {
       setUncontrolledOpen(next);
     }
-    onOpenChange?.(next);
-  };
+    onOpenChangeRef.current?.(next);
+  }, []);
 
   const todayIso = getTodayIsoDate();
   const yesterdayIso = getYesterdayIsoDate();
@@ -191,14 +203,14 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
     }
   }, [isOpen]);
 
-  // Trigger shake + scroll into view on validation failure
+  // Trigger shake + scroll into view on validation failure (restarts cleanly even on rapid clicks)
   useEffect(() => {
     if (shakeKey <= 0) return;
-    setIsShaking(false);
     const el = triggerRef.current;
     if (el) {
-      // Force reflow so repeat shake clicks restart the CSS animation
+      el.classList.remove('animate-valora-shake');
       void el.offsetWidth;
+      el.classList.add('animate-valora-shake');
     }
     setIsShaking(true);
     if (typeof containerRef.current?.scrollIntoView === 'function') {
@@ -210,10 +222,10 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
     return () => window.clearTimeout(timer);
   }, [shakeKey]);
 
-  // Close popover on outside click or Escape (without closing parent modal)
+  // Close popover on outside pointerdown or Escape (without closing parent modal)
   useEffect(() => {
     if (!isOpen) return;
-    const handleMouseDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: Event) => {
       if (
         containerRef.current &&
         !containerRef.current.contains(e.target as Node)
@@ -225,15 +237,18 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
       if (e.key === 'Escape') {
         e.stopPropagation();
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
-    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('mousedown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [isOpen]);
+  }, [isOpen, setOpen]);
 
   const calendarCells = useMemo(
     () => buildMondayFirstGrid(viewYear, viewMonth),
@@ -243,8 +258,41 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
   const readableValue = useMemo(() => formatReadableDate(value), [value]);
 
   const handleSelectDate = (iso: string) => {
+    const wasOpen = isOpen;
     onChange(iso);
     setOpen(false);
+    if (wasOpen) {
+      triggerRef.current?.focus();
+    }
+  };
+
+  const handleDayKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, cellIso: string) => {
+    const deltaMap: Record<string, number> = {
+      ArrowRight: 1,
+      ArrowLeft: -1,
+      ArrowDown: 7,
+      ArrowUp: -7,
+    };
+    const delta = deltaMap[e.key];
+    if (delta === undefined) return;
+    e.preventDefault();
+    const parsed = parseIsoDate(cellIso);
+    if (!parsed) return;
+    parsed.setDate(parsed.getDate() + delta);
+    const nextIso = toLocalIsoDate(parsed);
+    if (
+      parsed.getFullYear() !== viewYear ||
+      parsed.getMonth() !== viewMonth
+    ) {
+      setViewYear(parsed.getFullYear());
+      setViewMonth(parsed.getMonth());
+    }
+    window.requestAnimationFrame(() => {
+      const nextBtn = popoverRef.current?.querySelector<HTMLButtonElement>(
+        `[data-day-iso="${nextIso}"]`,
+      );
+      nextBtn?.focus();
+    });
   };
 
   const handlePrevMonth = () => {
@@ -266,104 +314,132 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <label
-          htmlFor={id}
-          className={[
-            'text-xs font-medium transition-colors',
-            error
-              ? 'text-coral'
-              : 'text-ink-muted-light dark:text-ink-muted-dark',
-          ].join(' ')}
-        >
-          {label}
-        </label>
-        {showQuickPills && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="tx-date-today-pill"
-              onClick={() => handleSelectDate(todayIso)}
+    <div ref={containerRef} className={compact ? 'relative space-y-1' : 'relative space-y-2'}>
+      {(label || showQuickPills) && (
+        <div className="flex items-center justify-between gap-2">
+          {label ? (
+            <label
+              htmlFor={id}
               className={[
-                'px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer',
-                value === todayIso
-                  ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
-                  : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                'text-xs font-medium transition-colors',
+                error
+                  ? 'text-coral'
+                  : 'text-ink-muted-light dark:text-ink-muted-dark',
               ].join(' ')}
             >
-              Today
-            </button>
-            <button
-              type="button"
-              data-testid="tx-date-yesterday-pill"
-              onClick={() => handleSelectDate(yesterdayIso)}
-              className={[
-                'px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer',
-                value === yesterdayIso
-                  ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
-                  : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
-              ].join(' ')}
-            >
-              Yesterday
-            </button>
-          </div>
-        )}
-      </div>
+              {label}
+            </label>
+          ) : (
+            <span />
+          )}
+          {showQuickPills && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="tx-date-today-pill"
+                onClick={() => handleSelectDate(todayIso)}
+                className={[
+                  'px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer',
+                  value === todayIso
+                    ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                    : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                ].join(' ')}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                data-testid="tx-date-yesterday-pill"
+                onClick={() => handleSelectDate(yesterdayIso)}
+                className={[
+                  'px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer',
+                  value === yesterdayIso
+                    ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                    : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                ].join(' ')}
+              >
+                Yesterday
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Date Selector Box */}
-      <button
-        ref={triggerRef}
-        id={id}
-        type="button"
-        data-testid={testId}
-        data-value={value}
-        data-error={error ? 'true' : 'false'}
-        data-shaking={isShaking ? 'true' : 'false'}
-        aria-haspopup="dialog"
-        aria-expanded={isOpen}
-        aria-invalid={error}
-        onClick={() => setOpen(!isOpen)}
-        onAnimationEnd={() => setIsShaking(false)}
-        className={[
-          'w-full flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm border transition-all cursor-pointer text-left',
-          error
-            ? 'bg-coral/[0.06] border-coral ring-2 ring-coral/30'
-            : isOpen
-              ? 'bg-surface-light dark:bg-surface-dark border-sage-mint ring-2 ring-sage-mint/30'
-              : 'bg-surface-muted-light dark:bg-surface-muted-dark border-black/[0.06] dark:border-white/[0.08] hover:border-black/[0.14] dark:hover:border-white/[0.16]',
-          isShaking ? 'animate-valora-shake' : '',
-        ].join(' ')}
-      >
-        <span className="inline-flex items-center gap-2.5 min-w-0">
-          <Calendar
-            className={[
-              'w-4 h-4 shrink-0',
-              error
-                ? 'text-coral'
-                : value
-                  ? 'text-sage-mint'
-                  : 'text-ink-muted-light dark:text-ink-muted-dark',
-            ].join(' ')}
-          />
-          <span
-            className={[
-              'truncate',
-              value
-                ? 'font-medium text-ink-light dark:text-ink-dark'
-                : 'text-ink-muted-light dark:text-ink-muted-dark',
-            ].join(' ')}
-          >
-            {readableValue || placeholder}
-          </span>
-        </span>
-        <ChevronDown
+      <div className="relative flex items-center">
+        <button
+          ref={triggerRef}
+          id={id}
+          type="button"
+          data-testid={testId}
+          data-value={value}
+          data-error={error ? 'true' : 'false'}
+          data-shaking={isShaking ? 'true' : 'false'}
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+          aria-invalid={error}
+          onClick={() => setOpen(!isOpen)}
+          onAnimationEnd={() => setIsShaking(false)}
           className={[
-            'w-4 h-4 shrink-0 text-ink-muted-light dark:text-ink-muted-dark transition-transform',
-            isOpen ? 'rotate-180' : '',
+            'w-full flex items-center justify-between gap-2 border transition-all cursor-pointer text-left',
+            compact ? 'rounded-xl px-2.5 py-1.5 text-xs' : 'rounded-2xl px-3.5 py-2.5 text-sm',
+            clearable && value ? 'pr-8' : '',
+            error
+              ? 'bg-coral/[0.06] border-coral ring-2 ring-coral/30'
+              : isOpen
+                ? 'bg-surface-light dark:bg-surface-dark border-sage-mint ring-2 ring-sage-mint/30'
+                : 'bg-surface-muted-light dark:bg-surface-muted-dark border-black/[0.06] dark:border-white/[0.08] hover:border-black/[0.14] dark:hover:border-white/[0.16]',
+            isShaking ? 'animate-valora-shake' : '',
           ].join(' ')}
-        />
-      </button>
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <Calendar
+              className={[
+                compact ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0',
+                error
+                  ? 'text-coral'
+                  : value
+                    ? 'text-sage-mint'
+                    : 'text-ink-muted-light dark:text-ink-muted-dark',
+              ].join(' ')}
+            />
+            <span
+              className={[
+                'truncate tabular-nums',
+                value
+                  ? 'font-medium text-ink-light dark:text-ink-dark'
+                  : 'text-ink-muted-light dark:text-ink-muted-dark',
+              ].join(' ')}
+            >
+              {readableValue || placeholder}
+            </span>
+          </span>
+          {!(clearable && value) && (
+            <ChevronDown
+              className={[
+                compact ? 'w-3.5 h-3.5' : 'w-4 h-4',
+                'shrink-0 text-ink-muted-light dark:text-ink-muted-dark transition-transform',
+                isOpen ? 'rotate-180' : '',
+              ].join(' ')}
+            />
+          )}
+        </button>
+
+        {clearable && value && (
+          <button
+            type="button"
+            aria-label={`Clear ${label || 'date'}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onChange('');
+              setOpen(false);
+            }}
+            className="absolute right-2 p-1 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
 
       {error && errorMessage && (
         <p
@@ -378,10 +454,14 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
       {/* Custom Calendar Popover */}
       {isOpen && (
         <div
+          ref={popoverRef}
           data-testid="tx-date-popover"
           role="dialog"
           aria-label="Choose date"
-          className="rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-surface-light dark:bg-surface-dark shadow-lg p-3 space-y-2.5"
+          className={[
+            'rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-surface-light dark:bg-surface-dark shadow-lg p-3 space-y-2.5',
+            popoverOverlay ? 'absolute left-0 top-full mt-1.5 z-50 w-[272px] max-w-[90vw]' : '',
+          ].join(' ')}
         >
           {/* Calendar Header: Prev / Month-Year Jump / Next */}
           <div className="flex items-center justify-between gap-1">
@@ -483,9 +563,11 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
                       key={cell.iso}
                       type="button"
                       data-testid={`tx-date-day-${cell.iso}`}
+                      data-day-iso={cell.iso}
                       aria-label={formatReadableDate(cell.iso)}
                       aria-pressed={isSelected}
                       onClick={() => handleSelectDate(cell.iso)}
+                      onKeyDown={(e) => handleDayKeyDown(e, cell.iso)}
                       className={[
                         'h-9 rounded-xl text-xs tabular-nums flex items-center justify-center transition-all active:scale-95 cursor-pointer',
                         isSelected

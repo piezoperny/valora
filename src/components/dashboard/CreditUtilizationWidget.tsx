@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { CreditCard, Plus } from 'lucide-react';
+import { getCurrentYearMonth } from '../../domain/analytics';
 import {
   computeCreditUtilization,
   computeWealthSnapshot,
@@ -30,12 +31,18 @@ export const CreditUtilizationWidget: React.FC<CreditUtilizationWidgetProps> = (
   onAddLiability,
 }) => {
   const { utilization, otherLiabilities } = useMemo(() => {
-    const util = computeCreditUtilization(accounts, accountSnapshots);
+    const currentYm = getCurrentYearMonth();
+    const cappedAccSnaps = accountSnapshots.filter((s) => s.year_month <= currentYm);
+    const cappedHoldSnaps = holdingSnapshots.filter((s) => s.year_month <= currentYm);
+    const util = computeCreditUtilization(accounts, cappedAccSnaps, undefined, {
+      activeAtYearMonth: currentYm,
+    });
     const wealth = computeWealthSnapshot({
       accounts,
       holdings,
-      accountSnapshots,
-      holdingSnapshots,
+      accountSnapshots: cappedAccSnaps,
+      holdingSnapshots: cappedHoldSnaps,
+      activeAtYearMonth: currentYm,
     });
     const cardIdsWithLimit = new Set(util.cards.map((c) => c.account.id));
     const remainingLiabilities = wealth.accountItems.filter(

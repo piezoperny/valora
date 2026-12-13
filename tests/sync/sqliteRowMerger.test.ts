@@ -722,4 +722,265 @@ describe('Smart Row-Level SQLite Merge & Sync Engine (M1 v2)', () => {
     await devA.close();
     await devB.close();
   });
+
+  it('recovers offline multi-device edits when both timestamps are <= lastSyncedAtMs and emits conflict on clock skew / tie', async () => {
+    const base = createDirectDbClient();
+    await base.init();
+
+    const txRecover = await base.transactions.create({
+      date: '2026-12-01',
+      type: 'withdrawal',
+      amount: -10,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Base note',
+    });
+    const txSkew = await base.transactions.create({
+      date: '2026-12-01',
+      type: 'withdrawal',
+      amount: -20,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Skew base',
+    });
+    const txTie = await base.transactions.create({
+      date: '2026-12-01',
+      type: 'withdrawal',
+      amount: -30,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Tie base',
+    });
+
+    const baseBytes = await base.exportDatabaseBytes();
+    const devA = createDirectDbClient();
+    await devA.importDatabaseBytes(baseBytes);
+    const devB = createDirectDbClient();
+    await devB.importDatabaseBytes(baseBytes);
+
+    // Force explicit timestamps <= lastSyncedAtMs (300)
+    await devA.executeBatch([
+      { sql: `UPDATE transactions SET updated_at_ms = 100, notes = 'A old' WHERE id = ?`, bind: [txRecover.id] },
+      { sql: `UPDATE transactions SET updated_at_ms = 200, notes = 'A newer skew' WHERE id = ?`, bind: [txSkew.id] },
+      { sql: `UPDATE transactions SET updated_at_ms = 150, notes = 'A tie' WHERE id = ?`, bind: [txTie.id] },
+    ]);
+    await devB.executeBatch([
+      { sql: `UPDATE transactions SET updated_at_ms = 200, notes = 'B offline edit' WHERE id = ?`, bind: [txRecover.id] },
+      { sql: `UPDATE transactions SET updated_at_ms = 100, notes = 'B older skew' WHERE id = ?`, bind: [txSkew.id] },
+      { sql: `UPDATE transactions SET updated_at_ms = 150, notes = 'B tie' WHERE id = ?`, bind: [txTie.id] },
+    ]);
+
+    const res = await mergeRemoteDatabase(devA, await devB.exportDatabaseBytes(), 300);
+
+    // txRecover cleanly recovered Device B's edit without silent data loss
+    const recovered = await devA.transactions.getById(txRecover.id);
+    expect(recovered?.notes).toBe('B offline edit');
+
+    // txSkew and txTie emit conflicts so neither edit is silently lost
+    const conflictIds = res.conflicts.map((c) => c.rowId).sort();
+    expect(conflictIds).toEqual([txSkew.id, txTie.id].sort());
+
+    await base.close();
+    await devA.close();
+    await devB.close();
+  });
+
+  it('handles Pass-1 A<->B rename swaps without SQLITE_CONSTRAINT_UNIQUE and emits conflict on rename-vs-new-local-row collision', async () => {
+    const base = createDirectDbClient();
+    await base.init();
+
+    const accA = await base.accounts.create({ name: 'Alpha', group_type: 'cash_liquidity' });
+    const accB = await base.accounts.create({ name: 'Beta', group_type: 'savings' });
+    const accC = await base.accounts.create({ name: 'Gamma', group_type: 'cash_liquidity' });
+    const catA = await base.categories.create({ primary_name: 'SwapP', secondary_name: 'One', type: 'expense' });
+    const catB = await base.categories.create({ primary_name: 'SwapP', secondary_name: 'Two', type: 'expense' });
+    const holdA = await base.holdings.create({ symbol: 'AAA', name: 'Hold A' });
+    const holdB = await base.holdings.create({ symbol: 'BBB', name: 'Hold B' });
+
+    const baseBytes = await base.exportDatabaseBytes();
+    const syncTime = Date.now();
+    await new Promise((r) => setTimeout(r, 5));
+
+    const devA = createDirectDbClient();
+    await devA.importDatabaseBytes(baseBytes);
+    const devB = createDirectDbClient();
+    await devB.importDatabaseBytes(baseBytes);
+
+    // Device B swaps Alpha <-> Beta, One <-> Two, AAA <-> BBB, AND renames Gamma -> Delta
+    await devB.accounts.update(accA.id, { name: '__tmp_swap__' });
+    await devB.accounts.update(accB.id, { name: 'Alpha' });
+    await devB.accounts.update(accA.id, { name: 'Beta' });
+    await devB.accounts.update(accC.id, { name: 'Delta' });
+
+    await devB.categories.update(catA.id, { secondary_name: '__tmp_cat__' });
+    await devB.categories.update(catB.id, { secondary_name: 'One' });
+    await devB.categories.update(catA.id, { secondary_name: 'Two' });
+
+    await devB.holdings.update(holdA.id, { symbol: '__TMP__' });
+    await devB.holdings.update(holdB.id, { symbol: 'AAA' });
+    await devB.holdings.update(holdA.id, { symbol: 'BBB' });
+
+    // Device A independently created a brand new local account named 'Delta'
+    const localDelta = await devA.accounts.create({ name: 'Delta', group_type: 'savings' });
+
+    const res = await mergeRemoteDatabase(devA, await devB.exportDatabaseBytes(), syncTime);
+
+    // Swaps succeeded cleanly!
+    expect((await devA.accounts.getById(accA.id))?.name).toBe('Beta');
+    expect((await devA.accounts.getById(accB.id))?.name).toBe('Alpha');
+    expect((await devA.categories.getById(catA.id))?.secondary_name).toBe('Two');
+    expect((await devA.categories.getById(catB.id))?.secondary_name).toBe('One');
+    expect((await devA.holdings.getById(holdA.id))?.symbol).toBe('BBB');
+    expect((await devA.holdings.getById(holdB.id))?.symbol).toBe('AAA');
+
+    // Rename of accC ('Gamma' -> 'Delta') collided with localDelta -> emitted conflict, no crash
+    expect(res.conflicts).toHaveLength(1);
+    expect(res.conflicts[0].table).toBe('accounts');
+    expect(res.conflicts[0].rowId).toBe(accC.id);
+
+    // Resolving conflict by choosing 'remote' safely disambiguates localDelta instead of crashing
+    await applyConflictResolutions(devA, [{ ...res.conflicts[0], resolution: 'remote' }]);
+    expect((await devA.accounts.getById(accC.id))?.name).toBe('Delta');
+    expect((await devA.accounts.getById(localDelta.id))?.name).toBe('Delta (local)');
+
+    await base.close();
+    await devA.close();
+    await devB.close();
+  });
+
+  it('guards applyConflictResolutions "both" on split_parent (cloning active children or disallowing childless orphan) and defers FKs', async () => {
+    const base = createDirectDbClient();
+    await base.init();
+
+    // Case 1: split_parent WITH active children
+    const parentWithChildren = await base.transactions.create({
+      date: '2026-12-01',
+      type: 'split_parent',
+      amount: -100,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Split parent base',
+    });
+    await base.transactions.create({
+      date: '2026-12-01',
+      type: 'withdrawal',
+      amount: 60,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      parent_tx_id: parentWithChildren.id,
+      notes: 'Child 1',
+    });
+    await base.transactions.create({
+      date: '2026-12-01',
+      type: 'withdrawal',
+      amount: 40,
+      primary_category: 'homeneeds',
+      secondary_category: 'others',
+      parent_tx_id: parentWithChildren.id,
+      notes: 'Child 2',
+    });
+
+    // Case 2: childless split_parent
+    const childlessParent = await base.transactions.create({
+      date: '2026-12-02',
+      type: 'split_parent',
+      amount: -50,
+      primary_category: 'food',
+      secondary_category: 'groceries',
+      notes: 'Childless base',
+    });
+
+    const baseBytes = await base.exportDatabaseBytes();
+    const syncTime = Date.now();
+    await new Promise((r) => setTimeout(r, 5));
+
+    const devA = createDirectDbClient();
+    await devA.importDatabaseBytes(baseBytes);
+    const devB = createDirectDbClient();
+    await devB.importDatabaseBytes(baseBytes);
+
+    await devA.transactions.update(parentWithChildren.id, { notes: 'Parent A' });
+    await devB.transactions.update(parentWithChildren.id, { notes: 'Parent B' });
+    await devA.transactions.update(childlessParent.id, { notes: 'Childless A' });
+    await devB.transactions.update(childlessParent.id, { notes: 'Childless B' });
+
+    const mergeRes = await mergeRemoteDatabase(devA, await devB.exportDatabaseBytes(), syncTime);
+    expect(mergeRes.conflicts).toHaveLength(2);
+
+    await applyConflictResolutions(
+      devA,
+      mergeRes.conflicts.map((c) => ({ ...c, resolution: 'both' as const })),
+    );
+
+    const allTxs = await devA.transactions.list();
+    // parentWithChildren was duplicated WITH 2 cloned children pointing to the new parent UUID
+    const splitParents = allTxs.filter(
+      (t) => t.type === 'split_parent' && (t.notes === 'Parent A' || t.notes === 'Parent B'),
+    );
+    expect(splitParents).toHaveLength(2);
+    const clonedParent = splitParents.find((t) => t.notes === 'Parent B')!;
+    const clonedChildren = allTxs.filter((t) => t.parent_tx_id === clonedParent.id);
+    expect(clonedChildren).toHaveLength(2);
+    expect(clonedChildren.map((c) => c.notes).sort()).toEqual(['Child 1', 'Child 2']);
+
+    // childlessParent was NOT duplicated into a second orphan split_parent
+    const childlessRows = allTxs.filter((t) => t.notes === 'Childless A' || t.notes === 'Childless B');
+    expect(childlessRows).toHaveLength(1);
+    expect(childlessRows[0].notes).toBe('Childless A');
+
+    // Verify PRAGMA defer_foreign_keys = ON allows child-before-parent resolution batch
+    const newCatId = 'cat-deferred-fk-test';
+    const newTxId = 'tx-deferred-fk-test';
+    await applyConflictResolutions(devA, [
+      {
+        table: 'transactions',
+        rowId: newTxId,
+        localRow: {},
+        remoteRow: {
+          id: newTxId,
+          date: '2026-12-03',
+          type: 'withdrawal',
+          amount: -9.99,
+          category_id: newCatId,
+          primary_category: 'Deferred',
+          secondary_category: 'Sub',
+          notes: 'Child before parent',
+          parent_tx_id: null,
+          refund_of_tx_id: null,
+          exclude_from_stats: 0,
+          created_at_ms: Date.now(),
+          updated_at_ms: Date.now(),
+          deleted_at_ms: null,
+        },
+        localUpdatedAtMs: 0,
+        remoteUpdatedAtMs: Date.now(),
+        resolution: 'remote',
+      },
+      {
+        table: 'categories',
+        rowId: newCatId,
+        localRow: {},
+        remoteRow: {
+          id: newCatId,
+          primary_name: 'Deferred',
+          secondary_name: 'Sub',
+          type: 'expense',
+          icon_key: 'category',
+          color_hex: '#000000',
+          sort_order: 99,
+          is_archived: 0,
+          updated_at_ms: Date.now(),
+          deleted_at_ms: null,
+        },
+        localUpdatedAtMs: 0,
+        remoteUpdatedAtMs: Date.now(),
+        resolution: 'remote',
+      },
+    ]);
+    expect((await devA.transactions.getById(newTxId))?.category_id).toBe(newCatId);
+
+    await base.close();
+    await devA.close();
+    await devB.close();
+  });
 });

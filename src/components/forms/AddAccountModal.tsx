@@ -4,7 +4,7 @@ import {
   type AccountGroupType,
   type AccountMetadata,
 } from '../../types/models';
-import { BottomSheetOrModal, PillBadge } from '../ui';
+import { BottomSheetOrModal, DatePickerField, PillBadge } from '../ui';
 
 export interface AddAccountPayload {
   name: string;
@@ -301,21 +301,17 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
                 className="w-full rounded-xl px-3 py-2 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
               />
             </div>
-            <div>
-              <label
-                htmlFor={`${uid}-payoff-date`}
-                className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
-              >
-                Payoff Date (optional)
-              </label>
-              <input
-                id={`${uid}-payoff-date`}
-                type="date"
-                value={payoffDate}
-                onChange={(e) => setPayoffDate(e.target.value)}
-                className="w-full rounded-xl px-3 py-2 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-              />
-            </div>
+            <DatePickerField
+              id={`${uid}-payoff-date`}
+              testId="account-payoff-date-input"
+              label="Payoff Date (optional)"
+              placeholder="Select payoff date"
+              value={payoffDate}
+              onChange={setPayoffDate}
+              showQuickPills={false}
+              clearable
+              compact
+            />
           </div>
         )}
 

@@ -49,7 +49,7 @@ class ValoraErrorBoundary extends React.Component<
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       this.setState({
         exporting: false,
         exportStatus: 'Emergency SQLite database exported.',

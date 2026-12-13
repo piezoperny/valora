@@ -30,7 +30,8 @@ import {
   type UpsertMonthlySnapshotInput,
 } from './repositories';
 import {
-  isMutatingRepoMethod,
+  shouldEmitMutationEvent,
+  shouldFlushRepoMethod,
   type RepoName,
   type SqlStatement,
   type WorkerRequest,
@@ -84,19 +85,30 @@ function getChangedTablesForRepoCall(repo: RepoName, method: string): string[] {
   }
 }
 
-function extractTablesFromSql(sqlStatements: string[]): string[] {
+export function extractTablesFromSql(sqlStatements: string[]): string[] {
   const tables = new Set<string>();
+  let matchedAnyTable = false;
   const regex = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+["`]?([a-zA-Z0-9_]+)["`]?/gi;
   for (const sql of sqlStatements) {
     regex.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(sql)) !== null) {
-      if (match[1] && match[1] !== '_sync_meta') {
-        tables.add(match[1]);
+      if (match[1]) {
+        matchedAnyTable = true;
+        if (match[1] !== '_sync_meta') {
+          tables.add(match[1]);
+        }
       }
     }
   }
-  return tables.size > 0 ? Array.from(tables) : [...REQUIRED_TABLES];
+  if (tables.size > 0) {
+    return Array.from(tables);
+  }
+  if (matchedAnyTable) {
+    // Statements only touched `_sync_meta` — do not trigger a broad UI/sync mutation
+    return [];
+  }
+  return [...REQUIRED_TABLES];
 }
 
 export class ValoraDbClient {
@@ -180,6 +192,22 @@ export class ValoraDbClient {
 
     this.worker.onerror = (err) => {
       const error = new Error(err.message || 'SQLite Worker error');
+      const deadWorker = this.worker;
+      this.worker = null;
+      this.initPromise = null;
+      try {
+        deadWorker?.terminate();
+      } catch {
+        // ignore terminate error
+      }
+      for (const [, entry] of this.pending) {
+        entry.reject(error);
+      }
+      this.pending.clear();
+    };
+
+    this.worker.onmessageerror = () => {
+      const error = new Error('SQLite Worker message deserialization error');
       for (const [, entry] of this.pending) {
         entry.reject(error);
       }
@@ -217,8 +245,10 @@ export class ValoraDbClient {
         (...a: unknown[]) => unknown
       >;
       const result = instance[method].apply(instance, args) as T;
-      if (isMutatingRepoMethod(repo, method)) {
+      if (shouldFlushRepoMethod(repo, method)) {
         await this.directEngine.flush();
+      }
+      if (shouldEmitMutationEvent(repo, method)) {
         this.emitMutate(getChangedTablesForRepoCall(repo, method));
       }
       return result;
@@ -231,7 +261,7 @@ export class ValoraDbClient {
       args,
     })) as T;
 
-    if (isMutatingRepoMethod(repo, method)) {
+    if (shouldEmitMutationEvent(repo, method)) {
       this.emitMutate(getChangedTablesForRepoCall(repo, method));
     }
     return result;
@@ -261,15 +291,20 @@ export class ValoraDbClient {
     bind?: SqlValue[] | Record<string, SqlValue>,
   ): Promise<{ changes: number }> {
     await this.init();
+    const changedTables = extractTablesFromSql([sql]);
     if (this.directEngine) {
       const res = await this.directEngine.executeAndFlush(sql, bind);
-      this.emitMutate(extractTablesFromSql([sql]));
+      if (changedTables.length > 0) {
+        this.emitMutate(changedTables);
+      }
       return res;
     }
     const res = (await this.sendWorkerRequest({ type: 'execute', sql, bind })) as {
       changes: number;
     };
-    this.emitMutate(extractTablesFromSql([sql]));
+    if (changedTables.length > 0) {
+      this.emitMutate(changedTables);
+    }
     return res;
   }
 
@@ -284,14 +319,18 @@ export class ValoraDbClient {
         }
       });
       await this.directEngine.flush();
-      this.emitMutate(changedTables);
+      if (changedTables.length > 0) {
+        this.emitMutate(changedTables);
+      }
       return { changes: totalChanges };
     }
     const res = (await this.sendWorkerRequest({
       type: 'executeBatch',
       statements,
     })) as { changes: number };
-    this.emitMutate(changedTables);
+    if (changedTables.length > 0) {
+      this.emitMutate(changedTables);
+    }
     return res;
   }
 
@@ -353,15 +392,27 @@ export class ValoraDbClient {
   }
 
   async close(): Promise<void> {
-    if (this.directEngine) {
-      await this.directEngine.close();
-      this.directRepos = null;
-    } else if (this.worker) {
-      await this.sendWorkerRequest({ type: 'close' });
-      this.worker.terminate();
-      this.worker = null;
+    try {
+      if (this.directEngine) {
+        await this.directEngine.close();
+        this.directRepos = null;
+      } else if (this.worker) {
+        const worker = this.worker;
+        try {
+          await this.sendWorkerRequest({ type: 'close' });
+        } finally {
+          worker.terminate();
+          this.worker = null;
+          const closedError = new Error('SQLite Worker closed');
+          for (const [, entry] of this.pending) {
+            entry.reject(closedError);
+          }
+          this.pending.clear();
+        }
+      }
+    } finally {
+      this.initPromise = null;
     }
-    this.initPromise = null;
   }
 
   // -------------------------------------------------------------------------

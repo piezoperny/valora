@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { TabularAmount } from '../ui/TabularAmount';
+import { useSvgChartScrub } from './useSvgChartScrub';
 
 export interface CashflowTrendPoint {
   yearMonth: string;
@@ -28,8 +29,6 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
   height = 164,
   className = '',
 }) => {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-
   const { bars, ratePath, rateDots } = useMemo(() => {
     if (points.length === 0) {
       return { bars: [], ratePath: '', rateDots: [] };
@@ -92,6 +91,19 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
       })),
     };
   }, [points, height]);
+
+  const pointXs = useMemo(() => bars.map((b) => b.centerX), [bars]);
+  const {
+    svgRef,
+    activeIndex: hoveredIdx,
+    setActiveIndex: setHoveredIdx,
+    svgHandlers,
+  } = useSvgChartScrub({
+    pointXs,
+    viewBoxWidth: CHART_WIDTH,
+    viewBoxHeight: height,
+    resetKey: points.length,
+  });
 
   const activePoint =
     hoveredIdx !== null && bars[hoveredIdx]
@@ -166,12 +178,12 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
       </div>
 
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${CHART_WIDTH} ${height}`}
-        className="w-full h-auto overflow-visible"
+        className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
         role="img"
         aria-label="Previous periods cashflow trend and savings rate"
-        onMouseLeave={() => setHoveredIdx(null)}
-        onPointerCancel={() => setHoveredIdx(null)}
+        {...svgHandlers}
       >
         <line
           x1={PAD_X}

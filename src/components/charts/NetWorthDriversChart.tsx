@@ -1,6 +1,7 @@
 import React, { useId, useMemo, useState } from 'react';
 import type { NetWorthDriversResult } from '../../domain/drivers';
 import { TabularAmount } from '../ui/TabularAmount';
+import { useSvgChartScrub } from './useSvgChartScrub';
 
 export interface NetWorthDriversChartProps {
   drivers: NetWorthDriversResult;
@@ -265,6 +266,23 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
     [botGeometry],
   );
 
+  const topPointXs = useMemo(() => topGeometry.pts.map((p) => p.x), [topGeometry.pts]);
+  const botPointXs = useMemo(() => botGeometry.bars.map((b) => b.centerX), [botGeometry.bars]);
+  const topScrub = useSvgChartScrub({
+    pointXs: topPointXs,
+    viewBoxWidth: CHART_W,
+    viewBoxHeight: TOP_H,
+    resetKey: periods.length,
+    onChangeIndex: setHoverIdx,
+  });
+  const botScrub = useSvgChartScrub({
+    pointXs: botPointXs,
+    viewBoxWidth: CHART_W,
+    viewBoxHeight: BOT_H,
+    resetKey: periods.length,
+    onChangeIndex: setHoverIdx,
+  });
+
   const activePeriod =
     hoverIdx !== null && periods[hoverIdx]
       ? periods[hoverIdx]
@@ -357,12 +375,12 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
           </span>
         </div>
         <svg
+          ref={topScrub.svgRef}
           viewBox={`0 0 ${CHART_W} ${TOP_H}`}
-          className="w-full h-auto overflow-visible"
+          className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
           role="img"
           aria-label="Cumulative saved vs grown net worth chart"
-          onMouseLeave={() => setHoverIdx(null)}
-          onPointerCancel={() => setHoverIdx(null)}
+          {...topScrub.svgHandlers}
         >
           <defs>
             <linearGradient id={savedGradId} x1="0" y1="0" x2="0" y2="1">
@@ -510,12 +528,12 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
         </div>
 
         <svg
+          ref={botScrub.svgRef}
           viewBox={`0 0 ${CHART_W} ${BOT_H}`}
-          className="w-full h-auto overflow-visible"
+          className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
           role="img"
           aria-label="Per-period net worth drivers breakdown chart"
-          onMouseLeave={() => setHoverIdx(null)}
-          onPointerCancel={() => setHoverIdx(null)}
+          {...botScrub.svgHandlers}
         >
           <line
             x1={PAD_X}

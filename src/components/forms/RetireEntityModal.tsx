@@ -172,7 +172,7 @@ export const RetireEntityModal: React.FC<RetireEntityModalProps> = ({
             type="month"
             value={activeFromYm}
             onChange={(e) => setActiveFromYm(e.target.value)}
-            className="w-full rounded-2xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark px-3 py-2 text-sm tabular-nums text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-pine/40"
+            className="w-full rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-surface-light dark:bg-surface-dark px-3 py-2 text-sm tabular-nums text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-pine/40"
           />
           <p className="mt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
             Hides this {entity.kind} in years before opening.
@@ -191,14 +191,14 @@ export const RetireEntityModal: React.FC<RetireEntityModalProps> = ({
             type="month"
             value={retiredAfterYm}
             onChange={(e) => setRetiredAfterYm(e.target.value)}
-            className="w-full rounded-2xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark px-3 py-2 text-sm tabular-nums text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-pine/40"
+            className="w-full rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-surface-light dark:bg-surface-dark px-3 py-2 text-sm tabular-nums text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-pine/40"
           />
           <div className="mt-2 flex flex-wrap gap-1.5">
             {lastSnapshotYm && (
               <button
                 type="button"
                 onClick={() => setRetiredAfterYm(lastSnapshotYm)}
-                className="rounded-full border border-border-light dark:border-border-dark px-2.5 py-1 text-[11px] font-medium text-ink-light dark:text-ink-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+                className="rounded-full border border-black/[0.08] dark:border-white/[0.1] px-2.5 py-1 text-[11px] font-medium text-ink-light dark:text-ink-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
               >
                 End of last snapshot month ({lastSnapshotYm})
               </button>
@@ -206,14 +206,14 @@ export const RetireEntityModal: React.FC<RetireEntityModalProps> = ({
             <button
               type="button"
               onClick={() => setRetiredAfterYm(currentYm)}
-              className="rounded-full border border-border-light dark:border-border-dark px-2.5 py-1 text-[11px] font-medium text-ink-light dark:text-ink-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              className="rounded-full border border-black/[0.08] dark:border-white/[0.1] px-2.5 py-1 text-[11px] font-medium text-ink-light dark:text-ink-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
             >
               This month ({currentYm})
             </button>
             <button
               type="button"
               onClick={() => setRetiredAfterYm(endOfPrevYearYm)}
-              className="rounded-full border border-border-light dark:border-border-dark px-2.5 py-1 text-[11px] font-medium text-ink-light dark:text-ink-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              className="rounded-full border border-black/[0.08] dark:border-white/[0.1] px-2.5 py-1 text-[11px] font-medium text-ink-light dark:text-ink-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
             >
               End of {currentYear - 1} ({endOfPrevYearYm})
             </button>
@@ -225,7 +225,7 @@ export const RetireEntityModal: React.FC<RetireEntityModalProps> = ({
             type="button"
             disabled={saving}
             onClick={handleClearRetirement}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-2xl border border-pine/30 bg-pine/10 px-3 py-2 text-xs font-medium text-pine dark:text-pine-light hover:bg-pine/15 transition-colors disabled:opacity-50"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-2xl border border-pine/30 bg-pine/10 px-3 py-2 text-xs font-medium text-pine-text hover:bg-pine/15 transition-colors disabled:opacity-50 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Active (Reopen / Clear retirement)

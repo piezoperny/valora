@@ -333,4 +333,89 @@ describe('SnapshotsMatrixScreen M2b overhaul', () => {
     const shareInput = within(mobileSection).getByDisplayValue('35.23081') as HTMLInputElement;
     expect(shareInput.disabled).toBe(true);
   });
+
+  it('locks desktop inline cells and hides mobile check-in inputs when privacyMask is active', () => {
+    const onDisablePrivacyMask = vi.fn();
+    const acc = makeAccount('acc-priv', 'Secret Vault');
+
+    render(
+      <SnapshotsMatrixScreen
+        accounts={[acc]}
+        holdings={[]}
+        monthlySnapshots={[makeMonthly(CURRENT_YM)]}
+        accountSnapshots={[makeAccSnap(CURRENT_YM, acc.id, 12345)]}
+        transactions={[]}
+        privacyMask={true}
+        onDisablePrivacyMask={onDisablePrivacyMask}
+        onSaveAccountSnapshot={vi.fn()}
+        onSaveEtfSnapshot={vi.fn()}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+      />,
+    );
+
+    // Privacy banner with one-click Reveal to edit is shown
+    const banner = screen.getByTestId('snapshots-privacy-lock-banner');
+    fireEvent.click(within(banner).getByRole('button', { name: 'Reveal to edit' }));
+    expect(onDisablePrivacyMask).toHaveBeenCalledTimes(1);
+
+    // Clicking a masked desktop cell does NOT open a raw numeric input
+    const desktopCell = screen.getByTestId(`acc-cell-${acc.id}-${CURRENT_YM}`);
+    fireEvent.click(desktopCell);
+    expect(within(desktopCell).queryByRole('spinbutton')).toBeNull();
+
+    // Mobile check-in does NOT leak raw balance 12345 in any input
+    const mobileSection = screen.getByTestId('mobile-monthly-checkin');
+    expect(within(mobileSection).queryByDisplayValue('12345')).toBeNull();
+  });
+
+  it('skips no-op saves on unchanged desktop cell blur and preserves dirty mobile draft across snapshot reloads', () => {
+    const onSaveAccountSnapshot = vi.fn();
+    const acc = makeAccount('acc-noop', 'Checking');
+    const initialSnap = makeAccSnap(CURRENT_YM, acc.id, 5000);
+
+    const { rerender } = render(
+      <SnapshotsMatrixScreen
+        accounts={[acc]}
+        holdings={[]}
+        monthlySnapshots={[makeMonthly(CURRENT_YM)]}
+        accountSnapshots={[initialSnap]}
+        transactions={[]}
+        onSaveAccountSnapshot={onSaveAccountSnapshot}
+        onSaveEtfSnapshot={vi.fn()}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+      />,
+    );
+
+    // Focus and blur an unchanged desktop cell -> no SQLite write
+    const cell = screen.getByTestId(`acc-cell-${acc.id}-${CURRENT_YM}`);
+    fireEvent.click(cell);
+    const input = within(cell).getByPlaceholderText('0') as HTMLInputElement;
+    expect(input.value).toBe('5000');
+    fireEvent.blur(input);
+    expect(onSaveAccountSnapshot).not.toHaveBeenCalled();
+
+    // Edit mobile check-in draft, then simulate background snapshot array refresh -> draft preserved
+    const mobileSection = screen.getByTestId('mobile-monthly-checkin');
+    const mobileInput = within(mobileSection).getByDisplayValue('5000') as HTMLInputElement;
+    fireEvent.change(mobileInput, { target: { value: '6250' } });
+    expect(mobileInput.value).toBe('6250');
+
+    rerender(
+      <SnapshotsMatrixScreen
+        accounts={[acc]}
+        holdings={[]}
+        monthlySnapshots={[makeMonthly(CURRENT_YM)]}
+        accountSnapshots={[{ ...initialSnap }]}
+        transactions={[]}
+        onSaveAccountSnapshot={onSaveAccountSnapshot}
+        onSaveEtfSnapshot={vi.fn()}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+      />,
+    );
+
+    expect((within(mobileSection).getByDisplayValue('6250') as HTMLInputElement).value).toBe('6250');
+  });
 });

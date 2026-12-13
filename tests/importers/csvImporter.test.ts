@@ -174,5 +174,63 @@ describe('csvImporter', () => {
       const mapped = mapCsvRowsToTransactions(parsed.rows, mapping, []);
       expect(mapped[0].notes).toBe('=SUM(A1)');
     });
+
+    it('infers column-wide MDY vs DMY date order in auto mode and emits warning on mixed unambiguous formats', () => {
+      // US MDY bank export: row 1 is unambiguously MDY (01/15/2026), row 2 is ambiguous (01/05/2026)
+      const usCsv = [
+        'Date,Amount,Notes',
+        '01/15/2026,-25.00,Coffee',
+        '01/05/2026,-10.00,Tea',
+      ].join('\n');
+      const usParsed = parseCsvRows(usCsv);
+      const usMapping = suggestColumnMapping(usParsed.headers);
+      const usMapped = mapCsvRowsToTransactions(usParsed.rows, usMapping, []);
+      expect(usMapped[0].date).toBe('2026-01-15');
+      expect(usMapped[1].date).toBe('2026-01-05'); // NOT transposed to 2026-05-01!
+      expect(usMapped[0].warnings).toBeUndefined();
+
+      // Mixed unambiguous DMY (25/01/2026) + MDY (01/26/2026) emits warning
+      const mixedCsv = [
+        'Date,Amount,Notes',
+        '25/01/2026,-15.00,Row A',
+        '01/26/2026,-20.00,Row B',
+        '03/04/2026,-5.00,Row C',
+      ].join('\n');
+      const mixedParsed = parseCsvRows(mixedCsv);
+      const mixedMapping = suggestColumnMapping(mixedParsed.headers);
+      const mixedMapped = mapCsvRowsToTransactions(mixedParsed.rows, mixedMapping, []);
+      expect(mixedMapped.every((c) => (c.warnings?.length ?? 0) > 0)).toBe(true);
+      expect(mixedMapped[0].warnings?.[0]).toMatch(/Mixed DMY and MDY/i);
+    });
+
+    it('parses currency-wrapped accounting negatives, Unicode minus/dashes, leading space before quotes, and avoids false header matches', () => {
+      // Accounting negatives with currency symbols & Unicode minus/dashes
+      expect(parseCsvNumber('$(123.45)')).toBeCloseTo(-123.45, 6);
+      expect(parseCsvNumber('($123.45)')).toBeCloseTo(-123.45, 6);
+      expect(parseCsvNumber('€ (1.234,56)')).toBeCloseTo(-1234.56, 6);
+      expect(parseCsvNumber('USD (500.00)')).toBeCloseTo(-500, 6);
+      expect(parseCsvNumber('(123.45 €)')).toBeCloseTo(-123.45, 6);
+      expect(parseCsvNumber('\u221242.50')).toBeCloseTo(-42.5, 6); // Unicode minus
+      expect(parseCsvNumber('\u201312,30 €')).toBeCloseTo(-12.3, 6); // En-dash
+      expect(parseCsvNumber('\u201499.00')).toBeCloseTo(-99, 6); // Em-dash
+
+      // Leading spaces before opening quotes
+      const spacedCsv = 'Date, Amount, Notes\n2026-11-01, "-1,234.56",   "Coffee, ""Roma"""\n';
+      const spacedParsed = parseCsvRows(spacedCsv);
+      expect(spacedParsed.rows[0]).toEqual(['2026-11-01', '-1,234.56', 'Coffee, "Roma"']);
+
+      // Tightened suggestColumnMapping regexes: avoid false positives on metadata/subtotal/subject/subscription
+      const falseHeaders = ['Metadata', 'Subtotal', 'Subject', 'Subscription', 'Amount'];
+      const falseMap = suggestColumnMapping(falseHeaders);
+      expect(falseMap.dateCol).toBeNull();
+      expect(falseMap.subcategoryCol).toBeNull();
+      expect(falseMap.amountCol).toBe(4);
+
+      // Legitimate headers still match
+      const validHeaders = ['Data', 'Amount', 'Sub-category', 'Notes'];
+      const validMap = suggestColumnMapping(validHeaders);
+      expect(validMap.dateCol).toBe(0);
+      expect(validMap.subcategoryCol).toBe(2);
+    });
   });
 });

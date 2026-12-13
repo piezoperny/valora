@@ -49,7 +49,6 @@ export type RequiredTableName = (typeof REQUIRED_TABLES)[number];
  */
 export const SCHEMA_DDL = `
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 4;
 
 -- 1. Sync & Database Metadata (local state; not row-merged)
 CREATE TABLE IF NOT EXISTS _sync_meta (

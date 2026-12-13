@@ -45,8 +45,20 @@ export const MUTATING_METHOD_PREFIXES = [
   'reorder',
 ] as const;
 
-export function isMutatingRepoMethod(repo: RepoName, method: string): boolean {
+export function shouldFlushRepoMethod(repo: RepoName, method: string): boolean {
+  if (repo === 'syncMeta') {
+    return method === 'set' || method === 'setLocalDirty';
+  }
+  if (method === 'set') return true;
+  return MUTATING_METHOD_PREFIXES.some((prefix) => method.startsWith(prefix));
+}
+
+export function shouldEmitMutationEvent(repo: RepoName, method: string): boolean {
   if (repo === 'syncMeta') return false;
   if (method === 'set') return true;
   return MUTATING_METHOD_PREFIXES.some((prefix) => method.startsWith(prefix));
+}
+
+export function isMutatingRepoMethod(repo: RepoName, method: string): boolean {
+  return shouldEmitMutationEvent(repo, method);
 }

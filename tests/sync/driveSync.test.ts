@@ -494,13 +494,434 @@ describe('Workstream A: Drive Client, SyncOrchestrator & SetupBundle', () => {
         removeItem: (k: string) => storage.delete(k),
       },
     });
-    const fetchMock = vi.fn(async () => new Response('', { status: 200 }));
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) => new Response('', { status: 200 }),
+    );
     vi.stubGlobal('fetch', fetchMock);
     googleAuth.setStoredRefreshToken('tok-to-revoke');
+    googleAuth.setInMemorySession({
+      accessToken: 'access-tok-secondary',
+      expiresAtMs: Date.now() + 600_000,
+      scope: googleAuth.GOOGLE_DRIVE_FILE_SCOPE,
+    });
     await googleAuth.revokeAccessToken();
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://oauth2.googleapis.com/revoke?token=tok-to-revoke',
-      { method: 'POST' },
+    // Refresh token is prioritized over access token and sent in POST body (not URL query string)
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [revokeUrl, revokeInit] = fetchMock.mock.calls[0];
+    expect(revokeUrl).toBe('https://oauth2.googleapis.com/revoke');
+    expect(revokeInit?.method).toBe('POST');
+    expect(revokeInit?.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded' });
+    expect(revokeInit?.body).toBe('token=tok-to-revoke');
+  });
+
+  it('does not poison _sync_meta.last_synced_at_ms on no-op pull and guards clean pull against concurrent local writes', async () => {
+    const mutateListeners = new Set<() => void>();
+    const baseClient = createMockDbClient({
+      last_synced_drive_file_id: 'file-noop',
+      last_synced_revision_id: 'rev-1',
+      last_synced_at_ms: '1000',
+      local_dirty: '0',
+    });
+    const dbClient = {
+      ...baseClient,
+      onMutate: (listener: () => void) => {
+        mutateListeners.add(listener);
+        return () => mutateListeners.delete(listener);
+      },
+    } as unknown as ValoraDbClient;
+
+    vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+    vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue('tok-noop');
+    vi.spyOn(googleAuth, 'isTokenValid').mockReturnValue(true);
+
+    vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+      id: 'file-noop',
+      name: 'valora.db',
+      headRevisionId: 'rev-1',
+      size: '512',
+    });
+
+    const orchestrator = createSyncOrchestrator({ dbClient, autoSync: false });
+    await orchestrator.init();
+    const state = await orchestrator.syncNow();
+    expect(state.status).toBe('SYNCED');
+    // Watermark must remain 1000 (not overwritten with Date.now())
+    expect(await dbClient.syncMeta.get('last_synced_at_ms')).toBe('1000');
+    expect(state.lastSyncedAtMs).toBe(1000);
+    // File name persisted
+    expect(await dbClient.syncMeta.get('last_synced_drive_file_name')).toBe('valora.db');
+
+    // Now test concurrent local write during downloadFileBytes: MUST NOT call importDatabaseBytes
+    vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+      id: 'file-noop',
+      name: 'valora.db',
+      headRevisionId: 'rev-2',
+      size: '512',
+    });
+    vi.spyOn(driveClient, 'downloadFileBytes').mockImplementation(async () => {
+      // Simulate local write occurring while remote bytes are downloading
+      mutateListeners.forEach((fn) => fn());
+      await dbClient.syncMeta.setLocalDirty(true);
+      return new Uint8Array([1, 2, 3]);
+    });
+    const mergeMod = await import('../../src/sync/sqliteRowMerger');
+    const mergeSpy = vi.spyOn(mergeMod, 'mergeRemoteDatabase').mockResolvedValue({
+      insertedCount: 0,
+      updatedCount: 0,
+      deletedCount: 0,
+      conflicts: [],
+    });
+    vi.spyOn(driveClient, 'uploadValoraDbAndCsvMirror').mockResolvedValue({
+      dbFile: { id: 'file-noop', name: 'valora.db', headRevisionId: 'rev-3' },
+      csvFile: null,
+    });
+
+    await orchestrator.syncNow();
+    expect(dbClient.importDatabaseBytes).not.toHaveBeenCalled();
+    expect(mergeSpy).toHaveBeenCalledTimes(1);
+    orchestrator.destroy();
+  });
+
+  it('pauses auto-sync after restore (persisted across reload), blocks auto triggers, and clears on resume/forcePush/unlink', async () => {
+    const windowListeners = new Map<string, Set<() => void>>();
+    const docListeners = new Map<string, Set<() => void>>();
+    vi.stubGlobal('window', {
+      addEventListener: (t: string, fn: () => void) => {
+        if (!windowListeners.has(t)) windowListeners.set(t, new Set());
+        windowListeners.get(t)!.add(fn);
+      },
+      removeEventListener: (t: string, fn: () => void) => windowListeners.get(t)?.delete(fn),
+    });
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: (t: string, fn: () => void) => {
+        if (!docListeners.has(t)) docListeners.set(t, new Set());
+        docListeners.get(t)!.add(fn);
+      },
+      removeEventListener: (t: string, fn: () => void) => docListeners.get(t)?.delete(fn),
+    });
+
+    const dbClient = createMockDbClient({
+      last_synced_drive_file_id: 'file-restore',
+      last_synced_revision_id: 'rev-1',
+      local_dirty: '0',
+    });
+
+    vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+    vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue('tok-restore');
+    vi.spyOn(googleAuth, 'isTokenValid').mockReturnValue(true);
+    const metaSpy = vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+      id: 'file-restore',
+      name: 'valora.db',
+      headRevisionId: 'rev-2',
+    });
+    const uploadSpy = vi.spyOn(driveClient, 'uploadValoraDbAndCsvMirror').mockResolvedValue({
+      dbFile: { id: 'file-restore', name: 'valora.db', headRevisionId: 'rev-3' },
+      csvFile: null,
+    });
+
+    const orch1 = createSyncOrchestrator({ dbClient, autoSync: true, debounceMs: 50 });
+    await orch1.init();
+    await orch1.pauseSyncAfterRestore();
+
+    expect(orch1.getSyncState().syncPausedReason).toBe('restore');
+    expect(await dbClient.syncMeta.get('sync_paused_reason')).toBe('restore');
+    expect(await dbClient.syncMeta.get('local_dirty')).toBe('1');
+
+    // Auto-sync triggers must NOT pull or merge while paused
+    orch1.scheduleDebouncedSync();
+    for (const fn of windowListeners.get('online') ?? []) fn();
+    for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+    await orch1.syncNow();
+    expect(metaSpy).not.toHaveBeenCalled();
+    orch1.destroy();
+
+    // Simulate page reload: fresh orchestrator reads sync_paused_reason from _sync_meta
+    const orch2 = createSyncOrchestrator({ dbClient, autoSync: true });
+    await orch2.init();
+    expect(orch2.getSyncState().syncPausedReason).toBe('restore');
+    await orch2.syncNow();
+    expect(metaSpy).not.toHaveBeenCalled();
+
+    // forcePushToDrive clears syncPausedReason
+    await orch2.forcePushToDrive();
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(orch2.getSyncState().syncPausedReason).toBeNull();
+    expect(await dbClient.syncMeta.get('sync_paused_reason')).toBe('');
+
+    // Pause again -> unlinkDrive clears syncPausedReason
+    await orch2.pauseSyncAfterRestore();
+    expect(orch2.getSyncState().syncPausedReason).toBe('restore');
+    await orch2.unlinkDrive();
+    expect(orch2.getSyncState().syncPausedReason).toBeNull();
+    expect(await dbClient.syncMeta.get('sync_paused_reason')).toBe('');
+
+    // Re-link, pause, and resumeSyncAfterRestore triggers syncNow
+    await dbClient.syncMeta.set('last_synced_drive_file_id', 'file-restore');
+    await dbClient.syncMeta.set('last_synced_revision_id', 'rev-2');
+    await orch2.refreshStateFromDb();
+    await orch2.pauseSyncAfterRestore();
+    await orch2.resumeSyncAfterRestore();
+    expect(orch2.getSyncState().syncPausedReason).toBeNull();
+    expect(metaSpy).toHaveBeenCalled();
+
+    orch2.destroy();
+  });
+
+  it('resets watermark & revision when switching Drive files, guards resolveConflicts against newer remote revision, and handles transient refresh errors', async () => {
+    const dbClient = createMockDbClient({
+      last_synced_drive_file_id: 'file-A',
+      last_synced_drive_file_name: 'old.db',
+      last_synced_revision_id: 'rev-A',
+      last_synced_at_ms: '999999',
+      local_dirty: '0',
+    });
+
+    vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+    vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue('tok-switch');
+    vi.spyOn(googleAuth, 'isTokenValid').mockReturnValue(true);
+    vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+      id: 'file-B',
+      name: 'new.db',
+      headRevisionId: 'rev-B1',
+    });
+    vi.spyOn(driveClient, 'downloadFileBytes').mockResolvedValue(new Uint8Array([7, 8, 9]));
+
+    const orch = createSyncOrchestrator({ dbClient, autoSync: false });
+    await orch.init();
+
+    // Spy on set calls to verify reset happened before pull
+    const setSpy = dbClient.syncMeta.set as ReturnType<typeof vi.fn>;
+    await orch.linkDriveFileId('file-B', 'new.db');
+    expect(setSpy).toHaveBeenCalledWith('last_synced_revision_id', '');
+    expect(setSpy).toHaveBeenCalledWith('last_synced_at_ms', '0');
+    expect(setSpy).toHaveBeenCalledWith('last_synced_drive_file_name', 'new.db');
+
+    // Transient refresh error (HTTP 503) must NOT call onAuthExpired or set NEEDS_RECONNECT
+    const onAuthExpired = vi.fn();
+    const orchTransient = createSyncOrchestrator({ dbClient, onAuthExpired });
+    await orchTransient.init();
+    vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue(null);
+    vi.spyOn(googleAuth, 'ensureValidAccessToken').mockRejectedValueOnce(
+      new googleAuth.GoogleAuthError('TRANSIENT_ERROR', 'Temporary 503', false),
     );
+    const transientState = await orchTransient.syncNow();
+    expect(transientState.status).toBe('SYNCED'); // kept linked, NOT NEEDS_RECONNECT
+    expect(transientState.error).toContain('503');
+    expect(onAuthExpired).not.toHaveBeenCalled();
+
+    // Permanent invalid_grant DOES transition to NEEDS_RECONNECT and calls onAuthExpired
+    vi.spyOn(googleAuth, 'ensureValidAccessToken').mockRejectedValueOnce(
+      new googleAuth.GoogleAuthError('TOKEN_EXPIRED', 'invalid_grant', true),
+    );
+    const expiredState = await orchTransient.syncNow();
+    expect(expiredState.status).toBe('NEEDS_RECONNECT');
+    expect(onAuthExpired).toHaveBeenCalledTimes(1);
+
+    // resolveConflicts re-checks headRevisionId and runs merge instead of blindly overwriting newer remote
+    const mergeMod = await import('../../src/sync/sqliteRowMerger');
+    vi.spyOn(mergeMod, 'applyConflictResolutions').mockResolvedValue();
+    const mergeSpy = vi.spyOn(mergeMod, 'mergeRemoteDatabase').mockResolvedValue({
+      insertedCount: 0,
+      updatedCount: 0,
+      deletedCount: 0,
+      conflicts: [],
+    });
+    vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue('tok-resolve');
+    vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+      id: 'file-B',
+      name: 'new.db',
+      headRevisionId: 'rev-B-NEWER', // newer than rev-B1!
+    });
+    vi.spyOn(driveClient, 'downloadFileBytes').mockResolvedValue(new Uint8Array([1, 2, 3]));
+    const uploadSpy = vi.spyOn(driveClient, 'uploadValoraDbAndCsvMirror').mockResolvedValue({
+      dbFile: { id: 'file-B', name: 'new.db', headRevisionId: 'rev-B-FINAL' },
+      csvFile: null,
+    });
+    await dbClient.syncMeta.setLocalDirty(true);
+
+    const resolvedState = await orch.resolveConflicts([]);
+    expect(mergeSpy).toHaveBeenCalledTimes(1); // merged newer revision before pushing!
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(resolvedState.headRevisionId).toBe('rev-B-FINAL');
+
+    orch.destroy();
+    orchTransient.destroy();
+  });
+
+  it('caches and serializes mirrorDriveBackups per day and supports Drive escaping, timeouts, pagination, missing parent warning, script cleanup, and malformed setupBundle', async () => {
+    // 1. escapeDriveQueryValue escapes backslashes before quotes
+    expect(driveClient.escapeDriveQueryValue("O'Reilly\\Valora")).toBe("O\\'Reilly\\\\Valora");
+
+    // 2. Drive timeout converts AbortError into transient DriveNetworkError
+    const abortErr = new Error('The operation was aborted');
+    abortErr.name = 'AbortError';
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw abortErr;
+    }));
+    await expect(driveClient.getFileMetadata('tok', 'f1')).rejects.toThrow(
+      driveClient.DriveNetworkError,
+    );
+
+    // 3. uploadValoraDbAndCsvMirror emits csvWarning when CSV requested and parents omitted
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({ id: 'db-no-parent', name: 'valora.db', headRevisionId: 'r1' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    const noParentRes = await driveClient.uploadValoraDbAndCsvMirror('tok', {
+      fileId: 'db-no-parent',
+      dbBytes: new Uint8Array([1, 2, 3]),
+      transactionsCsv: 'date,amount\n2026-12-01,-5',
+    });
+    expect(noParentRes.csvFile).toBeNull();
+    expect(noParentRes.csvWarning).toMatch(/parent folder ID/i);
+
+    // 4. listFiles paginates nextPageToken when paginateAll: true
+    let pageCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        pageCalls++;
+        const url = String(input);
+        if (!url.includes('pageToken=')) {
+          return new Response(
+            JSON.stringify({
+              files: [{ id: 'f1', name: 'valora-2026-12-02.db' }],
+              nextPageToken: 'page-2',
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            files: [{ id: 'f2', name: 'valora-2026-12-01.db' }],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    const paged = await driveClient.listFiles('tok', { paginateAll: true });
+    expect(pageCalls).toBe(2);
+    expect(paged.map((f) => f.id)).toEqual(['f1', 'f2']);
+
+    // 5. mirrorDriveBackups caches same-day mirroring so second sync skips redundant Drive calls
+    const dbClient = createMockDbClient({
+      last_synced_drive_file_id: 'file-cache',
+      last_synced_revision_id: 'rev-1',
+      local_dirty: '1',
+    });
+    vi.spyOn(googleAuth, 'isNavigatorOnline').mockReturnValue(true);
+    vi.spyOn(googleAuth, 'getAccessToken').mockReturnValue('tok-cache');
+    vi.spyOn(googleAuth, 'isTokenValid').mockReturnValue(true);
+    vi.spyOn(driveClient, 'getFileMetadata').mockResolvedValue({
+      id: 'file-cache',
+      name: 'valora.db',
+      headRevisionId: 'rev-1',
+    });
+    vi.spyOn(driveClient, 'uploadValoraDbAndCsvMirror').mockResolvedValue({
+      dbFile: { id: 'file-cache', name: 'valora.db', headRevisionId: 'rev-2', parents: ['dir-1'] },
+      csvFile: null,
+    });
+    const backupSpy = vi.spyOn(driveClient, 'uploadAndPruneDriveBackups').mockResolvedValue({
+      uploaded: ['daily/valora-2026-12-13.db'],
+      pruned: [],
+      folders: {
+        valoraFolderId: 'dir-1',
+        backupsFolderId: 'b-1',
+        daily: 'd-1',
+        monthly: 'm-1',
+        yearly: 'y-1',
+      },
+    });
+    const orch = createSyncOrchestrator({ dbClient, autoSync: false });
+    await orch.init();
+    await orch.forcePushToDrive();
+    await new Promise((r) => setTimeout(r, 10));
+    await orch.forcePushToDrive();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(backupSpy).toHaveBeenCalledTimes(1);
+    orch.destroy();
+
+    // 6. decodeSetupBundle safely rejects malformed base64, invalid JSON, arrays, and primitives
+    expect(() => decodeSetupBundle('valora-setup:v1:!!!not-base64!!!')).toThrow(/Invalid setup bundle/i);
+    expect(() => decodeSetupBundle('valora-setup:v1:W10')).toThrow(/must be an object/i); // "[]"
+    expect(() => decodeSetupBundle('valora-setup:v1:bnVsbA')).toThrow(/must be an object/i); // "null"
+    expect(() => decodeSetupBundle('valora-setup:v1:MTIz')).toThrow(/must be an object/i); // "123"
+
+    // 7. loadGisScript & loadGooglePickerApi remove failed script tags so retries succeed
+    const appendedScripts: Array<Record<string, unknown>> = [];
+    const removedScripts: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', {
+      querySelector: () => appendedScripts.find((s) => !removedScripts.includes(s)) ?? null,
+      createElement: () => {
+        const el: Record<string, unknown> = {
+          dataset: {},
+          remove: () => removedScripts.push(el),
+        };
+        return el;
+      },
+      head: {
+        appendChild: (el: Record<string, unknown>) => {
+          appendedScripts.push(el);
+          // First attempt fails; second attempt succeeds
+          queueMicrotask(() => {
+            if (appendedScripts.length === 1) {
+              (el.onerror as (() => void) | undefined)?.();
+            } else {
+              (window as unknown as Record<string, unknown>).google = {
+                accounts: { oauth2: { initTokenClient: vi.fn() } },
+              };
+              (el.onload as (() => void) | undefined)?.();
+            }
+          });
+        },
+      },
+    });
+    await expect(googleAuth.loadGisScript()).rejects.toThrow(/Failed to load Google Identity Services/i);
+    expect(removedScripts).toHaveLength(1);
+    await expect(googleAuth.loadGisScript()).resolves.toBeUndefined();
+
+    // Test googlePicker script error cleanup
+    const { loadGooglePickerApi } = await import('../../src/sync/googlePicker');
+    const pickerScripts: Array<Record<string, unknown>> = [];
+    const pickerRemoved: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', {
+      querySelector: () => pickerScripts.find((s) => !pickerRemoved.includes(s)) ?? null,
+      createElement: () => {
+        const el: Record<string, unknown> = {
+          dataset: {},
+          remove: () => pickerRemoved.push(el),
+        };
+        return el;
+      },
+      head: {
+        appendChild: (el: Record<string, unknown>) => {
+          pickerScripts.push(el);
+          queueMicrotask(() => {
+            if (pickerScripts.length === 1) {
+              (el.onerror as (() => void) | undefined)?.();
+            } else {
+              (window as unknown as Record<string, unknown>).gapi = {
+                load: (_api: string, cb: () => void) => {
+                  (window as unknown as Record<string, unknown>).google = { picker: {} };
+                  cb();
+                },
+              };
+              (el.onload as (() => void) | undefined)?.();
+            }
+          });
+        },
+      },
+    });
+    await expect(loadGooglePickerApi()).rejects.toThrow(/Failed to load Google API script/i);
+    expect(pickerRemoved).toHaveLength(1);
+    await expect(loadGooglePickerApi()).resolves.toBeUndefined();
   });
 });

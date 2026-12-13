@@ -1,5 +1,5 @@
 import { createRepositories, type Repositories } from './repositories';
-import { isMutatingRepoMethod, type WorkerRequest, type WorkerResponse } from './rpcTypes';
+import { shouldFlushRepoMethod, type WorkerRequest, type WorkerResponse } from './rpcTypes';
 import { REQUIRED_TABLES } from './schema.sql';
 import { SqliteEngine } from './sqliteEngine';
 
@@ -88,7 +88,7 @@ async function handleRequest(req: WorkerRequest): Promise<{ result: unknown; tra
         throw new Error(`Unknown repository method: ${req.repo}.${req.method}`);
       }
       const res = fn.apply(repoInstance, req.args);
-      if (isMutatingRepoMethod(req.repo, req.method)) {
+      if (shouldFlushRepoMethod(req.repo, req.method)) {
         await engine.flush();
       }
       return { result: res };

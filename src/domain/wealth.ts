@@ -226,6 +226,7 @@ export function isEntityActiveInYear(
   year: number,
   earliestSnapshotYm?: string | null,
 ): boolean {
+  if (!Number.isFinite(year) || year < 0) return false;
   const { retiredAfterYm } = parseLifecycleMeta(metadataJson);
   const effectiveActiveFrom = getEffectiveActiveFromYm(
     metadataJson,
@@ -233,8 +234,10 @@ export function isEntityActiveInYear(
   );
   const start = effectiveActiveFrom ?? '0000-01';
   const end = retiredAfterYm ?? '9999-12';
-  const yearStart = `${year}-01`;
-  const yearEnd = `${year}-12`;
+  if (start > end) return false;
+  const paddedYear = String(Math.trunc(year)).padStart(4, '0');
+  const yearStart = `${paddedYear}-01`;
+  const yearEnd = `${paddedYear}-12`;
   return start <= yearEnd && end >= yearStart;
 }
 
@@ -303,6 +306,9 @@ export function computeWealthSnapshot(
         accSnapByAccount.set(snap.account_id, snap);
       }
     } else {
+      if (activeAtYearMonth !== undefined && snap.year_month > activeAtYearMonth) {
+        continue;
+      }
       const prev = accSnapByAccount.get(snap.account_id);
       if (!prev || snap.year_month > prev.year_month) {
         accSnapByAccount.set(snap.account_id, snap);
@@ -319,6 +325,9 @@ export function computeWealthSnapshot(
         holdSnapByHolding.set(snap.holding_id, snap);
       }
     } else {
+      if (activeAtYearMonth !== undefined && snap.year_month > activeAtYearMonth) {
+        continue;
+      }
       const prev = holdSnapByHolding.get(snap.holding_id);
       if (!prev || snap.year_month > prev.year_month) {
         holdSnapByHolding.set(snap.holding_id, snap);
@@ -372,7 +381,7 @@ export function computeWealthSnapshot(
       const fallback = meta.manualUnitPrice ?? meta.legacyLastUnitPrice ?? 0;
       if (Number.isFinite(fallback) && fallback > 0) {
         unitPrice = fallback;
-        usedMetadataPriceFallback = true;
+        usedMetadataPriceFallback = shares > 0;
       }
     }
 
@@ -462,12 +471,23 @@ export function computeCreditUtilization(
   accounts: readonly Account[],
   accountSnapshots: readonly AccountSnapshot[],
   yearMonth?: string,
+  options?: {
+    activeAtYearMonth?: string;
+    includeRetired?: boolean;
+  },
 ): CreditUtilizationSummary {
+  const activeAtYearMonth = options?.activeAtYearMonth;
+  const includeRetired = options?.includeRetired ?? false;
+  const effectiveYm = activeAtYearMonth ?? yearMonth;
+
   const creditCards = accounts.filter(
     (a) =>
       a.deleted_at_ms === null &&
       a.is_archived === 0 &&
-      a.group_type === 'credit_card',
+      a.group_type === 'credit_card' &&
+      (!effectiveYm ||
+        includeRetired ||
+        isEntityActiveInMonth(a.metadata_json, effectiveYm)),
   );
 
   const snapByAccount = new Map<string, AccountSnapshot>();
@@ -479,6 +499,9 @@ export function computeCreditUtilization(
         snapByAccount.set(snap.account_id, snap);
       }
     } else {
+      if (activeAtYearMonth !== undefined && snap.year_month > activeAtYearMonth) {
+        continue;
+      }
       const prev = snapByAccount.get(snap.account_id);
       if (!prev || snap.year_month > prev.year_month) {
         snapByAccount.set(snap.account_id, snap);

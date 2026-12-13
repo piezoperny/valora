@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { TrendingDown, TrendingUp } from 'lucide-react';
 import type { NetWorthTimelinePoint, RunwayProjectionPoint } from '../../domain/analytics';
 import { computeWealthSnapshot } from '../../domain/wealth';
@@ -8,6 +8,7 @@ import type {
   Holding,
   HoldingSnapshot,
 } from '../../types/models';
+import { useSvgChartScrub } from '../charts/useSvgChartScrub';
 import { Card, PillBadge, TabularAmount } from '../ui';
 import type { DashboardPeriod } from './types';
 import { formatPctDelta } from './types';
@@ -61,7 +62,6 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
   const gradId = `balanceTrendGrad-${uid}`;
   const [filter, setFilter] = useState<BalanceTrendFilter>('net_worth');
   const [showProjection, setShowProjection] = useState(false);
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const portfolioGroups = useMemo(() => {
     const groups = new Set<string>();
@@ -72,6 +72,15 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
     }
     return Array.from(groups).sort((a, b) => a.localeCompare(b));
   }, [holdings]);
+
+  useEffect(() => {
+    if (filter.startsWith('portfolio:')) {
+      const targetGroup = filter.replace(/^portfolio:/, '');
+      if (!portfolioGroups.includes(targetGroup)) {
+        setFilter('net_worth');
+      }
+    }
+  }, [filter, portfolioGroups]);
 
   // Filter timeline to selected period window
   const periodTimeline = useMemo(() => {
@@ -168,26 +177,6 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
     [series],
   );
 
-  const latestPoint =
-    historySeries.length > 0 ? historySeries[historySeries.length - 1] : null;
-  const activeIdx =
-    hoveredIdx !== null && series[hoveredIdx]
-      ? hoveredIdx
-      : historySeries.length - 1;
-  const activePoint =
-    activeIdx >= 0 && series[activeIdx] ? series[activeIdx] : latestPoint;
-  const previousPoint =
-    activeIdx > 0 && series[activeIdx - 1] ? series[activeIdx - 1] : null;
-
-  const deltaValue =
-    activePoint && !activePoint.isProjection && previousPoint
-      ? activePoint.value - previousPoint.value
-      : null;
-  const deltaPct =
-    deltaValue !== null && previousPoint && previousPoint.value !== 0
-      ? (deltaValue / Math.abs(previousPoint.value)) * 100
-      : null;
-
   const { linePath, areaPath, projPath, coords, minIdx, maxIdx } = useMemo(() => {
     if (series.length === 0) {
       return {
@@ -257,6 +246,45 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       maxIdx: maxI,
     };
   }, [series]);
+
+  const periodKey =
+    period.mode === 'month'
+      ? `m:${period.yearMonth}`
+      : period.mode === 'year'
+        ? `y:${period.year}`
+        : 'all';
+  const pointXs = useMemo(() => coords.map((c) => c.x), [coords]);
+  const {
+    svgRef,
+    activeIndex: hoveredIdx,
+    setActiveIndex: setHoveredIdx,
+    svgHandlers,
+  } = useSvgChartScrub({
+    pointXs,
+    viewBoxWidth: CHART_WIDTH,
+    viewBoxHeight: CHART_HEIGHT,
+    resetKey: `${periodKey}:${filter}:${showProjection ? '1' : '0'}`,
+  });
+
+  const latestPoint =
+    historySeries.length > 0 ? historySeries[historySeries.length - 1] : null;
+  const activeIdx =
+    hoveredIdx !== null && series[hoveredIdx]
+      ? hoveredIdx
+      : historySeries.length - 1;
+  const activePoint =
+    activeIdx >= 0 && series[activeIdx] ? series[activeIdx] : latestPoint;
+  const previousPoint =
+    activeIdx > 0 && series[activeIdx - 1] ? series[activeIdx - 1] : null;
+
+  const deltaValue =
+    activePoint && !activePoint.isProjection && previousPoint
+      ? activePoint.value - previousPoint.value
+      : null;
+  const deltaPct =
+    deltaValue !== null && previousPoint && previousPoint.value !== 0
+      ? (deltaValue / Math.abs(previousPoint.value)) * 100
+      : null;
 
   const filterLabel =
     filter === 'net_worth'
@@ -388,12 +416,12 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
         </div>
       ) : (
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-          className="w-full h-auto overflow-visible select-none"
+          className="w-full h-auto overflow-visible select-none touch-pan-y cursor-crosshair"
           role="img"
           aria-label={`${filterLabel} balance trend chart`}
-          onMouseLeave={() => setHoveredIdx(null)}
-          onPointerCancel={() => setHoveredIdx(null)}
+          {...svgHandlers}
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">

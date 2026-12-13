@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { NetWorthTimelinePoint } from '../../domain/analytics';
 import { TabularAmount } from '../ui/TabularAmount';
+import { useSvgChartScrub } from './useSvgChartScrub';
 
 export interface StackedWealthPoint {
   yearMonth: string;
@@ -71,7 +72,6 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
   className = '',
 }) => {
   const [range, setRange] = useState<'12M' | '24M' | 'All'>('12M');
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const normalizedSeries: StackedWealthPoint[] = useMemo(() => {
     const base: StackedWealthPoint[] = wealthSeries
@@ -162,6 +162,15 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
 
     return { zeroY, slotW, barW, nwPath, cols };
   }, [normalizedSeries, height]);
+
+  const pointXs = useMemo(() => geometry.cols.map((c) => c.centerX), [geometry.cols]);
+  const { svgRef, activeIndex: hoverIdx, setActiveIndex: setHoverIdx, svgHandlers } =
+    useSvgChartScrub({
+      pointXs,
+      viewBoxWidth: CHART_W,
+      viewBoxHeight: height,
+      resetKey: `${range}:${normalizedSeries.length}`,
+    });
 
   const activePoint =
     hoverIdx !== null && normalizedSeries[hoverIdx]
@@ -280,12 +289,12 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
       )}
 
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${CHART_W} ${height}`}
-        className="w-full h-auto overflow-visible"
+        className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
         role="img"
         aria-label="Stacked net worth composition chart"
-        onMouseLeave={() => setHoverIdx(null)}
-        onPointerCancel={() => setHoverIdx(null)}
+        {...svgHandlers}
       >
         <line
           x1={PAD_X}

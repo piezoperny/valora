@@ -123,16 +123,22 @@ export async function loadGooglePickerApi(): Promise<void> {
       `script[src="${GAPI_SCRIPT_URL}"]`,
     );
     if (existing) {
-      existing.addEventListener('load', onGapiReady, { once: true });
-      existing.addEventListener(
-        'error',
-        () => {
-          pickerLoadPromise = null;
-          reject(new GooglePickerError('Failed to load Google API script'));
-        },
-        { once: true },
-      );
-      return;
+      if (existing.dataset?.valoraLoadFailed === '1') {
+        existing.remove?.();
+      } else {
+        existing.addEventListener('load', onGapiReady, { once: true });
+        existing.addEventListener(
+          'error',
+          () => {
+            if (existing.dataset) existing.dataset.valoraLoadFailed = '1';
+            existing.remove?.();
+            pickerLoadPromise = null;
+            reject(new GooglePickerError('Failed to load Google API script'));
+          },
+          { once: true },
+        );
+        return;
+      }
     }
 
     const script = document.createElement('script');
@@ -141,6 +147,8 @@ export async function loadGooglePickerApi(): Promise<void> {
     script.defer = true;
     script.onload = onGapiReady;
     script.onerror = () => {
+      if (script.dataset) script.dataset.valoraLoadFailed = '1';
+      script.remove?.();
       pickerLoadPromise = null;
       reject(new GooglePickerError('Failed to load Google API script'));
     };

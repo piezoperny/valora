@@ -20,7 +20,7 @@ import type {
   Transaction,
 } from '../types/models';
 import { DEFAULT_FINANCIAL_SETTINGS } from '../types/models';
-import { getMonthlyCashflowMap, normalizeLedger } from './ledger';
+import { getMonthlyCashflowMap, normalizeLedger, type NormalizedLedger } from './ledger';
 import { computeWealthSnapshot } from './wealth';
 
 // ============================================================================
@@ -81,6 +81,7 @@ export type ExpensesBreakdownFilter =
       yearMonth?: string;
       year?: string;
       mode?: 'ALL' | string;
+      ledger?: NormalizedLedger;
     };
 
 export interface SecondaryCategoryBreakdown {
@@ -250,21 +251,30 @@ export function parseAnalyticsSettings(
 ): AnalyticsSettings {
   const s = settings ?? {};
   const parseNum = (val: string | undefined, fallback: number): number => {
-    if (val === undefined || val === '') return fallback;
-    const n = Number(val);
+    if (val === undefined) return fallback;
+    const trimmed = val.trim();
+    if (trimmed === '') return fallback;
+    const n = Number(trimmed);
     return Number.isFinite(n) ? n : fallback;
   };
 
+  const trimmedCurrency = s.currency_symbol?.trim();
   return {
     currencySymbol:
-      s.currency_symbol || DEFAULT_FINANCIAL_SETTINGS.currency_symbol,
-    fireMonthlyTarget: parseNum(
-      s.fire_monthly_target_allowance,
-      Number(DEFAULT_FINANCIAL_SETTINGS.fire_monthly_target_allowance),
+      trimmedCurrency || DEFAULT_FINANCIAL_SETTINGS.currency_symbol,
+    fireMonthlyTarget: Math.max(
+      0,
+      parseNum(
+        s.fire_monthly_target_allowance,
+        Number(DEFAULT_FINANCIAL_SETTINGS.fire_monthly_target_allowance),
+      ),
     ),
-    fireDesiredWr: parseNum(
-      s.fire_desired_wr,
-      Number(DEFAULT_FINANCIAL_SETTINGS.fire_desired_wr),
+    fireDesiredWr: Math.max(
+      0,
+      parseNum(
+        s.fire_desired_wr,
+        Number(DEFAULT_FINANCIAL_SETTINGS.fire_desired_wr),
+      ),
     ),
     runwayBurnWindowMonths: Math.max(
       1,
@@ -283,13 +293,23 @@ export function addMonthsToYearMonth(
   yearMonth: string,
   deltaMonths: number,
 ): string {
-  const [yStr, mStr] = yearMonth.split('-');
+  const parts = yearMonth.split('-');
+  if (parts.length !== 2) return yearMonth;
+  const yStr = parts[0].trim();
+  const mStr = parts[1].trim();
+  if (!yStr || !mStr) return yearMonth;
   const year = Number(yStr);
   const month = Number(mStr);
-  if (!Number.isFinite(year) || !Number.isFinite(month)) {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12 ||
+    !Number.isFinite(deltaMonths)
+  ) {
     return yearMonth;
   }
-  const totalMonths = year * 12 + (month - 1) + deltaMonths;
+  const totalMonths = year * 12 + (month - 1) + Math.trunc(deltaMonths);
   const newYear = Math.floor(totalMonths / 12);
   const newMonth = ((totalMonths % 12) + 12) % 12 + 1;
   return `${String(newYear).padStart(4, '0')}-${String(newMonth).padStart(2, '0')}`;
@@ -298,6 +318,66 @@ export function addMonthsToYearMonth(
 export function getCurrentYearMonth(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Resolves the index in `timeline` for `asOfYearMonth`:
+ * - Exact match if present
+ * - Otherwise the latest point with `yearMonth <= asOfYearMonth`
+ * - Otherwise `-1` (when `timeline` is empty or `asOfYearMonth < timeline[0].yearMonth`).
+ */
+function resolveAsOfIndex(
+  timeline: readonly NetWorthTimelinePoint[],
+  asOfYearMonth?: string,
+): number {
+  if (timeline.length === 0) return -1;
+  if (!asOfYearMonth) return timeline.length - 1;
+  let best = -1;
+  for (let i = 0; i < timeline.length; i++) {
+    const ym = timeline[i].yearMonth;
+    if (ym === asOfYearMonth) return i;
+    if (ym < asOfYearMonth && (best === -1 || ym >= timeline[best].yearMonth)) {
+      best = i;
+    }
+  }
+  return best;
+}
+
+/**
+ * Shared trailing average monthly savings estimator across a timeline window:
+ * averages `savings` across active cashflow months (`income > 0 || expenses > 0 || savings !== 0`),
+ * falling back to average Net Worth `momChange` when no cashflow months exist.
+ */
+function computeTrailingAvgMonthlySavings(
+  windowSlice: readonly NetWorthTimelinePoint[],
+): number {
+  if (windowSlice.length === 0) return 0;
+  const cashflowMonths = windowSlice.filter(
+    (p) => p.income > 0 || p.expenses > 0 || p.savings !== 0,
+  );
+  if (cashflowMonths.length > 0) {
+    return (
+      cashflowMonths.reduce((acc, p) => acc + p.savings, 0) /
+      cashflowMonths.length
+    );
+  }
+  const changes = windowSlice
+    .map((p) => p.momChange)
+    .filter((v): v is number => v !== null);
+  if (changes.length > 0) {
+    return changes.reduce((acc, v) => acc + v, 0) / changes.length;
+  }
+  return 0;
+}
+
+/**
+ * Converts an annual effective real return rate into the equivalent monthly
+ * effective compounding rate `(1 + r)^(1/12) - 1`, clamping `r <= -1` to `-1`.
+ */
+function toEffectiveMonthlyRate(annualRealReturn: number): number {
+  if (!Number.isFinite(annualRealReturn)) return 0;
+  if (annualRealReturn <= -1) return -1;
+  return Math.pow(1 + annualRealReturn, 1 / 12) - 1;
 }
 
 /**
@@ -355,10 +435,45 @@ export function buildNetWorthTimeline(
   transactions: readonly Transaction[],
   wealthInputs?: WealthTimelineInputs,
 ): NetWorthTimelinePoint[] {
-  const activeSnapshots = snapshots
-    .filter((s) => s.deleted_at_ms === null)
-    .slice()
-    .sort((a, b) => a.year_month.localeCompare(b.year_month));
+  // Deduplicate active snapshots by year_month (latest updated_at_ms wins)
+  const snapshotByMonth = new Map<string, MonthlySnapshot>();
+  for (let i = 0; i < snapshots.length; i++) {
+    const s = snapshots[i];
+    if (s.deleted_at_ms !== null) continue;
+    const existing = snapshotByMonth.get(s.year_month);
+    if (!existing || s.updated_at_ms >= existing.updated_at_ms) {
+      snapshotByMonth.set(s.year_month, s);
+    }
+  }
+  const activeSnapshots = Array.from(snapshotByMonth.values()).sort((a, b) =>
+    a.year_month.localeCompare(b.year_month),
+  );
+
+  // Pre-index wealth snapshots by year_month to avoid O(M * S) rescans
+  const accSnapsByMonth = new Map<string, AccountSnapshot[]>();
+  const holdSnapsByMonth = new Map<string, HoldingSnapshot[]>();
+  if (wealthInputs) {
+    for (let i = 0; i < wealthInputs.accountSnapshots.length; i++) {
+      const s = wealthInputs.accountSnapshots[i];
+      if (s.deleted_at_ms !== null) continue;
+      let list = accSnapsByMonth.get(s.year_month);
+      if (!list) {
+        list = [];
+        accSnapsByMonth.set(s.year_month, list);
+      }
+      list.push(s);
+    }
+    for (let i = 0; i < wealthInputs.holdingSnapshots.length; i++) {
+      const s = wealthInputs.holdingSnapshots[i];
+      if (s.deleted_at_ms !== null) continue;
+      let list = holdSnapsByMonth.get(s.year_month);
+      if (!list) {
+        list = [];
+        holdSnapsByMonth.set(s.year_month, list);
+      }
+      list.push(s);
+    }
+  }
 
   const txByMonth = getMonthlyCashflowMap(transactions);
 
@@ -393,8 +508,8 @@ export function buildNetWorthTimeline(
       const w = computeWealthSnapshot({
         accounts: wealthInputs.accounts,
         holdings: wealthInputs.holdings,
-        accountSnapshots: wealthInputs.accountSnapshots,
-        holdingSnapshots: wealthInputs.holdingSnapshots,
+        accountSnapshots: accSnapsByMonth.get(snap.year_month) ?? [],
+        holdingSnapshots: holdSnapsByMonth.get(snap.year_month) ?? [],
         yearMonth: snap.year_month,
         includeArchived: true,
       });
@@ -412,8 +527,9 @@ export function buildNetWorthTimeline(
     const liquidityPct =
       weightDenominator > 0 ? (totalLiquidity / weightDenominator) * 100 : 0;
 
-    // MoM change
-    const prev = i > 0 ? points[i - 1] : null;
+    // Strict calendar MoM change (lookup exact YYYY-MM 1 month prior)
+    const prevMonthYm = addMonthsToYearMonth(snap.year_month, -1);
+    const prev = pointByMonth.get(prevMonthYm) ?? null;
     const momChange = prev !== null ? totalNetWorth - prev.totalNetWorth : null;
     const momChangePct =
       prev !== null && prev.totalNetWorth !== 0 && momChange !== null
@@ -434,14 +550,24 @@ export function buildNetWorthTimeline(
         ? (yoyChange / Math.abs(prevYearPoint.totalNetWorth)) * 100
         : null;
 
-    // 12-month trailing moving average of expenses
+    // 12-month trailing calendar moving average of expenses (requires all 12 calendar months)
     let movingAvg12m: number | null = null;
-    if (i >= 11) {
+    if (points.length >= 11) {
       let sum12 = expenses;
-      for (let k = i - 11; k < i; k++) {
-        sum12 += points[k].expenses;
+      let complete = true;
+      for (let offset = 1; offset <= 11; offset++) {
+        const priorPt = pointByMonth.get(
+          addMonthsToYearMonth(snap.year_month, -offset),
+        );
+        if (!priorPt) {
+          complete = false;
+          break;
+        }
+        sum12 += priorPt.expenses;
       }
-      movingAvg12m = sum12 / 12;
+      if (complete) {
+        movingAvg12m = sum12 / 12;
+      }
     }
 
     const pt: NetWorthTimelinePoint = {
@@ -500,7 +626,8 @@ export function computeRunwayAndProjection(
       : optionsOrWindow;
   const burnWindow = Math.max(1, options?.burnWindowMonths ?? 18);
 
-  if (timeline.length === 0) {
+  const asOfIndex = resolveAsOfIndex(timeline, options?.asOfYearMonth);
+  if (asOfIndex === -1) {
     return {
       asOfYearMonth: null,
       currentNetWorth: 0,
@@ -510,24 +637,6 @@ export function computeRunwayAndProjection(
       runwayMonths: null,
       projection12m: [],
     };
-  }
-
-  let asOfIndex = timeline.length - 1;
-  if (options?.asOfYearMonth) {
-    const idx = timeline.findIndex(
-      (p) => p.yearMonth === options.asOfYearMonth,
-    );
-    if (idx !== -1) {
-      asOfIndex = idx;
-    } else {
-      const fallbackIdx = timeline.reduce(
-        (best, p, i) => (p.yearMonth <= options.asOfYearMonth! ? i : best),
-        -1,
-      );
-      if (fallbackIdx !== -1) {
-        asOfIndex = fallbackIdx;
-      }
-    }
   }
 
   const asOfPoint = timeline[asOfIndex];
@@ -548,7 +657,8 @@ export function computeRunwayAndProjection(
       : 0;
 
   const currentNetWorth = asOfPoint.totalNetWorth;
-  const runwayMonths = avgBurn18m > 0 ? currentNetWorth / avgBurn18m : null;
+  const runwayMonths =
+    avgBurn18m > 0 ? Math.max(0, currentNetWorth / avgBurn18m) : null;
 
   const projection12m: RunwayProjectionPoint[] = [];
   for (let m = 1; m <= 12; m++) {
@@ -573,7 +683,7 @@ export const computeRunwayAndBurn = computeRunwayAndProjection;
 
 /**
  * Projects Net Worth 12 months forward from the latest valid timeline point
- * using trailing average monthly savings and monthly compounding at `annualRealReturn / 12`.
+ * using trailing average monthly savings and effective monthly compounding `(1 + r)^(1/12) - 1`.
  */
 export function computeNetWorthGrowthProjection12m(
   timeline: readonly NetWorthTimelinePoint[],
@@ -583,28 +693,11 @@ export function computeNetWorthGrowthProjection12m(
     trailingMonths?: number;
   },
 ): RunwayProjectionPoint[] {
-  if (timeline.length === 0) return [];
+  const asOfIndex = resolveAsOfIndex(timeline, options?.asOfYearMonth);
+  if (asOfIndex === -1) return [];
 
   const annualRealReturn = options?.annualRealReturn ?? 0.05;
   const trailingMonths = Math.max(1, options?.trailingMonths ?? 12);
-
-  let asOfIndex = timeline.length - 1;
-  if (options?.asOfYearMonth) {
-    const idx = timeline.findIndex(
-      (p) => p.yearMonth === options.asOfYearMonth,
-    );
-    if (idx !== -1) {
-      asOfIndex = idx;
-    } else {
-      const fallbackIdx = timeline.reduce(
-        (best, p, i) => (p.yearMonth <= options.asOfYearMonth! ? i : best),
-        -1,
-      );
-      if (fallbackIdx !== -1) {
-        asOfIndex = fallbackIdx;
-      }
-    }
-  }
 
   const asOfPoint = timeline[asOfIndex];
   const windowSlice = timeline.slice(
@@ -612,25 +705,9 @@ export function computeNetWorthGrowthProjection12m(
     asOfIndex + 1,
   );
 
-  const cashflowMonths = windowSlice.filter(
-    (p) => p.income > 0 || p.expenses > 0,
-  );
-  let avgMonthlySavings = 0;
-  if (cashflowMonths.length > 0) {
-    avgMonthlySavings =
-      cashflowMonths.reduce((acc, p) => acc + p.savings, 0) /
-      cashflowMonths.length;
-  } else {
-    const changes = windowSlice
-      .map((p) => p.momChange)
-      .filter((v): v is number => v !== null);
-    if (changes.length > 0) {
-      avgMonthlySavings =
-        changes.reduce((acc, v) => acc + v, 0) / changes.length;
-    }
-  }
+  const avgMonthlySavings = computeTrailingAvgMonthlySavings(windowSlice);
+  const monthlyRate = toEffectiveMonthlyRate(annualRealReturn);
 
-  const monthlyRate = annualRealReturn / 12;
   let nw = asOfPoint.totalNetWorth;
   const projection12m: RunwayProjectionPoint[] = [];
   for (let m = 1; m <= 12; m++) {
@@ -656,11 +733,14 @@ export function computeNetWorthGrowthProjection12m(
 export function computeExpensesBreakdown(
   transactions: readonly Transaction[],
   periodOrFilter: ExpensesBreakdownFilter = 'ALL',
+  options?: { ledger?: NormalizedLedger },
 ): ExpensesBreakdownResult {
   let rawPeriod = 'ALL';
+  let filterLedger: NormalizedLedger | undefined;
   if (typeof periodOrFilter === 'string') {
     rawPeriod = periodOrFilter;
   } else if (periodOrFilter && typeof periodOrFilter === 'object') {
+    filterLedger = periodOrFilter.ledger;
     if (periodOrFilter.mode?.toUpperCase() === 'ALL') {
       rawPeriod = 'ALL';
     } else if (periodOrFilter.yearMonth) {
@@ -695,7 +775,7 @@ export function computeExpensesBreakdown(
     secondaries: Map<string, SecondaryBucket>;
   }
 
-  const ledger = normalizeLedger(transactions);
+  const ledger = options?.ledger ?? filterLedger ?? normalizeLedger(transactions);
   const primaryMap = new Map<string, PrimaryBucket>();
   let totalExpenses = 0;
   let totalCount = 0;
@@ -788,17 +868,14 @@ export function computeExpensesBreakdown(
 export function buildMonthlyRecapMatrix(
   transactions: readonly Transaction[],
   categories: readonly Category[] = [],
-  options?: { year?: string },
+  options?: { year?: string; ledger?: NormalizedLedger },
 ): MonthlyRecapMatrix {
   const yearFilter = options?.year?.trim();
 
   const categoryKeyToName = new Map<string, string>();
-  const activeCategories = categories
-    .filter((c) => c.deleted_at_ms === null && c.is_archived === 0)
-    .slice()
-    .sort((a, b) => a.sort_order - b.sort_order);
-
-  for (const cat of activeCategories) {
+  for (let i = 0; i < categories.length; i++) {
+    const cat = categories[i];
+    if (cat.deleted_at_ms !== null || cat.is_archived !== 0) continue;
     const name = cat.primary_name.trim();
     if (!name) continue;
     const key = name.toLowerCase();
@@ -814,7 +891,7 @@ export function buildMonthlyRecapMatrix(
     }
   }
 
-  const ledger = normalizeLedger(transactions);
+  const ledger = options?.ledger ?? normalizeLedger(transactions);
   const signedSums = new Map<string, Map<string, number>>();
 
   for (let i = 0; i < ledger.leafEntries.length; i++) {
@@ -900,12 +977,16 @@ export function computeCompoundProjection(input: {
     horizons = [5, 10, 20, 30],
   } = input;
 
-  const monthlyRate = annualRealReturn / 12;
+  const monthlyRate = toEffectiveMonthlyRate(annualRealReturn);
 
   return horizons.map((years) => {
     const months = Math.max(0, Math.round(years * 12));
     let projectedNetWorth: number;
-    if (Math.abs(monthlyRate) < 1e-12) {
+    if (months === 0) {
+      projectedNetWorth = currentNw;
+    } else if (monthlyRate <= -1) {
+      projectedNetWorth = avgMonthlySavings;
+    } else if (Math.abs(monthlyRate) < 1e-12) {
       projectedNetWorth = currentNw + avgMonthlySavings * months;
     } else {
       const compoundFactor = Math.pow(1 + monthlyRate, months);
@@ -940,13 +1021,17 @@ function estimateMonthsToTarget(params: {
   } = params;
   if (targetAmount <= 0) return null;
   if (currentNw >= targetAmount) return 0;
-  const monthlyRate = annualRealReturn / 12;
+  const monthlyRate = toEffectiveMonthlyRate(annualRealReturn);
   const monthlyContribution = avgMonthlySavings;
+  if (monthlyRate <= -1) {
+    return monthlyContribution >= targetAmount ? 1 : null;
+  }
+  const tolerance = 1e-9 * Math.max(1, targetAmount);
   if ((currentNw > 0 && monthlyRate > 0) || monthlyContribution > 0) {
     let nw = currentNw;
     for (let m = 1; m <= 1200; m++) {
       const next = nw * (1 + monthlyRate) + monthlyContribution;
-      if (next >= targetAmount) return m;
+      if (next >= targetAmount - tolerance) return m;
       if (next <= nw && monthlyContribution <= 0) return null;
       nw = next;
     }
@@ -1021,41 +1106,42 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
 
   if (input.timeline && input.timeline.length > 0) {
     const timeline = input.timeline;
-    const endIdx = anchorYearMonth
-      ? timeline.findIndex((p) => p.yearMonth === anchorYearMonth)
-      : timeline.length - 1;
-    const effectiveEndIdx = endIdx >= 0 ? endIdx : timeline.length - 1;
-    anchorYearMonth = timeline[effectiveEndIdx].yearMonth;
-    if (resolvedCurrentNw === undefined) {
-      resolvedCurrentNw = timeline[effectiveEndIdx].totalNetWorth;
-    }
-
-    const windowSlice = timeline.slice(
-      Math.max(0, effectiveEndIdx - trailingMonths + 1),
-      effectiveEndIdx + 1,
+    const effectiveEndIdx = resolveAsOfIndex(
+      timeline,
+      anchorYearMonth ?? undefined,
     );
 
-    if (input.avgMonthlySavings === undefined && windowSlice.length > 0) {
-      avgMonthlySavings =
-        windowSlice.reduce((acc, p) => acc + p.savings, 0) /
-        windowSlice.length;
-    }
+    if (effectiveEndIdx >= 0) {
+      anchorYearMonth = timeline[effectiveEndIdx].yearMonth;
+      if (resolvedCurrentNw === undefined) {
+        resolvedCurrentNw = timeline[effectiveEndIdx].totalNetWorth;
+      }
 
-    const changes = windowSlice
-      .map((p) => p.momChange)
-      .filter((v): v is number => v !== null);
+      const windowSlice = timeline.slice(
+        Math.max(0, effectiveEndIdx - trailingMonths + 1),
+        effectiveEndIdx + 1,
+      );
 
-    if (changes.length > 0) {
-      avgMonthlyNwChange =
-        changes.reduce((acc, v) => acc + v, 0) / changes.length;
-    } else if (windowSlice.length > 0) {
-      avgMonthlyNwChange = avgMonthlySavings;
-    }
+      if (input.avgMonthlySavings === undefined && windowSlice.length > 0) {
+        avgMonthlySavings = computeTrailingAvgMonthlySavings(windowSlice);
+      }
 
-    const target12mYm = addMonthsToYearMonth(anchorYearMonth, -12);
-    const point12m = timeline.find((p) => p.yearMonth === target12mYm);
-    if (point12m) {
-      nw12mAgo = point12m.totalNetWorth;
+      const changes = windowSlice
+        .map((p) => p.momChange)
+        .filter((v): v is number => v !== null);
+
+      if (changes.length > 0) {
+        avgMonthlyNwChange =
+          changes.reduce((acc, v) => acc + v, 0) / changes.length;
+      } else if (windowSlice.length > 0) {
+        avgMonthlyNwChange = avgMonthlySavings;
+      }
+
+      const target12mYm = addMonthsToYearMonth(anchorYearMonth, -12);
+      const point12m = timeline.find((p) => p.yearMonth === target12mYm);
+      if (point12m) {
+        nw12mAgo = point12m.totalNetWorth;
+      }
     }
   }
 
@@ -1063,7 +1149,7 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
   const fiProgressPct = fuNumber > 0 ? (currentNw / fuNumber) * 100 : 0;
   const remainingToFi = Math.max(0, fuNumber - currentNw);
 
-  const baseYm = anchorYearMonth ?? new Date().toISOString().slice(0, 7);
+  const baseYm = anchorYearMonth ?? getCurrentYearMonth();
 
   const regularTier = buildFireTierSummary({
     tier: 'regular',
@@ -1162,22 +1248,17 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     };
   } else {
     const delta12m = currentNw - nw12mAgo;
-    const monthlyRate = annualRealReturn / 12;
+    const monthlyRate = toEffectiveMonthlyRate(annualRealReturn);
     let expectedEndNw = nw12mAgo;
     for (let m = 0; m < 12; m++) {
       expectedEndNw = expectedEndNw * (1 + monthlyRate) + avgMonthlySavings;
     }
     const expectedDelta12m = expectedEndNw - nw12mAgo;
+    const tol = Math.abs(expectedDelta12m) * 0.02;
     let status: OnPaceStatus['status'] = 'on_pace';
-    if (expectedDelta12m > 0) {
-      if (delta12m > expectedDelta12m * 1.02) {
-        status = 'ahead';
-      } else if (delta12m < expectedDelta12m * 0.98) {
-        status = 'behind';
-      }
-    } else if (delta12m > 0) {
+    if (delta12m > expectedDelta12m + tol) {
       status = 'ahead';
-    } else if (delta12m < 0) {
+    } else if (delta12m < expectedDelta12m - tol) {
       status = 'behind';
     }
     onPaceVs12mAgo = {
@@ -1196,7 +1277,8 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
     horizons: [5, 10, 20, 30],
   });
 
-  const yearlyAllowance = currentNw * desiredWr;
+  const nonNegativeNw = Math.max(0, currentNw);
+  const yearlyAllowance = nonNegativeNw * Math.max(0, desiredWr);
   const monthlyAllowance = yearlyAllowance / 12;
   const dailyAllowance = yearlyAllowance / 365;
   const currentSafeAllowance: FireSafeAllowance = {
@@ -1206,7 +1288,8 @@ export function computeFireMetrics(input: FireCalculatorInput): FireMetrics {
   };
 
   const currentWr = currentNw > 0 ? yearlyTarget / currentNw : null;
-  const yearsOfExpenses = yearlyTarget > 0 ? currentNw / yearlyTarget : null;
+  const yearsOfExpenses =
+    yearlyTarget > 0 ? Math.max(0, currentNw / yearlyTarget) : null;
 
   return {
     currentNw,

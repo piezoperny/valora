@@ -91,8 +91,10 @@ export function normalizeLedger(
 ): NormalizedLedger {
   const refundTotalByExpenseId = new Map<string, number>();
   let suppressedSplitParentIds: Set<string> | null = null;
+  let activeSplitParentIds: Set<string> | null = null;
+  let refundCandidates: Transaction[] | null = null;
 
-  // Pass 1: Index refund deposits and suppressed split_parent IDs
+  // Pass 1: Collect split_parent states and candidate refund deposits
   for (let i = 0; i < transactions.length; i++) {
     const tx = transactions[i];
     if (tx.type === 'split_parent') {
@@ -101,21 +103,141 @@ export function normalizeLedger(
           suppressedSplitParentIds = new Set<string>();
         }
         suppressedSplitParentIds.add(tx.id);
+      } else {
+        if (activeSplitParentIds === null) {
+          activeSplitParentIds = new Set<string>();
+        }
+        activeSplitParentIds.add(tx.id);
       }
       continue;
     }
+    if (!Number.isFinite(tx.amount)) continue;
     if (
       tx.refund_of_tx_id !== null &&
       tx.deleted_at_ms === null &&
       tx.exclude_from_stats !== 1 &&
       isDepositLike(tx)
     ) {
-      const refundAmt = Math.abs(tx.amount);
-      if (refundAmt > 0) {
+      if (refundCandidates === null) {
+        refundCandidates = [];
+      }
+      refundCandidates.push(tx);
+    }
+  }
+
+  let orphanedRefundIds: Set<string> | null = null;
+
+  if (refundCandidates !== null) {
+    const refundTargets = new Set<string>();
+    for (let i = 0; i < refundCandidates.length; i++) {
+      const r = refundCandidates[i];
+      if (
+        suppressedSplitParentIds !== null &&
+        r.parent_tx_id !== null &&
+        suppressedSplitParentIds.has(r.parent_tx_id)
+      ) {
+        continue;
+      }
+      refundTargets.add(r.refund_of_tx_id!);
+    }
+
+    const activeExpenseIds = new Set<string>();
+    let splitChildrenByParentId: Map<string, Array<{ id: string; gross: number }>> | null = null;
+
+    if (refundTargets.size > 0) {
+      for (let i = 0; i < transactions.length; i++) {
+        const tx = transactions[i];
+        if (tx.deleted_at_ms !== null) continue;
+        if (tx.type === 'split_parent') continue;
+        if (tx.exclude_from_stats === 1) continue;
+        if (!Number.isFinite(tx.amount)) continue;
+        if (
+          suppressedSplitParentIds !== null &&
+          tx.parent_tx_id !== null &&
+          suppressedSplitParentIds.has(tx.parent_tx_id)
+        ) {
+          continue;
+        }
+        const txType = tx.type;
+        const deposit = txType === 'deposit' || (txType !== 'withdrawal' && tx.amount > 0);
+        const withdrawal = !deposit && (txType === 'withdrawal' || tx.amount < 0);
+        if (!withdrawal) continue;
+
+        if (refundTargets.has(tx.id)) {
+          activeExpenseIds.add(tx.id);
+        }
+        if (
+          activeSplitParentIds !== null &&
+          tx.parent_tx_id !== null &&
+          activeSplitParentIds.has(tx.parent_tx_id) &&
+          refundTargets.has(tx.parent_tx_id)
+        ) {
+          if (splitChildrenByParentId === null) {
+            splitChildrenByParentId = new Map();
+          }
+          let list = splitChildrenByParentId.get(tx.parent_tx_id);
+          if (!list) {
+            list = [];
+            splitChildrenByParentId.set(tx.parent_tx_id, list);
+          }
+          list.push({
+            id: tx.id,
+            gross: tx.amount < 0 ? -tx.amount : tx.amount,
+          });
+        }
+      }
+    }
+
+    for (let i = 0; i < refundCandidates.length; i++) {
+      const r = refundCandidates[i];
+      if (
+        suppressedSplitParentIds !== null &&
+        r.parent_tx_id !== null &&
+        suppressedSplitParentIds.has(r.parent_tx_id)
+      ) {
+        continue;
+      }
+      const refundAmt = Math.abs(r.amount);
+      if (refundAmt <= 0) continue;
+
+      const targetId = r.refund_of_tx_id!;
+      if (activeExpenseIds.has(targetId)) {
         refundTotalByExpenseId.set(
-          tx.refund_of_tx_id,
-          (refundTotalByExpenseId.get(tx.refund_of_tx_id) ?? 0) + refundAmt,
+          targetId,
+          (refundTotalByExpenseId.get(targetId) ?? 0) + refundAmt,
         );
+      } else if (
+        activeSplitParentIds !== null &&
+        activeSplitParentIds.has(targetId)
+      ) {
+        const children = splitChildrenByParentId?.get(targetId);
+        let totalChildGross = 0;
+        if (children) {
+          for (let c = 0; c < children.length; c++) {
+            totalChildGross += children[c].gross;
+          }
+        }
+        if (children && children.length > 0 && totalChildGross > 0) {
+          for (let c = 0; c < children.length; c++) {
+            const child = children[c];
+            const share = refundAmt * (child.gross / totalChildGross);
+            refundTotalByExpenseId.set(
+              child.id,
+              (refundTotalByExpenseId.get(child.id) ?? 0) + share,
+            );
+          }
+        } else {
+          if (orphanedRefundIds === null) {
+            orphanedRefundIds = new Set<string>();
+          }
+          orphanedRefundIds.add(r.id);
+        }
+      } else {
+        // Target expense is soft-deleted, excluded, or missing: do not silently drop cash inflow
+        if (orphanedRefundIds === null) {
+          orphanedRefundIds = new Set<string>();
+        }
+        orphanedRefundIds.add(r.id);
       }
     }
   }
@@ -139,6 +261,7 @@ export function normalizeLedger(
     if (tx.deleted_at_ms !== null) continue;
     if (tx.type === 'split_parent') continue;
     if (tx.exclude_from_stats === 1) continue;
+    if (!Number.isFinite(tx.amount)) continue;
     if (
       suppressedSplitParentIds !== null &&
       tx.parent_tx_id !== null &&
@@ -149,8 +272,13 @@ export function normalizeLedger(
 
     const txType = tx.type;
     const deposit = txType === 'deposit' || (txType !== 'withdrawal' && tx.amount > 0);
-    // Refund deposits reduce the original expense rather than counting as gross income
-    if (tx.refund_of_tx_id !== null && deposit) {
+    // Linked refund deposits reduce the original expense rather than counting as gross income;
+    // orphaned refunds (target deleted/excluded/missing) fall through as unlinked deposits.
+    if (
+      tx.refund_of_tx_id !== null &&
+      deposit &&
+      (orphanedRefundIds === null || !orphanedRefundIds.has(tx.id))
+    ) {
       continue;
     }
 
@@ -284,17 +412,21 @@ export function pairSplitTransactions(
 
 /**
  * Returns all active refund deposit transactions linked to `expenseTxId`.
+ * By default excludes `exclude_from_stats === 1` rows to match `normalizeLedger`.
  */
 export function getRefundsForTransaction(
   transactions: readonly Transaction[],
   expenseTxId: string,
+  includeExcluded = false,
 ): Transaction[] {
   const refunds: Transaction[] = [];
   for (let i = 0; i < transactions.length; i++) {
     const tx = transactions[i];
     if (
       tx.deleted_at_ms === null &&
+      (includeExcluded || tx.exclude_from_stats !== 1) &&
       tx.refund_of_tx_id === expenseTxId &&
+      Number.isFinite(tx.amount) &&
       isDepositLike(tx)
     ) {
       refunds.push(tx);

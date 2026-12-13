@@ -30,6 +30,7 @@ export interface CsvImportCandidate {
   secondaryCategory: string;
   notes: string;
   errors: string[];
+  warnings?: string[];
   isValid: boolean;
   duplicateOf: Transaction | null;
 }
@@ -151,7 +152,8 @@ export function parseCsvRows(
         field += ch;
       }
     } else {
-      if (ch === '"' && field.length === 0 && !fieldStartedQuoted) {
+      if (ch === '"' && field.trim().length === 0 && !fieldStartedQuoted) {
+        field = '';
         inQuotes = true;
         fieldStartedQuoted = true;
       } else if (ch === delimiter) {
@@ -198,22 +200,26 @@ export function parseCsvRows(
 /**
  * Parses numbers in European (`1.234,56`) and US (`1,234.56`) formats,
  * supporting currency symbols, whitespace thousands separators, negative signs,
- * and accounting parentheses `(123.45)`.
+ * Unicode minus/dashes, and accounting parentheses `(123.45)` / `$(123.45)`.
  */
 export function parseCsvNumber(raw: string): number | null {
   let s = raw.trim();
   if (!s) return null;
 
-  let negative = false;
-  if (s.startsWith('(') && s.endsWith(')')) {
-    negative = true;
-    s = s.slice(1, -1).trim();
-  }
+  // Normalize Unicode minus / en-dash / em-dash to ASCII hyphen-minus
+  s = s.replace(/[\u2212\u2013\u2014]/g, '-');
 
-  // Strip currency tokens/symbols and spaces/NBSP
+  // Strip currency tokens/symbols and spaces/NBSP BEFORE checking accounting parentheses
   s = s
     .replace(/(?<![A-Za-z])(?:EUR|USD|GBP|CHF|JPY|CAD|AUD)(?![A-Za-z])/gi, '')
     .replace(/[€$£¥\s\u00A0]/g, '');
+  if (!s) return null;
+
+  let negative = false;
+  if (s.startsWith('(') && s.endsWith(')')) {
+    negative = true;
+    s = s.slice(1, -1);
+  }
   if (!s) return null;
 
   if (s.startsWith('-')) {
@@ -250,13 +256,6 @@ export function parseCsvNumber(raw: string): number | null {
       normalized = parts.join('');
     } else {
       const frac = parts[1] ?? '';
-      // If 3 digits and integer part is 1-3 digits without leading zero, could be thousands,
-      // but in European CSVs `12,34` or `1200,50` is decimal; `1,000` with 3 digits is ambiguous.
-      // Treat 1-2 decimal digits (or >3) as decimal comma; 3 digits after comma as decimal unless 0?
-      // Standard heuristic: if frac.length === 3 && parts[0].length <= 3 && parts[0] !== '0', treat as thousands?
-      // Actually in EU exports like `1.234,56` dots are present; `123,45` has 2 digits.
-      // Only treat `X,XXX` as thousands if frac.length === 3 and parts[0].length >= 1 && parts[0].length <= 3 and no decimals.
-      // Wait: what about `1,234` vs `0,125` (e.g. shares or gas)? If parts[0] === '0', definitely decimal.
       if (frac.length === 3 && parts[0].length >= 1 && parts[0].length <= 3 && parts[0] !== '0') {
         normalized = parts.join('');
       } else {
@@ -301,6 +300,48 @@ function formatIsoDate(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+const DMY_OR_MDY_DATE_RE = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})(?:\s.*)?$/;
+
+/**
+ * Scans all raw date cells in a CSV column to infer unambiguous MDY vs DMY ordering
+ * before parsing ambiguous rows (both components <= 12).
+ */
+export function inferCsvDatePreference(rawDates: readonly string[]): {
+  preference: CsvDatePreference;
+  mixedFormats: boolean;
+} {
+  let dmyCount = 0;
+  let mdyCount = 0;
+
+  for (const raw of rawDates) {
+    const s = raw.trim();
+    if (!s) continue;
+    const match = DMY_OR_MDY_DATE_RE.exec(s);
+    if (!match) continue;
+    const first = Number(match[1]);
+    const second = Number(match[2]);
+    if (first > 12 && second <= 12) {
+      dmyCount++;
+    } else if (second > 12 && first <= 12) {
+      mdyCount++;
+    }
+  }
+
+  if (dmyCount > 0 && mdyCount > 0) {
+    return {
+      preference: mdyCount > dmyCount ? 'MDY' : 'DMY',
+      mixedFormats: true,
+    };
+  }
+  if (mdyCount > 0) {
+    return { preference: 'MDY', mixedFormats: false };
+  }
+  if (dmyCount > 0) {
+    return { preference: 'DMY', mixedFormats: false };
+  }
+  return { preference: 'auto', mixedFormats: false };
+}
+
 /**
  * Parses `YYYY-MM-DD`, `YYYY/MM/DD`, `DD/MM/YYYY`, `MM/DD/YYYY`, `DD-MM-YYYY`,
  * `DD.MM.YYYY`, and ISO timestamps into canonical `YYYY-MM-DD`.
@@ -322,7 +363,7 @@ export function parseCsvDate(
   }
 
   // Slash, dash, or dot separated with 4-digit year at end: A/B/YYYY
-  const dmyOrMdyMatch = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})(?:\s.*)?$/.exec(s);
+  const dmyOrMdyMatch = DMY_OR_MDY_DATE_RE.exec(s);
   if (dmyOrMdyMatch) {
     const first = Number(dmyOrMdyMatch[1]);
     const second = Number(dmyOrMdyMatch[2]);
@@ -376,12 +417,17 @@ export function suggestColumnMapping(headers: readonly string[]): CsvColumnMappi
     return null;
   };
 
-  const dateCol = findCol([/^date$/, /transaction\s*date/, /booking\s*date/, /data/, /fecha/, /date/]);
+  const dateCol = findCol([/^date$/, /transaction\s*date/, /booking\s*date/, /\bdata\b/, /fecha/, /date/]);
   const amountCol = findCol([/^amount$/, /^value$/, /^total$/, /importo/, /importe/, /betrag/, /amount/]);
   const debitCol = findCol([/^debit$/, /outflow/, /withdrawal/, /expense/, /addebito/, /debit/]);
   const creditCol = findCol([/^credit$/, /inflow/, /deposit/, /income/, /accredito/, /credit/]);
   const categoryCol = findCol([/^primary_category$/, /^category$/, /categoria/, /category/]);
-  const subcategoryCol = findCol([/^secondary_category$/, /^subcategory$/, /sub_category/, /sub/]);
+  const subcategoryCol = findCol([
+    /^secondary_category$/,
+    /^subcategory$/,
+    /sub_category/,
+    /\bsub[-_\s]?(cat|category)?\b/,
+  ]);
   const notesCol = findCol([/^notes$/, /^description$/, /^memo$/, /^merchant$/, /^payee$/, /descrizione/, /concept/, /note/]);
 
   const useSplit = amountCol === null && (debitCol !== null || creditCol !== null);
@@ -464,13 +510,26 @@ export function mapCsvRowsToTransactions(
     defaultSubcategory = 'General',
   } = options;
 
+  let effectiveDatePreference: CsvDatePreference = datePreference;
+  let mixedDateFormats = false;
+  if (datePreference === 'auto' && mapping.dateCol !== null) {
+    const inferred = inferCsvDatePreference(rows.map((r) => r[mapping.dateCol!] ?? ''));
+    effectiveDatePreference = inferred.preference;
+    mixedDateFormats = inferred.mixedFormats;
+  }
+
   return rows.map((rawRow, idx) => {
     const errors: string[] = [];
+    const warnings: string[] = [];
 
     const rawDate = mapping.dateCol !== null ? (rawRow[mapping.dateCol] ?? '') : '';
-    const parsedDate = parseCsvDate(rawDate, datePreference);
+    const parsedDate = parseCsvDate(rawDate, effectiveDatePreference);
     if (!parsedDate) {
       errors.push(rawDate ? `Invalid date "${rawDate}"` : 'Missing date');
+    } else if (mixedDateFormats) {
+      warnings.push(
+        'Mixed DMY and MDY date formats detected in CSV; please select an explicit date format.',
+      );
     }
 
     let parsedAmount: number | null = null;
@@ -545,6 +604,7 @@ export function mapCsvRowsToTransactions(
       secondaryCategory,
       notes,
       errors,
+      ...(warnings.length > 0 ? { warnings } : {}),
       isValid,
       duplicateOf,
     };

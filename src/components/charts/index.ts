@@ -48,3 +48,9 @@ export {
   InvestmentProjectionChart,
   type InvestmentProjectionChartProps,
 } from './InvestmentProjectionChart';
+export {
+  useSvgChartScrub,
+  clientToSvgX,
+  type UseSvgChartScrubOptions,
+  type UseSvgChartScrubResult,
+} from './useSvgChartScrub';

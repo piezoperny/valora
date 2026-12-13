@@ -15,9 +15,10 @@ import {
   type AccountSnapshot,
   type Holding,
   type HoldingSnapshot,
+  type HoldingTrade,
   type MonthlySnapshot,
 } from '../types/models';
-import { isAccountLiability } from './wealth';
+import { isAccountLiability, parseHoldingMetadata } from './wealth';
 
 export type DriversGranularity = 'monthly' | 'quarterly' | 'yearly';
 
@@ -33,6 +34,7 @@ export interface DriversComputeInput {
   holdings: readonly Holding[];
   accountSnapshots: readonly AccountSnapshot[];
   holdingSnapshots: readonly HoldingSnapshot[];
+  holdingTrades?: readonly HoldingTrade[];
   portfolioGroup?: string; // optional filter to a single portfolio_group
   granularity?: DriversGranularity; // default 'monthly'
   fromYearMonth?: string;
@@ -94,8 +96,11 @@ function toPeriodKey(yearMonth: string, granularity: DriversGranularity): string
   }
   if (granularity === 'quarterly') {
     const year = yearMonth.slice(0, 4);
-    const month = Number(yearMonth.slice(5, 7));
-    const q = Math.ceil((Number.isFinite(month) && month >= 1 ? month : 1) / 3);
+    const rawMonth = Number(yearMonth.slice(5, 7));
+    const clampedMonth = Number.isFinite(rawMonth)
+      ? Math.min(12, Math.max(1, Math.trunc(rawMonth)))
+      : 1;
+    const q = Math.ceil(clampedMonth / 3);
     return `${year}-Q${q}`;
   }
   return yearMonth;
@@ -114,6 +119,7 @@ export function computeNetWorthDrivers(
     holdings,
     accountSnapshots,
     holdingSnapshots,
+    holdingTrades = [],
     portfolioGroup,
     granularity = 'monthly',
     fromYearMonth,
@@ -122,6 +128,18 @@ export function computeNetWorthDrivers(
   } = input;
 
   const groupFilter = portfolioGroup?.trim() || null;
+
+  // Collect all non-deleted portfolio groups BEFORE applying groupFilter
+  const nonDeletedHoldings = holdings.filter((h) => h.deleted_at_ms === null);
+  const portfolioGroupSet = new Set<string>();
+  for (let i = 0; i < nonDeletedHoldings.length; i++) {
+    portfolioGroupSet.add(
+      nonDeletedHoldings[i].portfolio_group?.trim() || 'Core Portfolio',
+    );
+  }
+  const portfolioGroups = Array.from(portfolioGroupSet).sort((a, b) =>
+    a.localeCompare(b),
+  );
 
   // Collect sorted unique active months from monthlySnapshots
   const allMonthsSet = new Set<string>();
@@ -136,7 +154,7 @@ export function computeNetWorthDrivers(
   const emptyResult: NetWorthDriversResult = {
     granularity,
     portfolioGroupFilter: groupFilter,
-    portfolioGroups: [],
+    portfolioGroups,
     periods: [],
     totalSaved: 0,
     totalGrown: 0,
@@ -158,22 +176,12 @@ export function computeNetWorthDrivers(
   // Active accounts & holdings (include archived? historical snapshots should still count if not deleted,
   // matching deleted_at_ms === null; we exclude deleted rows).
   const activeAccounts = accounts.filter((a) => a.deleted_at_ms === null);
-  const activeHoldings = holdings.filter((h) => {
-    if (h.deleted_at_ms !== null) return false;
-    if (groupFilter !== null) {
-      const pg = h.portfolio_group?.trim() || 'Core Portfolio';
-      return pg === groupFilter;
-    }
-    return true;
-  });
-
-  const portfolioGroupSet = new Set<string>();
-  for (let i = 0; i < activeHoldings.length; i++) {
-    portfolioGroupSet.add(activeHoldings[i].portfolio_group?.trim() || 'Core Portfolio');
-  }
-  const portfolioGroups = Array.from(portfolioGroupSet).sort((a, b) =>
-    a.localeCompare(b),
-  );
+  const activeHoldings =
+    groupFilter === null
+      ? nonDeletedHoldings
+      : nonDeletedHoldings.filter(
+          (h) => (h.portfolio_group?.trim() || 'Core Portfolio') === groupFilter,
+        );
 
   // Index account snapshots: Map<yearMonth, Map<accountId, balance>>
   const accByMonth = new Map<string, Map<string, number>>();
@@ -204,6 +212,21 @@ export function computeNetWorthDrivers(
     m.set(s.holding_id, { shares: s.shares, unitPrice: s.unit_price });
   }
 
+  // Index split trades: Map<yearMonth, Map<holdingId, totalSplitShares>>
+  const splitDeltaByMonth = new Map<string, Map<string, number>>();
+  for (let i = 0; i < holdingTrades.length; i++) {
+    const t = holdingTrades[i];
+    if (t.deleted_at_ms !== null || t.type !== 'split') continue;
+    if (!Number.isFinite(t.shares) || t.shares === 0) continue;
+    const ym = t.date.slice(0, 7);
+    let m = splitDeltaByMonth.get(ym);
+    if (!m) {
+      m = new Map();
+      splitDeltaByMonth.set(ym, m);
+    }
+    m.set(t.holding_id, (m.get(t.holding_id) ?? 0) + t.shares);
+  }
+
   // Filter target months while retaining prior month t_0 as baseline if available
   const targetMonths = allMonths.filter((ym) => {
     if (fromYearMonth && ym < fromYearMonth) return false;
@@ -211,18 +234,55 @@ export function computeNetWorthDrivers(
     return true;
   });
 
-  if (targetMonths.length === 0) return { ...emptyResult, portfolioGroups };
+  if (targetMonths.length === 0) return emptyResult;
 
   const firstTargetIdx = allMonths.indexOf(targetMonths[0]);
   const startIdx = firstTargetIdx > 0 ? firstTargetIdx - 1 : 0;
   const endIdx = allMonths.indexOf(targetMonths[targetMonths.length - 1]);
   const evalMonths = allMonths.slice(startIdx, endIdx + 1);
 
+  // Resolve each holding's effective { shares, unitPrice } ONCE per month so
+  // computeMonthState and the Saved vs Grown decomposition always use identical prices.
+  const resolvedHoldByMonth = new Map<
+    string,
+    Map<string, { shares: number; unitPrice: number }>
+  >();
+  for (let mIdx = 0; mIdx <= endIdx; mIdx++) {
+    resolvedHoldByMonth.set(allMonths[mIdx], new Map());
+  }
+
+  for (let i = 0; i < activeHoldings.length; i++) {
+    const h = activeHoldings[i];
+    const meta = parseHoldingMetadata(h.metadata_json);
+    const metaFallback = meta.manualUnitPrice ?? meta.legacyLastUnitPrice ?? 0;
+    const validMetaFallback =
+      Number.isFinite(metaFallback) && metaFallback > 0 ? metaFallback : 0;
+
+    let carriedPrice = 0;
+    for (let mIdx = 0; mIdx <= endIdx; mIdx++) {
+      const ym = allMonths[mIdx];
+      const rawPos = holdByMonth.get(ym)?.get(h.id);
+      const shares = rawPos ? rawPos.shares : 0;
+
+      let unitPrice: number;
+      if (rawPos && Number.isFinite(rawPos.unitPrice) && rawPos.unitPrice > 0) {
+        unitPrice = rawPos.unitPrice;
+        carriedPrice = unitPrice;
+      } else if (carriedPrice > 0) {
+        unitPrice = carriedPrice;
+      } else {
+        unitPrice = validMetaFallback;
+      }
+
+      resolvedHoldByMonth.get(ym)!.set(h.id, { shares, unitPrice });
+    }
+  }
+
   if (evalMonths.length < 2) {
     // Only 1 month available: compute investment share shift at that single month, no transitions
     const ym = evalMonths[0];
     const accMap = accByMonth.get(ym);
-    const holdMap = holdByMonth.get(ym);
+    const holdMap = resolvedHoldByMonth.get(ym);
     let totalAssets = 0;
     let totalHoldings = 0;
     for (let i = 0; i < activeHoldings.length; i++) {
@@ -264,7 +324,7 @@ export function computeNetWorthDrivers(
 
   const computeMonthState = (ym: string): MonthlyState => {
     const accMap = accByMonth.get(ym);
-    const holdMap = holdByMonth.get(ym);
+    const holdMap = resolvedHoldByMonth.get(ym);
     let totalHoldings = 0;
     for (let i = 0; i < activeHoldings.length; i++) {
       const pos = holdMap?.get(activeHoldings[i].id);
@@ -319,10 +379,11 @@ export function computeNetWorthDrivers(
   for (let idx = 1; idx < states.length; idx++) {
     const prevYm = states[idx - 1].yearMonth;
     const currYm = states[idx].yearMonth;
-    const prevHoldMap = holdByMonth.get(prevYm);
-    const currHoldMap = holdByMonth.get(currYm);
+    const prevHoldMap = resolvedHoldByMonth.get(prevYm);
+    const currHoldMap = resolvedHoldByMonth.get(currYm);
     const prevAccMap = accByMonth.get(prevYm);
     const currAccMap = accByMonth.get(currYm);
+    const currSplits = splitDeltaByMonth.get(currYm);
 
     let grownHoldings = 0;
     let totalContributions = 0;
@@ -333,20 +394,31 @@ export function computeNetWorthDrivers(
       const h = activeHoldings[i];
       const pg = h.portfolio_group?.trim() || 'Core Portfolio';
       const prevPos = prevHoldMap?.get(h.id) ?? { shares: 0, unitPrice: 0 };
-      const rawCurrPos = currHoldMap?.get(h.id);
-      const currShares = rawCurrPos ? rawCurrPos.shares : 0;
-      const effectiveCurrPrice =
-        rawCurrPos && rawCurrPos.unitPrice > 0
-          ? rawCurrPos.unitPrice
-          : prevPos.unitPrice;
+      const currPos = currHoldMap?.get(h.id) ?? { shares: 0, unitPrice: prevPos.unitPrice };
+      const currShares = currPos.shares;
+      const effectiveCurrPrice = currPos.unitPrice;
+
+      let prevShares = prevPos.shares;
+      let prevPrice = prevPos.unitPrice;
+
+      // Adjust previous share count & unit price for stock splits in currYm
+      // while preserving pre-split total value (prevShares * prevPrice).
+      const splitDelta = currSplits?.get(h.id) ?? 0;
+      if (splitDelta !== 0 && prevShares > 0) {
+        const adjustedPrevShares = prevShares + splitDelta;
+        if (adjustedPrevShares > 0) {
+          prevPrice = (prevShares * prevPrice) / adjustedPrevShares;
+          prevShares = adjustedPrevShares;
+        }
+      }
 
       // Grown_{h,t} = shares_{h,t-1} * (price_{h,t} - price_{h,t-1})
-      const holdingGrown = prevPos.shares * (effectiveCurrPrice - prevPos.unitPrice);
+      const holdingGrown = prevShares * (effectiveCurrPrice - prevPrice);
       grownHoldings += holdingGrown;
       grownByPortfolioGroup[pg] = (grownByPortfolioGroup[pg] ?? 0) + holdingGrown;
 
       // Contribution_{h,t} = (shares_{h,t} - shares_{h,t-1}) * price_{h,t}
-      const deltaShares = currShares - prevPos.shares;
+      const deltaShares = currShares - prevShares;
       const contrib = deltaShares * effectiveCurrPrice;
       totalContributions += contrib;
       contributionsByPortfolioGroup[pg] =
@@ -363,7 +435,11 @@ export function computeNetWorthDrivers(
         if (!revaluedAssetGroups.has(a.group_type)) continue;
         const prevBal = prevAccMap?.get(a.id) ?? 0;
         const currBal = currAccMap?.get(a.id) ?? 0;
-        grownRevaluedAssets += currBal - prevBal;
+        // Only classify continuous ownership balance changes as revaluation;
+        // treat 0 -> >0 acquisitions and >0 -> 0 disposals as balance-sheet transfers.
+        if (prevBal > 0 && currBal > 0) {
+          grownRevaluedAssets += currBal - prevBal;
+        }
       }
     }
 

@@ -152,7 +152,7 @@ function triggerDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export const VaultScreen: React.FC<VaultScreenProps> = ({
@@ -395,10 +395,20 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     setBackupFeedback(null);
     setBackupError(null);
     try {
+      const wasDriveLinked = Boolean(syncState.driveFileId);
       await backupManager.restoreFromBackup(tier, fileName);
+      const refreshed = await syncOrchestrator.refreshStateFromDb();
+      const restoredDriveLinked = Boolean(refreshed.driveFileId);
+      if (wasDriveLinked || restoredDriveLinked) {
+        await syncOrchestrator.pauseSyncAfterRestore();
+      }
       await onDataReload();
       await refreshBackupsList();
-      setBackupFeedback(`Restored database from ${fileName}.`);
+      setBackupFeedback(
+        wasDriveLinked || restoredDriveLinked
+          ? `Restored database from ${fileName}. Drive auto-sync is paused until you push, unlink, or resume.`
+          : `Restored database from ${fileName}.`,
+      );
     } catch (err) {
       setBackupError(
         err instanceof Error ? err.message : 'Failed to restore backup.',
@@ -882,10 +892,20 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     setIoError(null);
     setIoBusy(true);
     try {
+      const wasDriveLinked = Boolean(syncState.driveFileId);
       const bytes = new Uint8Array(await file.arrayBuffer());
       await getDbClient().importDatabaseBytes(bytes);
+      const refreshed = await syncOrchestrator.refreshStateFromDb();
+      const importedDriveLinked = Boolean(refreshed.driveFileId);
+      if (wasDriveLinked || importedDriveLinked) {
+        await syncOrchestrator.pauseSyncAfterRestore();
+      }
       await onDataReload();
-      setIoMsg('Loaded valora.db successfully.');
+      setIoMsg(
+        wasDriveLinked || importedDriveLinked
+          ? 'Loaded valora.db successfully. Drive auto-sync is paused until you push, unlink, or resume.'
+          : 'Loaded valora.db successfully.',
+      );
     } catch (err) {
       setIoError(
         err instanceof Error
@@ -1181,8 +1201,8 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               Vault &amp; Settings
             </h1>
             <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-              Storage: {storageBackend ?? 'initializing'} · {transactions.length}{' '}
-              transactions · {categories.length} categories
+              Storage: {storageBackend ?? 'initializing'} · {activeTransactions.length}{' '}
+              transactions · {visibleCategories.length} categories
             </p>
           </div>
         </div>
@@ -1230,7 +1250,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
         {/* Truthful Sync Error & Status Banners */}
         {syncState.error && (
-          <div className="rounded-xl p-3 bg-coral-pastel/15 border border-coral-pastel/30 flex items-start gap-2 text-xs text-coral-pastel">
+          <div className="rounded-xl p-3 bg-coral/15 border border-coral/30 flex items-start gap-2 text-xs text-coral">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span className="break-all">{syncState.error}</span>
           </div>
@@ -1242,14 +1262,14 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         )}
 
         {syncState.conflicts.length > 0 && (
-          <div className="rounded-xl p-3 bg-coral-pastel/15 border border-coral-pastel/30 flex items-center justify-between gap-3">
-            <span className="text-xs font-medium text-coral-pastel">
+          <div className="rounded-xl p-3 bg-coral/15 border border-coral/30 flex items-center justify-between gap-3">
+            <span className="text-xs font-medium text-coral">
               {syncState.conflicts.length} row conflict(s) require resolution.
             </span>
             <button
               type="button"
               onClick={onOpenConflicts}
-              className="rounded-full px-3 py-1 text-xs font-semibold bg-coral-pastel text-white cursor-pointer"
+              className="rounded-full px-3 py-1 text-xs font-semibold bg-coral text-white cursor-pointer"
             >
               Resolve Conflicts
             </button>
@@ -1531,8 +1551,8 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
             {/* Inline Confirmation for Force Pull / Force Push */}
             {confirmForceAction && (
-              <div className="rounded-xl p-3 bg-coral-pastel/15 border border-coral-pastel/30 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-coral-pastel">
+              <div className="rounded-xl p-3 bg-coral/15 border border-coral/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-coral">
                   {confirmForceAction === 'pull'
                     ? 'Overwrite local database with Google Drive version?'
                     : 'Overwrite Google Drive valora.db with local database?'}
@@ -1552,7 +1572,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                         ? handleForcePull()
                         : handleForcePush())
                     }
-                    className="rounded-full px-3 py-1 font-semibold bg-coral-pastel text-white cursor-pointer"
+                    className="rounded-full px-3 py-1 font-semibold bg-coral text-white cursor-pointer"
                   >
                     Confirm {confirmForceAction === 'pull' ? 'Force Pull' : 'Force Push'}
                   </button>
@@ -1726,6 +1746,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
               dbInputRef.current?.click();
             }
           }}
@@ -1824,12 +1845,21 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             className="hidden"
             onChange={async (e) => {
               const file = e.target.files?.[0];
-              if (!file) return;
-              const text = await file.text();
-              setPendingEncryptedText(text);
-              setBackupPassphrase('');
-              setBackupModalMode('import');
               e.target.value = '';
+              if (!file) return;
+              try {
+                setIoError(null);
+                const text = await file.text();
+                setPendingEncryptedText(text);
+                setBackupPassphrase('');
+                setBackupModalMode('import');
+              } catch (err) {
+                setIoError(
+                  err instanceof Error
+                    ? err.message
+                    : 'Failed to read encrypted backup file.',
+                );
+              }
             }}
           />
         </div>
@@ -1837,7 +1867,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         {ioMsg && (
           <p className="text-xs text-[#2C7A56] dark:text-[#7CD9AA]">{ioMsg}</p>
         )}
-        {ioError && <p className="text-xs text-coral-pastel">{ioError}</p>}
+        {ioError && <p className="text-xs text-coral">{ioError}</p>}
       </Card>
 
       {/* =================================================================== */}
@@ -1939,7 +1969,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               <button
                 type="button"
                 onClick={handleDisablePin}
-                className="rounded-full px-3 py-2 text-xs font-medium text-coral-pastel hover:bg-coral-pastel/10 cursor-pointer"
+                className="rounded-full px-3 py-2 text-xs font-medium text-coral hover:bg-coral/10 cursor-pointer"
               >
                 Disable
               </button>
@@ -2038,7 +2068,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           </p>
         )}
         {backupError && (
-          <p className="text-xs text-coral-pastel font-medium">{backupError}</p>
+          <p className="text-xs text-coral font-medium">{backupError}</p>
         )}
 
         <div className="space-y-2 max-h-60 overflow-y-auto pr-1">

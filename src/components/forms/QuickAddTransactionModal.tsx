@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Copy, Delete, Link2, Plus, Split, Trash2, Users } from 'lucide-react';
 import type { CreateCategoryInput } from '../../db/repositories';
 import { evaluateAmountExpression } from '../../domain/amountExpression';
@@ -192,12 +192,23 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       .slice(0, 30);
   }, [transactions, refundSearch, initialTransaction]);
 
-  // Reset form when modal opens or initialTransaction changes
+  const initializedForRef = useRef<string | null>(null);
+  const pendingCreatedCatRef = useRef<{ primary: string; secondary: string } | null>(null);
+
+  // Reset form ONLY when modal opens or switches to a different transaction/mode
   useEffect(() => {
     if (!open) {
+      initializedForRef.current = null;
+      pendingCreatedCatRef.current = null;
       setInitializedFor(null);
       return;
     }
+    if (initializedForRef.current === currentInitKey) {
+      return;
+    }
+    initializedForRef.current = currentInitKey;
+    pendingCreatedCatRef.current = null;
+
     setErrorMsg(null);
     setDateError(false);
     setDateShakeKey(0);
@@ -262,6 +273,25 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   // Ensure valid default primary/secondary when type switches or categories load
   useEffect(() => {
     if (!open || initializedFor !== currentInitKey) return;
+    const pending = pendingCreatedCatRef.current;
+    if (pending) {
+      const arrived = activeCategories.some(
+        (c) =>
+          c.primary_name === pending.primary &&
+          c.secondary_name === pending.secondary,
+      );
+      if (arrived) {
+        pendingCreatedCatRef.current = null;
+      } else if (
+        primaryCategory === pending.primary &&
+        secondaryCategory === pending.secondary
+      ) {
+        // Wait for freshly created category to arrive in props before fallback reset
+        return;
+      } else {
+        pendingCreatedCatRef.current = null;
+      }
+    }
     const initialBaseType: 'withdrawal' | 'deposit' | null = initialTransaction
       ? initialTransaction.type === 'deposit' || initialTransaction.amount > 0
         ? 'deposit'
@@ -312,6 +342,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   ]);
 
   const handlePrimarySelect = (name: string) => {
+    pendingCreatedCatRef.current = null;
     setPrimaryCategory(name);
     const firstSec = activeCategories.find((c) => c.primary_name === name);
     setSecondaryCategory(firstSec?.secondary_name ?? '');
@@ -353,8 +384,11 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         icon_key: iconKey,
         color_hex: colorHex,
       });
-      setPrimaryCategory(created?.primary_name ?? trimmedPrimary);
-      setSecondaryCategory(created?.secondary_name ?? trimmedSub);
+      const nextPrimary = created?.primary_name ?? trimmedPrimary;
+      const nextSecondary = created?.secondary_name ?? trimmedSub;
+      pendingCreatedCatRef.current = { primary: nextPrimary, secondary: nextSecondary };
+      setPrimaryCategory(nextPrimary);
+      setSecondaryCategory(nextSecondary);
       setNewPrimaryName('');
       setNewPrimarySubName('');
       setCreatingPrimary(false);
@@ -401,7 +435,9 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         icon_key: iconKey,
         color_hex: colorHex,
       });
-      setSecondaryCategory(created?.secondary_name ?? trimmedSub);
+      const nextSecondary = created?.secondary_name ?? trimmedSub;
+      pendingCreatedCatRef.current = { primary: primaryCategory, secondary: nextSecondary };
+      setSecondaryCategory(nextSecondary);
       setNewSubName('');
       setCreatingSub(false);
     } catch (err) {
@@ -758,8 +794,8 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
               placeholder="0.00 or 1.7+2"
               value={amountStr}
               onChange={(e) => {
-                const v = e.target.value.replace(/,/g, '.');
-                if (/^[0-9.+\-*/\s]*$/.test(v)) {
+                const v = e.target.value;
+                if (/^[0-9.,+\-*/()\u00D7\u00F7\u2212\u2013\s]*$/.test(v)) {
                   setAmountStr(v);
                 }
               }}
@@ -1158,19 +1194,20 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
                   >
                     <div className="flex items-center gap-2">
                       <select
-                        value={line.categoryId ?? ''}
+                        value={line.categoryId ?? '__unmapped__'}
                         onChange={(e) => {
                           const cat = activeCategories.find(
                             (c) => c.id === e.target.value,
                           );
+                          if (!cat) return;
                           setSplitLines((prev) =>
                             prev.map((item, i) =>
                               i === idx
                                 ? {
                                     ...item,
-                                    categoryId: cat?.id ?? null,
-                                    primary: cat?.primary_name ?? item.primary,
-                                    secondary: cat?.secondary_name ?? item.secondary,
+                                    categoryId: cat.id,
+                                    primary: cat.primary_name,
+                                    secondary: cat.secondary_name,
                                   }
                                 : item,
                             ),
@@ -1178,6 +1215,12 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
                         }}
                         className="flex-1 min-w-0 rounded-lg px-2 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
                       >
+                        {(!line.categoryId ||
+                          !activeCategories.some((c) => c.id === line.categoryId)) && (
+                          <option value={line.categoryId ?? '__unmapped__'}>
+                            {line.primary} · {line.secondary || 'General'} (Archived)
+                          </option>
+                        )}
                         {activeCategories.map((cat) => (
                           <option key={cat.id} value={cat.id}>
                             {cat.primary_name} · {cat.secondary_name || 'General'}

@@ -24,6 +24,7 @@ import type { Category, Transaction } from '../types/models';
 import {
   BottomSheetOrModal,
   Card,
+  DatePickerField,
   PillBadge,
   SegmentedControl,
   TabularAmount,
@@ -223,17 +224,18 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && (catDropdownOpen || viewsDropdownOpen || bulkCatPickerOpen)) {
+        e.stopPropagation();
         setCatDropdownOpen(false);
         setViewsDropdownOpen(false);
         setBulkCatPickerOpen(false);
       }
     };
     document.addEventListener('mousedown', onMouseDown);
-    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', onMouseDown);
-      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [catDropdownOpen, viewsDropdownOpen, bulkCatPickerOpen]);
 
@@ -969,23 +971,36 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           </select>
 
           {/* Custom From - To Date Range */}
-          <div className="inline-flex flex-wrap items-center gap-1.5 max-w-full rounded-full px-3 py-1 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04]">
-            <span className="text-ink-muted-light dark:text-ink-muted-dark">From</span>
-            <input
-              type="date"
-              aria-label="From date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="min-w-0 bg-transparent text-xs tabular-nums focus:outline-none"
-            />
-            <span className="text-ink-muted-light dark:text-ink-muted-dark">To</span>
-            <input
-              type="date"
-              aria-label="To date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="min-w-0 bg-transparent text-xs tabular-nums focus:outline-none"
-            />
+          <div className="inline-flex flex-wrap items-center gap-2 max-w-full text-xs">
+            <div className="w-36">
+              <DatePickerField
+                id="ledger-filter-from-desktop"
+                testId="ledger-filter-from"
+                label=""
+                placeholder="From date"
+                value={dateFrom}
+                onChange={setDateFrom}
+                showQuickPills={false}
+                clearable
+                compact
+                popoverOverlay
+              />
+            </div>
+            <span className="text-ink-muted-light dark:text-ink-muted-dark">to</span>
+            <div className="w-36">
+              <DatePickerField
+                id="ledger-filter-to-desktop"
+                testId="ledger-filter-to"
+                label=""
+                placeholder="To date"
+                value={dateTo}
+                onChange={setDateTo}
+                showQuickPills={false}
+                clearable
+                compact
+                popoverOverlay
+              />
+            </div>
           </div>
 
           {/* Category Multi-Select */}
@@ -1211,29 +1226,29 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           </div>
 
           {/* Custom Date Range */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="space-y-1">
-              <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark block">
-                From date
-              </span>
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="w-full rounded-xl px-3 py-2 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06]"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark block">
-                To date
-              </span>
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="w-full rounded-xl px-3 py-2 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06]"
-              />
-            </label>
+          <div className="space-y-2.5">
+            <DatePickerField
+              id="ledger-filter-from-mobile"
+              testId="ledger-filter-from-mobile"
+              label="From date"
+              placeholder="Any start date"
+              value={dateFrom}
+              onChange={setDateFrom}
+              showQuickPills={false}
+              clearable
+              compact
+            />
+            <DatePickerField
+              id="ledger-filter-to-mobile"
+              testId="ledger-filter-to-mobile"
+              label="To date"
+              placeholder="Any end date"
+              value={dateTo}
+              onChange={setDateTo}
+              showQuickPills={false}
+              clearable
+              compact
+            />
           </div>
 
           {/* Categories */}
@@ -1510,7 +1525,9 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                             aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              onDeleteTransaction(tx.id);
+                              Promise.resolve(onDeleteTransaction(tx.id)).catch((err) => {
+                                console.error('Failed to delete transaction:', err);
+                              });
                             }}
                             className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-coral hover:bg-coral/10 transition-colors cursor-pointer"
                           >
@@ -1676,7 +1693,9 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                             aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              onDeleteTransaction(tx.id);
+                              Promise.resolve(onDeleteTransaction(tx.id)).catch((err) => {
+                                console.error('Failed to delete transaction:', err);
+                              });
                             }}
                             className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-coral hover:bg-coral/10 transition-colors cursor-pointer"
                           >

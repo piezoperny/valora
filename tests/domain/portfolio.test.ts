@@ -679,19 +679,273 @@ describe('Valora v3.1 M1 Portfolio Engine (getHoldingSharesAtMonth & Modified Di
     expect(posStale[0].netInvested).toBe(1000);
     expect(posStale[0].marketValue).toBe(1100);
 
-    // 3) Zero snapshots with manualUnitPrice fallback
-    const hNoSnap = makeHolding('h3', 'EIMI', {
+    // 3) Zero snapshots: latest priced trade beats manualUnitPrice; manualUnitPrice used when no priced snap/trade exists
+    const hNoSnapWithTrade = makeHolding('h3', 'EIMI', {
       metadata_json: JSON.stringify({ manualUnitPrice: 110 }),
     });
     const posNoSnap = computeHoldingPositions({
-      holdings: [hNoSnap],
+      holdings: [hNoSnapWithTrade],
       holdingSnapshots: [],
       holdingTrades: [makeTrade('t4', 'h3', '2026-01-10', 'buy', 10, 100)],
     });
     expect(posNoSnap[0].shares).toBe(10);
-    expect(posNoSnap[0].unitPrice).toBe(110);
-    expect(posNoSnap[0].marketValue).toBe(1100);
+    expect(posNoSnap[0].unitPrice).toBe(100);
+    expect(posNoSnap[0].marketValue).toBe(1000);
     expect(posNoSnap[0].netInvested).toBe(1000);
-    expect(posNoSnap[0].unrealizedGain).toBe(100);
+    expect(posNoSnap[0].unrealizedGain).toBe(0);
+
+    // 4) Unpriced snapshot (unit_price = 0) and no priced trades -> falls back to manualUnitPrice
+    const hUnpricedSnap = makeHolding('h4', 'AGGH', {
+      metadata_json: JSON.stringify({ manualUnitPrice: 110 }),
+    });
+    const posManualFallback = computeHoldingPositions({
+      holdings: [hUnpricedSnap],
+      holdingSnapshots: [makeHoldingSnapshot('h4', '2026-01', 10, 0)],
+      holdingTrades: [],
+    });
+    expect(posManualFallback[0].unitPrice).toBe(110);
+    expect(posManualFallback[0].marketValue).toBe(1100);
+
+    // 5) Latest snapshot has unit_price = 0 -> scans backward to previous priced snapshot
+    const hBackScan = makeHolding('h5', 'IWDA', {
+      metadata_json: JSON.stringify({ manualUnitPrice: 999 }),
+    });
+    const posBackScan = computeHoldingPositions({
+      holdings: [hBackScan],
+      holdingSnapshots: [
+        makeHoldingSnapshot('h5', '2026-01', 10, 95),
+        makeHoldingSnapshot('h5', '2026-02', 10, 0),
+      ],
+      holdingTrades: [],
+    });
+    expect(posBackScan[0].unitPrice).toBe(95);
+  });
+
+  it('handles forward and reverse split trades additively and falls back to prevSnap.unit_price in computeSnapshotAfterTrade', () => {
+    const existingSnapshots: HoldingSnapshot[] = [
+      makeHoldingSnapshot('h1', '2026-01', 10, 100),
+    ];
+
+    // Forward 2:1 split (+10 shares, unit_price = 0) -> 20 shares, falls back to prevSnap.unit_price = 100
+    const afterForwardSplit = computeSnapshotAfterTrade({
+      holdingId: 'h1',
+      yearMonth: '2026-02',
+      existingSnapshots,
+      tradesInMonth: [makeTrade('sp1', 'h1', '2026-02-10', 'split', 10, 0)],
+    });
+    expect(afterForwardSplit.shares).toBe(20);
+    expect(afterForwardSplit.unit_price).toBe(100);
+
+    // Negative reverse split (-6 shares) -> 10 - 6 = 4 shares
+    const afterReverseSplit = computeSnapshotAfterTrade({
+      holdingId: 'h1',
+      yearMonth: '2026-02',
+      existingSnapshots,
+      tradesInMonth: [makeTrade('sp2', 'h1', '2026-02-10', 'split', -6, 0)],
+    });
+    expect(afterReverseSplit.shares).toBe(4);
+    expect(afterReverseSplit.unit_price).toBe(100);
+  });
+
+  it('applies initialAvgCost consistently before and after first trade in computeHoldingPositions and buildPortfolioPerformanceSeries', () => {
+    const h = makeHolding('h1', 'VWCE', {
+      metadata_json: JSON.stringify({ initialAvgCost: 80 }),
+    });
+    const snapshots: HoldingSnapshot[] = [
+      // Pre-trade snapshot: 10 shares @ market price 120, known initialAvgCost = 80 -> basis = 800
+      makeHoldingSnapshot('h1', '2026-01', 10, 120),
+      makeHoldingSnapshot('h1', '2026-02', 15, 130),
+    ];
+    const trades: HoldingTrade[] = [
+      // First trade in 2026-02: buy 5 shares @ 130 (no fees) -> basis = 800 + 650 = 1450
+      makeTrade('t1', 'h1', '2026-02-10', 'buy', 5, 130, 0),
+    ];
+
+    const positions = computeHoldingPositions({
+      holdings: [h],
+      holdingSnapshots: snapshots,
+      holdingTrades: trades,
+    });
+    expect(positions[0].shares).toBe(15);
+    expect(positions[0].netInvested).toBeCloseTo(1450, 6);
+    expect(positions[0].marketValue).toBe(1950);
+    expect(positions[0].unrealizedGain).toBeCloseTo(500, 6);
+
+    const series = buildPortfolioPerformanceSeries({
+      holdings: [h],
+      holdingSnapshots: snapshots,
+      holdingTrades: trades,
+      range: 'ALL',
+    });
+    expect(series).toHaveLength(2);
+    expect(series[0].netInvested).toBeCloseTo(800, 6);
+    expect(series[0].unrealizedGain).toBeCloseTo(400, 6);
+    expect(series[1].netInvested).toBeCloseTo(1450, 6);
+    expect(series[1].unrealizedGain).toBeCloseTo(500, 6);
+  });
+
+  it('prevents manualUnitPrice from leaking into historical months and honors later trade prices in buildPortfolioPerformanceSeries', () => {
+    const h = makeHolding('h1', 'VWCE', {
+      metadata_json: JSON.stringify({ manualUnitPrice: 200 }),
+    });
+    const snapshots: HoldingSnapshot[] = [
+      // No snapshot in 2026-01 (trade-only month), snapshot in 2026-02, no snapshot in 2026-03 (trade-only month)
+      makeHoldingSnapshot('h1', '2026-02', 10, 110),
+    ];
+    const trades: HoldingTrade[] = [
+      makeTrade('t1', 'h1', '2026-01-10', 'buy', 10, 100),
+      makeTrade('t2', 'h1', '2026-03-10', 'buy', 5, 130),
+    ];
+
+    const series = buildPortfolioPerformanceSeries({
+      holdings: [h],
+      holdingSnapshots: snapshots,
+      holdingTrades: trades,
+      range: 'ALL',
+    });
+    expect(series).toHaveLength(3);
+    // 2026-01 uses trade price 100 (NOT manualUnitPrice 200)
+    expect(series[0].marketValue).toBe(1000);
+    // 2026-02 uses snapshot price 110
+    expect(series[1].marketValue).toBe(1100);
+    // 2026-03 uses later trade price 130 (NOT stuck at 110)
+    expect(series[2].marketValue).toBe(15 * 130);
+  });
+
+  it('enforces activeAtYearMonth upper bound and zeroes retired holdings after retiredAfterYm in buildPortfolioPerformanceSeries', () => {
+    const hActive = makeHolding('h1', 'VWCE');
+    const hRetired = makeHolding('h2', 'OLD', {
+      metadata_json: JSON.stringify({ retiredAfterYm: '2026-02' }),
+    });
+    const snapshots: HoldingSnapshot[] = [
+      makeHoldingSnapshot('h1', '2026-01', 10, 100),
+      makeHoldingSnapshot('h1', '2026-02', 10, 100),
+      makeHoldingSnapshot('h1', '2026-03', 10, 100),
+      makeHoldingSnapshot('h1', '2026-04', 10, 500), // future beyond activeAtYearMonth
+      makeHoldingSnapshot('h2', '2026-01', 5, 100),
+      makeHoldingSnapshot('h2', '2026-02', 5, 100),
+      // No exit trade/snapshot for h2 in 2026-03
+    ];
+
+    const series = buildPortfolioPerformanceSeries({
+      holdings: [hActive, hRetired],
+      holdingSnapshots: snapshots,
+      holdingTrades: [],
+      activeAtYearMonth: '2026-03',
+      includeRetired: true,
+      range: 'ALL',
+    });
+
+    // 2026-04 must be excluded by activeAtYearMonth upper bound
+    expect(series.map((p) => p.period)).toEqual(['2026-01', '2026-02', '2026-03']);
+    expect(series[0].marketValue).toBe(1500);
+    expect(series[1].marketValue).toBe(1500);
+    // 2026-03: h2 retired after 2026-02 -> zeroed cleanly without ghosting or -100% crash
+    expect(series[2].marketValue).toBe(1000);
+    expect(series[2].twrPct).toBeCloseTo(0, 6);
+  });
+
+  it('accounts for sell fees and clamps oversold shares in periodNetFlow', () => {
+    const h = makeHolding('h1', 'VWCE');
+    // Sell 10 shares @ 100 with €5 fee -> net outflow is 995 (not 1000), yielding -0.5% return
+    const seriesWithFee = buildPortfolioPerformanceSeries({
+      holdings: [h],
+      holdingSnapshots: [
+        makeHoldingSnapshot('h1', '2026-01', 10, 100),
+        makeHoldingSnapshot('h1', '2026-02', 0, 100),
+      ],
+      holdingTrades: [
+        makeTrade('t1', 'h1', '2026-01-10', 'buy', 10, 100, 0),
+        makeTrade('t2', 'h1', '2026-02-10', 'sell', 10, 100, 5),
+      ],
+      range: 'ALL',
+    });
+    expect(seriesWithFee[1].periodNetFlow).toBe(-995);
+    expect(seriesWithFee[1].twrPct).toBeCloseTo(-0.5, 4);
+
+    // Oversell 20 shares when only 10 are held -> clamped to soldShares = 10 (outflow -1000, not -2000)
+    const seriesOversell = buildPortfolioPerformanceSeries({
+      holdings: [h],
+      holdingSnapshots: [
+        makeHoldingSnapshot('h1', '2026-01', 10, 100),
+        makeHoldingSnapshot('h1', '2026-02', 0, 100),
+      ],
+      holdingTrades: [
+        makeTrade('t1', 'h1', '2026-01-10', 'buy', 10, 100, 0),
+        makeTrade('t2', 'h1', '2026-02-10', 'sell', 20, 100, 0),
+      ],
+      range: 'ALL',
+    });
+    expect(seriesOversell[1].periodNetFlow).toBe(-1000);
+    expect(seriesOversell[1].twrPct).toBeCloseTo(0, 6);
+  });
+
+  it('anchors YTD, 3M, 6M, and 1Y at prior month-end (0% baseline) so January and full calendar returns are captured', () => {
+    const h = makeHolding('h1', 'VWCE');
+    const snapshots: HoldingSnapshot[] = [
+      makeHoldingSnapshot('h1', '2025-12', 10, 100),
+      makeHoldingSnapshot('h1', '2026-01', 10, 110),
+      makeHoldingSnapshot('h1', '2026-02', 10, 110),
+    ];
+    const trades = [makeTrade('t1', 'h1', '2025-12-01', 'buy', 10, 100)];
+
+    const ytd = buildPortfolioPerformanceSeries({
+      holdings: [h],
+      holdingSnapshots: snapshots,
+      holdingTrades: trades,
+      range: 'YTD',
+    });
+    // Includes 2025-12 anchor at 0% so January's +10% return is reflected in YTD
+    expect(ytd.map((p) => p.period)).toEqual(['2025-12', '2026-01', '2026-02']);
+    expect(ytd[0].twrPct).toBe(0);
+    expect(ytd[1].twrPct).toBeCloseTo(10, 6);
+    expect(ytd[2].twrPct).toBeCloseTo(10, 6);
+
+    // 3M over 6 monthly points: latest 2026-06 -> cutoff 2026-03 anchor -> 4 points (3 intervals)
+    const months = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06'];
+    const sixSnaps = months.map((ym, i) =>
+      makeHoldingSnapshot('h1', ym, 10, 100 + i * 10),
+    );
+    const threeM = buildPortfolioPerformanceSeries({
+      holdings: [h],
+      holdingSnapshots: sixSnaps,
+      holdingTrades: [makeTrade('tb', 'h1', '2026-01-01', 'buy', 10, 100)],
+      range: '3M',
+    });
+    expect(threeM.map((p) => p.period)).toEqual(['2026-03', '2026-04', '2026-05', '2026-06']);
+    expect(threeM[0].twrPct).toBe(0);
+    // 2026-03 (120) -> 2026-06 (150) = +25%
+    expect(threeM[threeM.length - 1].twrPct).toBeCloseTo(25, 6);
+  });
+
+  it('keeps computePortfolioBreakdown consistent with <= activeAtYearMonth for both wealth and credit utilization', () => {
+    const activeCard = makeAccount('c1', 'Visa', {
+      group_type: 'credit_card',
+      is_liability: 1,
+      metadata_json: JSON.stringify({ creditLimit: 2000 }),
+    });
+    const retiredCard = makeAccount('c2', 'Old Card', {
+      group_type: 'credit_card',
+      is_liability: 1,
+      metadata_json: JSON.stringify({ creditLimit: 2000, retiredAfterYm: '2026-01' }),
+    });
+    const accSnaps: AccountSnapshot[] = [
+      makeAccountSnapshot('c1', '2026-01', 500),
+      makeAccountSnapshot('c1', '2026-04', 1500), // future beyond activeAtYearMonth
+      makeAccountSnapshot('c2', '2026-01', 600),
+    ];
+
+    // At 2026-02 (no exact 2026-02 snap): both wealth and creditUtilization pick 2026-01 for c1 and exclude retired c2
+    const breakdownFeb = computePortfolioBreakdown({
+      accounts: [activeCard, retiredCard],
+      holdings: [],
+      accountSnapshots: accSnaps,
+      holdingSnapshots: [],
+      activeAtYearMonth: '2026-02',
+    });
+    expect(breakdownFeb.totalLiabilities).toBe(500);
+    expect(breakdownFeb.creditUtilization.totalBalance).toBe(500);
+    expect(breakdownFeb.creditUtilization.cards.map((c) => c.account.id)).toEqual(['c1']);
+    expect(breakdownFeb.creditUtilization.aggregateUtilizationPct).toBeCloseTo(25, 5);
   });
 });

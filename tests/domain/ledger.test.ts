@@ -90,8 +90,14 @@ describe('ledger.ts — Splits, Refund Linking & Exclusions', () => {
     expect(e1Entry.refundedAmount).toBe(130);
     expect(e1Entry.netAmount).toBe(70);
 
+    // Default excludes exclude_from_stats === 1 to match normalizeLedger
     const refundsForE1 = getRefundsForTransaction(txs, 'e1');
-    expect(refundsForE1.map((r) => r.id)).toEqual(['r1', 'r2', 'r_excl']);
+    expect(refundsForE1.map((r) => r.id)).toEqual(['r1', 'r2']);
+    expect(getRefundsForTransaction(txs, 'e1', true).map((r) => r.id)).toEqual([
+      'r1',
+      'r2',
+      'r_excl',
+    ]);
   });
 
   it('excludes exclude_from_stats === 1 rows from cashflow totals', () => {
@@ -137,6 +143,51 @@ describe('ledger.ts — Splits, Refund Linking & Exclusions', () => {
       income: 0,
       expenses: 40,
     });
+  });
+
+  it('guards NaN/Infinity amounts, skips suppressed-parent refunds, allocates split_parent refunds pro-rata, and preserves orphaned refunds as deposits', () => {
+    const txs: Transaction[] = [
+      // Non-finite amounts must be ignored safely
+      makeTx('nan_exp', '2026-07-01', Number.NaN, 'food', 'groceries', { type: 'withdrawal' }),
+      makeTx('inf_inc', '2026-07-01', Number.POSITIVE_INFINITY, 'income', 'salary', { type: 'deposit' }),
+      // Active split_parent (-200) with 2 children (-150, -50) + refund of 40 pointing to split_parent
+      // -> pro-rata refund: -30 on c1 (net 120), -10 on c2 (net 40)
+      makeTx('sp1', '2026-07-02', -200, 'shopping', '', { type: 'split_parent' }),
+      makeTx('sp1_c1', '2026-07-02', -150, 'food', 'groceries', { parent_tx_id: 'sp1' }),
+      makeTx('sp1_c2', '2026-07-02', -50, 'home', 'supplies', { parent_tx_id: 'sp1' }),
+      makeTx('sp1_ref', '2026-07-05', 40, 'shopping', '', { refund_of_tx_id: 'sp1' }),
+      // Active expense (-100) with a refund child inside a suppressed (deleted) split_parent -> refund ignored
+      makeTx('e_active', '2026-07-06', -100, 'food', 'dining'),
+      makeTx('sp_del', '2026-07-07', 50, 'food', '', { type: 'split_parent', deleted_at_ms: 999 }),
+      makeTx('sp_del_ref', '2026-07-07', 50, 'food', 'dining', {
+        parent_tx_id: 'sp_del',
+        refund_of_tx_id: 'e_active',
+      }),
+      // Orphaned refund pointing to soft-deleted expense -> preserved as unlinked deposit (+75 income)
+      makeTx('e_deleted', '2026-07-08', -75, 'travel', 'flights', { deleted_at_ms: 1234 }),
+      makeTx('r_orphan', '2026-07-10', 75, 'travel', 'flights', { refund_of_tx_id: 'e_deleted' }),
+    ];
+
+    const ledger = normalizeLedger(txs);
+    const c1 = ledger.leafEntries.find((e) => e.tx.id === 'sp1_c1')!;
+    const c2 = ledger.leafEntries.find((e) => e.tx.id === 'sp1_c2')!;
+    const eActive = ledger.leafEntries.find((e) => e.tx.id === 'e_active')!;
+    const orphan = ledger.leafEntries.find((e) => e.tx.id === 'r_orphan')!;
+
+    expect(c1.refundedAmount).toBeCloseTo(30, 6);
+    expect(c1.netAmount).toBeCloseTo(120, 6);
+    expect(c2.refundedAmount).toBeCloseTo(10, 6);
+    expect(c2.netAmount).toBeCloseTo(40, 6);
+    // Refund under deleted split_parent did not reduce e_active
+    expect(eActive.refundedAmount).toBe(0);
+    expect(eActive.netAmount).toBe(100);
+    // Orphaned refund falls through as unlinked income
+    expect(orphan.kind).toBe('income');
+    expect(orphan.netAmount).toBe(75);
+
+    const july = ledger.monthlyTotals.get('2026-07')!;
+    expect(july.income).toBeCloseTo(75, 6);
+    expect(july.expenses).toBeCloseTo(120 + 40 + 100, 6);
   });
 
   it('processes 10,000 transactions in < 10ms (performance benchmark)', () => {

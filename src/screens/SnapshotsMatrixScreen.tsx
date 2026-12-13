@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Check,
@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Columns3,
   Copy,
+  EyeOff,
   Pencil,
   Plus,
   Trash2,
@@ -59,6 +60,7 @@ export interface SnapshotsMatrixScreenProps {
   transactions: readonly Transaction[];
   currency?: string;
   privacyMask?: boolean;
+  onDisablePrivacyMask?: () => void;
   onSaveAccountSnapshot: (
     yearMonth: string,
     accountId: string,
@@ -168,6 +170,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   onAddEtf,
   onUpdateAccountMetadata,
   onUpdateHoldingMetadata,
+  onDisablePrivacyMask,
 }) => {
   const defaultCurrencyCode = CURRENCY_CODE_BY_SYMBOL[currency] ?? 'EUR';
   const resolvedHoldingSnapshots =
@@ -226,8 +229,10 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     yearMonth: string;
     accountId: string;
     value: string;
+    initialValue: string;
     hadExisting: boolean;
   } | null>(null);
+  const accCellCommittedRef = useRef(false);
 
   // Desktop modal/popover edit state for Holding cell (shares + price)
   const [editingEtfCell, setEditingEtfCell] = useState<{
@@ -246,6 +251,17 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   const [savingMobile, setSavingMobile] = useState(false);
   const [mobileSavedBanner, setMobileSavedBanner] = useState(false);
   const [desktopCheckInOpen, setDesktopCheckInOpen] = useState(false);
+  const draftDirtyRef = useRef(false);
+  const lastDraftMonthRef = useRef<string | null>(null);
+  const prevDesktopCheckInOpenRef = useRef(false);
+
+  // Close inline/modal editors immediately when privacy mask is enabled
+  useEffect(() => {
+    if (privacyMask) {
+      setEditingAccCell(null);
+      setEditingEtfCell(null);
+    }
+  }, [privacyMask]);
 
   const activeAccounts = useMemo(
     () => accounts.filter((a) => a.deleted_at_ms === null && a.is_archived === 0),
@@ -628,8 +644,20 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
   }, [mobileVisibleHoldings]);
 
-  // Pre-fill mobile drafts when mobileMonth or snapshots change
+  // Pre-fill drafts when mobileMonth changes, desktop check-in opens, or clean snapshots update
   useEffect(() => {
+    const monthChanged = lastDraftMonthRef.current !== mobileMonth;
+    const modalJustOpened = desktopCheckInOpen && !prevDesktopCheckInOpenRef.current;
+    prevDesktopCheckInOpenRef.current = desktopCheckInOpen;
+
+    if (!monthChanged && !modalJustOpened && draftDirtyRef.current) {
+      // Preserve unsaved user edits during background DB reloads / auto-sync
+      return;
+    }
+
+    lastDraftMonthRef.current = mobileMonth;
+    draftDirtyRef.current = false;
+
     const prevYm = addMonthsToYearMonth(mobileMonth, -1);
     const nextAcc: Record<string, string> = {};
     for (const acc of mobileVisibleAccounts) {
@@ -666,6 +694,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
     setMobileSavedBanner(false);
   }, [
     mobileMonth,
+    desktopCheckInOpen,
     mobileVisibleAccounts,
     mobileVisibleHoldings,
     accSnapMap,
@@ -676,6 +705,8 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   ]);
 
   const handlePrefillFromPrevMonth = () => {
+    if (privacyMask) return;
+    draftDirtyRef.current = true;
     const prevYm = addMonthsToYearMonth(mobileMonth, -1);
     const nextAcc: Record<string, string> = {};
     for (const acc of mobileVisibleAccounts) {
@@ -742,6 +773,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   ]);
 
   const handleSaveMobileCheckIn = async (): Promise<boolean> => {
+    if (privacyMask) return false;
     setSavingMobile(true);
     setSaveError(null);
     try {
@@ -778,6 +810,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
           );
         }
       }
+      draftDirtyRef.current = false;
       setMobileSavedBanner(true);
       return true;
     } catch (err) {
@@ -791,8 +824,9 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   };
 
   const commitAccCell = async () => {
-    if (!editingAccCell) return;
-    const { yearMonth, accountId, value, hadExisting } = editingAccCell;
+    if (!editingAccCell || accCellCommittedRef.current) return;
+    accCellCommittedRef.current = true;
+    const { yearMonth, accountId, value, initialValue, hadExisting } = editingAccCell;
     setEditingAccCell(null);
     setSaveError(null);
     const trimmed = value.trim();
@@ -804,9 +838,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         return;
       }
       const val = Number.parseFloat(trimmed.replace(',', '.'));
-      if (Number.isFinite(val)) {
-        await onSaveAccountSnapshot(yearMonth, accountId, val);
+      if (!Number.isFinite(val)) return;
+      if (hadExisting && initialValue !== '' && Number.parseFloat(initialValue) === val) {
+        // No change — avoid unnecessary SQLite write / sync dirtying
+        return;
       }
+      await onSaveAccountSnapshot(yearMonth, accountId, val);
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : 'Failed to save account balance.',
@@ -875,7 +912,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 onClick={() => setRetireTarget({ kind: 'account', account: acc })}
                 title="Lifecycle / Retire"
                 aria-label={`Lifecycle for ${acc.name}`}
-                className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
+                className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-text hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
               >
                 <Archive className="w-3 h-3" />
               </button>
@@ -896,37 +933,47 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
               );
             }
             const isEditing =
+              !privacyMask &&
               editingAccCell?.yearMonth === col.key &&
               editingAccCell?.accountId === acc.id;
+            const openAccEditor = () => {
+              if (privacyMask) return;
+              accCellCommittedRef.current = false;
+              const initVal = snap ? String(snap.balance) : '';
+              setEditingAccCell({
+                yearMonth: col.key,
+                accountId: acc.id,
+                value: initVal,
+                initialValue: initVal,
+                hadExisting: Boolean(snap),
+              });
+            };
             return (
               <td
                 key={col.key}
                 data-testid={`acc-cell-${acc.id}-${col.key}`}
-                tabIndex={isEditing ? undefined : 0}
+                tabIndex={isEditing || privacyMask ? undefined : 0}
                 role={isEditing ? undefined : 'button'}
-                aria-label={`Edit ${acc.name} balance for ${col.key}`}
+                aria-disabled={privacyMask ? 'true' : undefined}
+                aria-label={
+                  privacyMask
+                    ? `Disable privacy mode to edit ${acc.name} balance for ${col.key}`
+                    : `Edit ${acc.name} balance for ${col.key}`
+                }
+                title={privacyMask ? 'Disable privacy mode to edit' : undefined}
                 onClick={() => {
-                  if (!isEditing) {
-                    setEditingAccCell({
-                      yearMonth: col.key,
-                      accountId: acc.id,
-                      value: snap ? String(snap.balance) : '',
-                      hadExisting: Boolean(snap),
-                    });
-                  }
+                  if (!isEditing) openAccEditor();
                 }}
                 onKeyDown={(e) => {
                   if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
-                    setEditingAccCell({
-                      yearMonth: col.key,
-                      accountId: acc.id,
-                      value: snap ? String(snap.balance) : '',
-                      hadExisting: Boolean(snap),
-                    });
+                    openAccEditor();
                   }
                 }}
-                className="group px-1.5 py-1 text-right tabular-nums cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-mint/60 rounded-lg"
+                className={[
+                  'group px-1.5 py-1 text-right tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-mint/60 rounded-lg',
+                  privacyMask ? 'cursor-not-allowed' : 'cursor-pointer',
+                ].join(' ')}
               >
                 {isEditing ? (
                   <input
@@ -941,17 +988,25 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                         value: e.target.value,
                       })
                     }
-                    onBlur={commitAccCell}
+                    onBlur={() => void commitAccCell()}
                     onKeyDown={(e) => {
                       e.stopPropagation();
-                      if (e.key === 'Enter') void commitAccCell();
-                      if (e.key === 'Escape') setEditingAccCell(null);
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void commitAccCell();
+                      }
+                      if (e.key === 'Escape') {
+                        accCellCommittedRef.current = true;
+                        setEditingAccCell(null);
+                      }
                     }}
                     className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
                   />
                 ) : (
                   <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
-                    <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                    {!privacyMask && (
+                      <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                    )}
                     {snap ? (
                       <TabularAmount
                         amount={isLiability ? -Math.abs(snap.balance) : snap.balance}
@@ -1013,7 +1068,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 onClick={() => setRetireTarget({ kind: 'holding', holding: h })}
                 title="Lifecycle / Retire"
                 aria-label={`Lifecycle for ${h.symbol}`}
-                className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
+                className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-text hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
               >
                 <Archive className="w-3 h-3" />
               </button>
@@ -1042,20 +1097,27 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   resolvedHoldingSnapshots,
                 )
               : (snap?.shares ?? 0);
-            const openHoldingEditor = () =>
+            const openHoldingEditor = () => {
+              if (privacyMask) return;
               setEditingEtfCell({
                 yearMonth: col.key,
                 holding: h,
                 shares: formatShareQty(effectiveShares),
                 unitPrice: String(snap?.unit_price ?? 0),
               });
+            };
             return (
               <td
                 key={col.key}
                 data-testid={`holding-cell-${h.id}-${col.key}`}
-                tabIndex={0}
+                tabIndex={privacyMask ? undefined : 0}
                 role="button"
-                aria-label={`Edit ${h.symbol} position for ${col.key}`}
+                aria-disabled={privacyMask ? 'true' : undefined}
+                aria-label={
+                  privacyMask
+                    ? `Disable privacy mode to edit ${h.symbol} position for ${col.key}`
+                    : `Edit ${h.symbol} position for ${col.key}`
+                }
                 onClick={openHoldingEditor}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -1063,11 +1125,16 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     openHoldingEditor();
                   }
                 }}
-                className="group px-1.5 py-1 text-right tabular-nums cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-mint/60 rounded-lg"
+                className={[
+                  'group px-1.5 py-1 text-right tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-mint/60 rounded-lg',
+                  privacyMask ? 'cursor-not-allowed' : 'cursor-pointer',
+                ].join(' ')}
                 title={
-                  isTradeTracked
-                    ? 'Click to edit unit price (shares auto-derived from trades)'
-                    : 'Click to edit shares & price'
+                  privacyMask
+                    ? 'Disable privacy mode to edit'
+                    : isTradeTracked
+                      ? 'Click to edit unit price (shares auto-derived from trades)'
+                      : 'Click to edit shares & price'
                 }
               >
                 <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
@@ -1159,6 +1226,26 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
   return (
     <div className="space-y-4" data-testid="snapshots-screen">
+      {privacyMask && (
+        <div
+          data-testid="snapshots-privacy-lock-banner"
+          className="rounded-2xl px-4 py-2.5 bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <span className="inline-flex items-center gap-2 text-ink-muted-light dark:text-ink-muted-dark">
+            <EyeOff className="w-3.5 h-3.5 text-coral shrink-0" />
+            Privacy mode is on — snapshot editing is locked so balances stay hidden.
+          </span>
+          {onDisablePrivacyMask && (
+            <button
+              type="button"
+              onClick={onDisablePrivacyMask}
+              className="rounded-full px-3 py-1 text-[11px] font-semibold bg-pine text-white hover:bg-pine-deep transition-colors cursor-pointer"
+            >
+              Reveal to edit
+            </button>
+          )}
+        </div>
+      )}
       {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -1915,8 +2002,9 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
           <button
             type="button"
+            disabled={privacyMask}
             onClick={handlePrefillFromPrevMonth}
-            className="mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+            className="mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Copy className="w-3.5 h-3.5" />
             <span>Pre-fill from {addMonthsToYearMonth(mobileMonth, -1)}</span>
@@ -1946,10 +2034,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   key={acc.id}
                   account={acc}
                   currency={currency}
+                  privacyMask={privacyMask}
                   value={mobileAccDraft[acc.id] ?? '0'}
-                  onChange={(val) =>
-                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
-                  }
+                  onChange={(val) => {
+                    draftDirtyRef.current = true;
+                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }));
+                  }}
                   onRetire={() => setRetireTarget({ kind: 'account', account: acc })}
                 />
               ))}
@@ -2016,7 +2106,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                               }
                               title="Lifecycle / Retire"
                               aria-label={`Lifecycle for ${h.symbol}`}
-                              className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
+                              className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-text hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
                             >
                               <Archive className="w-3.5 h-3.5" />
                             </button>
@@ -2033,25 +2123,32 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             <label className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mb-0.5">
                               Shares
                             </label>
-                            <input
-                              type="number"
-                              step="any"
-                              disabled={isTradeTracked}
-                              value={draft.shares}
-                              onChange={(e) => {
-                                if (isTradeTracked) return;
-                                setMobileEtfDraft((prev) => ({
-                                  ...prev,
-                                  [h.id]: { ...draft, shares: e.target.value },
-                                }));
-                              }}
-                              className={[
-                                'w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums border border-black/[0.06] dark:border-white/[0.08]',
-                                isTradeTracked
-                                  ? 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 text-ink-muted-light dark:text-ink-muted-dark cursor-not-allowed opacity-75'
-                                  : 'bg-surface-light dark:bg-surface-dark',
-                              ].join(' ')}
-                            />
+                            {privacyMask ? (
+                              <div className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border border-black/[0.06] dark:border-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark">
+                                ••••
+                              </div>
+                            ) : (
+                              <input
+                                type="number"
+                                step="any"
+                                disabled={isTradeTracked}
+                                value={draft.shares}
+                                onChange={(e) => {
+                                  if (isTradeTracked) return;
+                                  draftDirtyRef.current = true;
+                                  setMobileEtfDraft((prev) => ({
+                                    ...prev,
+                                    [h.id]: { ...draft, shares: e.target.value },
+                                  }));
+                                }}
+                                className={[
+                                  'w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums border border-black/[0.06] dark:border-white/[0.08]',
+                                  isTradeTracked
+                                    ? 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 text-ink-muted-light dark:text-ink-muted-dark cursor-not-allowed opacity-75'
+                                    : 'bg-surface-light dark:bg-surface-dark',
+                                ].join(' ')}
+                              />
+                            )}
                             <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
                               {isTradeTracked
                                 ? 'Auto from Portfolio trades'
@@ -2062,18 +2159,25 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                             <label className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark mb-0.5">
                               Unit Price ({currency})
                             </label>
-                            <input
-                              type="number"
-                              step="any"
-                              value={draft.unitPrice}
-                              onChange={(e) =>
-                                setMobileEtfDraft((prev) => ({
-                                  ...prev,
-                                  [h.id]: { ...draft, unitPrice: e.target.value },
-                                }))
-                              }
-                              className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
-                            />
+                            {privacyMask ? (
+                              <div className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border border-black/[0.06] dark:border-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark">
+                                {currency}••••
+                              </div>
+                            ) : (
+                              <input
+                                type="number"
+                                step="any"
+                                value={draft.unitPrice}
+                                onChange={(e) => {
+                                  draftDirtyRef.current = true;
+                                  setMobileEtfDraft((prev) => ({
+                                    ...prev,
+                                    [h.id]: { ...draft, unitPrice: e.target.value },
+                                  }));
+                                }}
+                                className="w-full rounded-xl px-2.5 py-1.5 text-sm tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
+                              />
+                            )}
                           </div>
                         </div>
                       </div>
@@ -2099,10 +2203,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   key={acc.id}
                   account={acc}
                   currency={currency}
+                  privacyMask={privacyMask}
                   value={mobileAccDraft[acc.id] ?? '0'}
-                  onChange={(val) =>
-                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
-                  }
+                  onChange={(val) => {
+                    draftDirtyRef.current = true;
+                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }));
+                  }}
                   onRetire={() => setRetireTarget({ kind: 'account', account: acc })}
                 />
               ))}
@@ -2125,10 +2231,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   key={acc.id}
                   account={acc}
                   currency={currency}
+                  privacyMask={privacyMask}
                   value={mobileAccDraft[acc.id] ?? '0'}
-                  onChange={(val) =>
-                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }))
-                  }
+                  onChange={(val) => {
+                    draftDirtyRef.current = true;
+                    setMobileAccDraft((prev) => ({ ...prev, [acc.id]: val }));
+                  }}
                   onRetire={() => setRetireTarget({ kind: 'account', account: acc })}
                 />
               ))}
@@ -2146,11 +2254,15 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
 
         <button
           type="button"
-          disabled={savingMobile}
+          disabled={savingMobile || privacyMask}
           onClick={handleSaveMobileCheckIn}
-          className="w-full rounded-2xl py-3 text-sm font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
+          className="w-full rounded-2xl py-3 text-sm font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {savingMobile ? 'Saving…' : `Save ${mobileMonth} Check-In`}
+          {privacyMask
+            ? 'Disable privacy mode to save check-in'
+            : savingMobile
+              ? 'Saving…'
+              : `Save ${mobileMonth} Check-In`}
         </button>
       </div>
 
@@ -2274,8 +2386,9 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             />
             <button
               type="button"
+              disabled={privacyMask}
               onClick={handlePrefillFromPrevMonth}
-              className="rounded-full px-3.5 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-80 cursor-pointer"
+              className="rounded-full px-3.5 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-80 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Copy Previous Month
             </button>
@@ -2293,152 +2406,177 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
             />
           </div>
 
-          {mobileHoldingsByPortfolio.map(([groupName, groupHoldings]) => (
-            <div key={groupName} className="space-y-2">
-              <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
-                {groupName}
-              </span>
-              {groupHoldings.map((h) => {
-                const isTradeTracked = holdingsWithTrades.has(h.id);
-                const draft = mobileEtfDraft[h.id] ?? {
-                  shares: '0',
-                  unitPrice: '0',
-                };
-                return (
-                  <div key={h.id} className="grid grid-cols-3 gap-2 items-center">
-                    <div className="min-w-0">
-                      <span className="block text-xs font-semibold truncate">{h.symbol}</span>
-                      {isTradeTracked && (
-                        <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark truncate">
-                          Auto from Portfolio trades
-                        </span>
-                      )}
+          {privacyMask ? (
+            <div className="rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border border-black/[0.06] dark:border-white/[0.08] p-4 text-center space-y-2.5">
+              <EyeOff className="w-5 h-5 text-coral mx-auto" />
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                Privacy mode is active — balances and holdings are hidden until you reveal them.
+              </p>
+              {onDisablePrivacyMask && (
+                <button
+                  type="button"
+                  onClick={onDisablePrivacyMask}
+                  className="rounded-full px-4 py-1.5 text-xs font-semibold bg-pine text-white hover:bg-pine-deep transition-colors cursor-pointer"
+                >
+                  Reveal to edit
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {mobileHoldingsByPortfolio.map(([groupName, groupHoldings]) => (
+                <div key={groupName} className="space-y-2">
+                  <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
+                    {groupName}
+                  </span>
+                  {groupHoldings.map((h) => {
+                    const isTradeTracked = holdingsWithTrades.has(h.id);
+                    const draft = mobileEtfDraft[h.id] ?? {
+                      shares: '0',
+                      unitPrice: '0',
+                    };
+                    return (
+                      <div key={h.id} className="grid grid-cols-3 gap-2 items-center">
+                        <div className="min-w-0">
+                          <span className="block text-xs font-semibold truncate">{h.symbol}</span>
+                          {isTradeTracked && (
+                            <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark truncate">
+                              Auto from Portfolio trades
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder="Shares"
+                          disabled={isTradeTracked}
+                          title={
+                            isTradeTracked ? 'Auto from Portfolio trades' : 'Shares'
+                          }
+                          value={draft.shares}
+                          onChange={(e) => {
+                            if (isTradeTracked) return;
+                            draftDirtyRef.current = true;
+                            setMobileEtfDraft((prev) => ({
+                              ...prev,
+                              [h.id]: { ...draft, shares: e.target.value },
+                            }));
+                          }}
+                          className={[
+                            'rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]',
+                            isTradeTracked ? 'opacity-70 cursor-not-allowed' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                        />
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder="Price"
+                          value={draft.unitPrice}
+                          onChange={(e) => {
+                            draftDirtyRef.current = true;
+                            setMobileEtfDraft((prev) => ({
+                              ...prev,
+                              [h.id]: { ...draft, unitPrice: e.target.value },
+                            }));
+                          }}
+                          className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+
+              {mobileCashSavingsAccounts.length > 0 && (
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
+                    Cash &amp; Savings
+                  </span>
+                  {mobileCashSavingsAccounts.map((acc) => (
+                    <div key={acc.id} className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium truncate">{acc.name}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={mobileAccDraft[acc.id] ?? ''}
+                        onChange={(e) => {
+                          draftDirtyRef.current = true;
+                          setMobileAccDraft((prev) => ({
+                            ...prev,
+                            [acc.id]: e.target.value,
+                          }));
+                        }}
+                        className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                      />
                     </div>
-                    <input
-                      type="number"
-                      step="any"
-                      placeholder="Shares"
-                      disabled={isTradeTracked}
-                      title={
-                        isTradeTracked ? 'Auto from Portfolio trades' : 'Shares'
-                      }
-                      value={draft.shares}
-                      onChange={(e) => {
-                        if (isTradeTracked) return;
-                        setMobileEtfDraft((prev) => ({
-                          ...prev,
-                          [h.id]: { ...draft, shares: e.target.value },
-                        }));
-                      }}
-                      className={[
-                        'rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]',
-                        isTradeTracked ? 'opacity-70 cursor-not-allowed' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    />
-                    <input
-                      type="number"
-                      step="any"
-                      placeholder="Price"
-                      value={draft.unitPrice}
-                      onChange={(e) =>
-                        setMobileEtfDraft((prev) => ({
-                          ...prev,
-                          [h.id]: { ...draft, unitPrice: e.target.value },
-                        }))
-                      }
-                      className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-
-          {mobileCashSavingsAccounts.length > 0 && (
-            <div className="space-y-2">
-              <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
-                Cash &amp; Savings
-              </span>
-              {mobileCashSavingsAccounts.map((acc) => (
-                <div key={acc.id} className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium truncate">{acc.name}</span>
-                  <input
-                    type="number"
-                    step="any"
-                    value={mobileAccDraft[acc.id] ?? ''}
-                    onChange={(e) =>
-                      setMobileAccDraft((prev) => ({
-                        ...prev,
-                        [acc.id]: e.target.value,
-                      }))
-                    }
-                    className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-                  />
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
+              )}
 
-          {mobileAssetAccounts.length > 0 && (
-            <div className="space-y-2">
-              <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
-                Assets
-              </span>
-              {mobileAssetAccounts.map((acc) => (
-                <div key={acc.id} className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium truncate">{acc.name}</span>
-                  <input
-                    type="number"
-                    step="any"
-                    value={mobileAccDraft[acc.id] ?? ''}
-                    onChange={(e) =>
-                      setMobileAccDraft((prev) => ({
-                        ...prev,
-                        [acc.id]: e.target.value,
-                      }))
-                    }
-                    className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-                  />
+              {mobileAssetAccounts.length > 0 && (
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
+                    Assets
+                  </span>
+                  {mobileAssetAccounts.map((acc) => (
+                    <div key={acc.id} className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium truncate">{acc.name}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={mobileAccDraft[acc.id] ?? ''}
+                        onChange={(e) => {
+                          draftDirtyRef.current = true;
+                          setMobileAccDraft((prev) => ({
+                            ...prev,
+                            [acc.id]: e.target.value,
+                          }));
+                        }}
+                        className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                      />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
+              )}
 
-          {mobileLiabilityAccounts.length > 0 && (
-            <div className="space-y-2">
-              <span className="block text-xs font-semibold text-coral">
-                Liabilities (owed balance)
-              </span>
-              {mobileLiabilityAccounts.map((acc) => (
-                <div key={acc.id} className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium text-coral truncate">{acc.name}</span>
-                  <input
-                    type="number"
-                    step="any"
-                    value={mobileAccDraft[acc.id] ?? ''}
-                    onChange={(e) =>
-                      setMobileAccDraft((prev) => ({
-                        ...prev,
-                        [acc.id]: e.target.value,
-                      }))
-                    }
-                    className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-                  />
+              {mobileLiabilityAccounts.length > 0 && (
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-coral">
+                    Liabilities (owed balance)
+                  </span>
+                  {mobileLiabilityAccounts.map((acc) => (
+                    <div key={acc.id} className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-coral truncate">{acc.name}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={mobileAccDraft[acc.id] ?? ''}
+                        onChange={(e) => {
+                          draftDirtyRef.current = true;
+                          setMobileAccDraft((prev) => ({
+                            ...prev,
+                            [acc.id]: e.target.value,
+                          }));
+                        }}
+                        className="w-32 rounded-xl px-2.5 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+                      />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
 
           <button
             type="button"
-            disabled={savingMobile}
+            disabled={savingMobile || privacyMask}
             onClick={async () => {
               const ok = await handleSaveMobileCheckIn();
               if (ok) setDesktopCheckInOpen(false);
             }}
-            className="w-full rounded-full py-3 text-sm font-semibold bg-sage-mint text-white shadow-sm hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+            className="w-full rounded-full py-3 text-sm font-semibold bg-sage-mint text-white shadow-sm hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {savingMobile ? 'Saving…' : `Save ${mobileMonth} Snapshot`}
           </button>
@@ -2512,9 +2650,16 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
               onClick={async () => {
                 if (!confirmDeleteMonth || !onDeleteMonthlySnapshot) return;
                 setDeletingMonth(true);
+                setSaveError(null);
                 try {
                   await onDeleteMonthlySnapshot(confirmDeleteMonth);
                   setConfirmDeleteMonth(null);
+                } catch (err) {
+                  setSaveError(
+                    err instanceof Error
+                      ? err.message
+                      : 'Failed to delete monthly snapshot.',
+                  );
                 } finally {
                   setDeletingMonth(false);
                 }
@@ -2578,6 +2723,7 @@ const CollapsibleMobileCard: React.FC<CollapsibleMobileCardProps> = ({
 interface MobileAccountInputRowProps {
   account: Account;
   currency: string;
+  privacyMask?: boolean;
   value: string;
   onChange: (val: string) => void;
   onRetire?: () => void;
@@ -2586,6 +2732,7 @@ interface MobileAccountInputRowProps {
 const MobileAccountInputRow: React.FC<MobileAccountInputRowProps> = ({
   account,
   currency,
+  privacyMask = false,
   value,
   onChange,
   onRetire,
@@ -2600,23 +2747,31 @@ const MobileAccountInputRow: React.FC<MobileAccountInputRowProps> = ({
           onClick={onRetire}
           title="Lifecycle / Retire"
           aria-label={`Lifecycle for ${account.name}`}
-          className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-light hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
+          className="p-1 rounded-md text-ink-muted-light/60 dark:text-ink-muted-dark/60 hover:text-pine dark:hover:text-pine-text hover:bg-black/5 dark:hover:bg-white/5 shrink-0 transition-colors cursor-pointer"
         >
           <Archive className="w-3.5 h-3.5" />
         </button>
       )}
     </div>
     <div className="relative w-32 shrink-0">
-      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted-light dark:text-ink-muted-dark">
-        {currency}
-      </span>
-      <input
-        type="number"
-        step="any"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-xl pl-7 pr-2.5 py-1.5 text-right text-sm tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-      />
+      {privacyMask ? (
+        <div className="w-full rounded-xl px-2.5 py-1.5 text-right text-sm tabular-nums bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border border-black/[0.06] dark:border-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark">
+          {currency}••••
+        </div>
+      ) : (
+        <>
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            {currency}
+          </span>
+          <input
+            type="number"
+            step="any"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full rounded-xl pl-7 pr-2.5 py-1.5 text-right text-sm tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
+          />
+        </>
+      )}
     </div>
   </div>
 );

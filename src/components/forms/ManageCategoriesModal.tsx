@@ -526,6 +526,8 @@ export const ManageCategoriesModal: React.FC<ManageCategoriesModalProps> = ({
                               e.preventDefault();
                               void handleCreateSubcategory(group);
                             } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
                               setAddingSubForPrimary(null);
                               setSubError(null);
                             }
