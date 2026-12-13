@@ -796,15 +796,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               );
             })()}
 
-            {(syncState !== 'synced' && syncState !== 'unlinked') || dirtyCount > 0 ? (
-              <SidebarSyncPill
-                state={syncState}
-                dirtyCount={dirtyCount}
-                lastSyncedAtMs={lastSyncedAtMs}
-                compact
-                onClick={handleSyncPillClick}
-              />
-            ) : null}
+            <SidebarSyncPill
+              state={syncState}
+              dirtyCount={dirtyCount}
+              lastSyncedAtMs={lastSyncedAtMs}
+              compact
+              onClick={handleSyncPillClick}
+            />
 
             <button
               type="button"
