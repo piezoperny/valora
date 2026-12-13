@@ -119,6 +119,7 @@ describe('QuickAddTransactionModal', () => {
 
     const input = screen.getByTestId('tx-amount-input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: '1.7+2' } });
+    fireEvent.click(screen.getByTestId('tx-date-today-pill'));
 
     expect(screen.getByTestId('tx-amount-expr-preview').textContent).toContain('3.70');
     fireEvent.click(screen.getByTestId('tx-submit-btn'));
@@ -140,6 +141,7 @@ describe('QuickAddTransactionModal', () => {
 
     const input = screen.getByTestId('tx-amount-input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: '90' } });
+    fireEvent.click(screen.getByTestId('tx-date-today-pill'));
 
     fireEvent.click(screen.getByTestId('tx-split-people-toggle'));
     fireEvent.click(screen.getByRole('button', { name: '3' }));
@@ -152,7 +154,7 @@ describe('QuickAddTransactionModal', () => {
     expect(onSubmit.mock.calls[0][0].notes).toContain('(split 1/3 of €90.00)');
   });
 
-  it('pre-fills duplicate mode with Today date and submits without id', () => {
+  it('starts with no date preselected in duplicate mode and submits without id once a date is picked', () => {
     const onSubmit = vi.fn();
     render(
       <QuickAddTransactionModal
@@ -181,13 +183,78 @@ describe('QuickAddTransactionModal', () => {
     );
 
     expect(screen.getByText('Duplicate Transaction')).toBeTruthy();
-    const dateInput = screen.getByTestId('tx-date-input') as HTMLInputElement;
-    expect(dateInput.value).not.toBe('2026-01-15');
+    const dateBtn = screen.getByTestId('tx-date-input');
+    expect(dateBtn.getAttribute('data-value')).toBe('');
+    expect(dateBtn.textContent).toContain('Select a date');
+
+    // Submitting without a date should block submit, shake, and open calendar
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(dateBtn.getAttribute('data-error')).toBe('true');
+    expect(dateBtn.getAttribute('data-shaking')).toBe('true');
+    expect(screen.getByTestId('tx-date-popover')).toBeTruthy();
+
+    // Selecting Today clears error and allows submitting
+    fireEvent.click(screen.getByTestId('tx-date-today-pill'));
+    expect(dateBtn.getAttribute('data-error')).toBe('false');
+    expect(dateBtn.getAttribute('data-value')).not.toBe('');
 
     fireEvent.click(screen.getByTestId('tx-submit-btn'));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0][0].id).toBeUndefined();
     expect(onSubmit.mock.calls[0][0].amount).toBe(-45.5);
+  });
+
+  it('starts with no date preselected for new transactions, shakes & opens Monday-first calendar on empty submit, and formats selected date', () => {
+    const onSubmit = vi.fn();
+    render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={CATEGORIES}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const dateBtn = screen.getByTestId('tx-date-input');
+    expect(dateBtn.getAttribute('data-value')).toBe('');
+    expect(dateBtn.textContent).toContain('Select a date');
+
+    const amountInput = screen.getByTestId('tx-amount-input') as HTMLInputElement;
+    fireEvent.change(amountInput, { target: { value: '12.50' } });
+
+    // Submit without date -> shakes, highlights coral, shows inline prompt, auto-opens popover
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(dateBtn.getAttribute('data-error')).toBe('true');
+    expect(dateBtn.getAttribute('data-shaking')).toBe('true');
+    expect(screen.getByTestId('tx-date-error').textContent).toContain('Please select a date');
+
+    const popover = screen.getByTestId('tx-date-popover');
+    // Verify Monday-first weekday headers
+    const headers = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+    for (const h of headers) {
+      expect(popover.textContent).toContain(h);
+    }
+
+    // Use month/year jump to pick January, then select day 15
+    fireEvent.click(screen.getByTestId('tx-date-month-year-btn'));
+    expect(screen.getByTestId('tx-date-month-grid')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Jan' }));
+
+    const currentYear = new Date().getFullYear();
+    const targetIso = `${currentYear}-01-15`;
+    fireEvent.click(screen.getByTestId(`tx-date-day-${targetIso}`));
+
+    // Popover closes, error clears, readable date displayed
+    expect(screen.queryByTestId('tx-date-popover')).toBeNull();
+    expect(dateBtn.getAttribute('data-error')).toBe('false');
+    expect(dateBtn.getAttribute('data-value')).toBe(targetIso);
+    expect(dateBtn.textContent).toContain(`15 Jan ${currentYear}`);
+
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].date).toBe(targetIso);
   });
 
   it('preserves archived category_id, primary_category, and secondary_category when editing and submitting', () => {
@@ -235,11 +302,16 @@ describe('QuickAddTransactionModal', () => {
     );
 
     expect(screen.getByText('Edit Transaction')).toBeTruthy();
+    const dateBtn = screen.getByTestId('tx-date-input');
+    expect(dateBtn.getAttribute('data-value')).toBe('2026-01-10');
+    expect(dateBtn.textContent).toContain('10 Jan 2026');
+
     fireEvent.click(screen.getByTestId('tx-submit-btn'));
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
       id: 'tx-arch-1',
+      date: '2026-01-10',
       category_id: 'cat-arch',
       primary_category: 'Legacy',
       secondary_category: 'OldSub',

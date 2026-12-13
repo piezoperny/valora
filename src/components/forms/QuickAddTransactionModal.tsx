@@ -3,7 +3,14 @@ import { ChevronDown, ChevronRight, Copy, Delete, Link2, Plus, Split, Trash2, Us
 import type { CreateCategoryInput } from '../../db/repositories';
 import { evaluateAmountExpression } from '../../domain/amountExpression';
 import type { Category, Transaction, TransactionType } from '../../types/models';
-import { BottomSheetOrModal, FilterChip, PillBadge, SegmentedControl, TabularAmount } from '../ui';
+import {
+  BottomSheetOrModal,
+  DatePickerField,
+  FilterChip,
+  PillBadge,
+  SegmentedControl,
+  TabularAmount,
+} from '../ui';
 import {
   getCategoryColor,
   getCategoryIcon,
@@ -46,23 +53,6 @@ export interface QuickAddTransactionModalProps {
   onDelete?: (id: string) => Promise<void> | void;
   onDuplicate?: (tx: Transaction) => void;
   onCreateCategory?: (input: CreateCategoryInput) => Promise<Category | void>;
-}
-
-function getTodayIso(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function getYesterdayIso(): string {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 const NUMPAD_KEYS = [
@@ -109,7 +99,10 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
 
   const [txType, setTxType] = useState<'withdrawal' | 'deposit'>('withdrawal');
   const [amountStr, setAmountStr] = useState<string>('');
-  const [date, setDate] = useState<string>(getTodayIso());
+  const [date, setDate] = useState<string>('');
+  const [dateError, setDateError] = useState<boolean>(false);
+  const [dateShakeKey, setDateShakeKey] = useState<number>(0);
+  const [datePickerOpen, setDatePickerOpen] = useState<boolean>(false);
   const [primaryCategory, setPrimaryCategory] = useState<string>('');
   const [secondaryCategory, setSecondaryCategory] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
@@ -206,6 +199,9 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       return;
     }
     setErrorMsg(null);
+    setDateError(false);
+    setDateShakeKey(0);
+    setDatePickerOpen(false);
     setCreatingPrimary(false);
     setNewPrimaryName('');
     setNewPrimarySubName('');
@@ -223,7 +219,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           : 'withdrawal';
       setTxType(inferredBaseType);
       setAmountStr(String(Math.abs(initialTransaction.amount)));
-      setDate(isDuplicating ? getTodayIso() : initialTransaction.date);
+      setDate(isDuplicating ? '' : initialTransaction.date);
       setPrimaryCategory(initialTransaction.primary_category);
       setSecondaryCategory(initialTransaction.secondary_category);
       setNotes(initialTransaction.notes);
@@ -250,7 +246,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     } else {
       setTxType('withdrawal');
       setAmountStr('');
-      setDate(getTodayIso());
+      setDate('');
       setPrimaryCategory('');
       setSecondaryCategory('');
       setNotes('');
@@ -512,7 +508,9 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       return;
     }
     if (!date) {
-      setErrorMsg('Please select a date.');
+      setDateError(true);
+      setDateShakeKey((k) => k + 1);
+      setDatePickerOpen(true);
       return;
     }
 
@@ -869,48 +867,25 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           )}
         </div>
 
-        {/* Quick Date Pills + Picker */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
-              Date
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setDate(getTodayIso())}
-                className={[
-                  'px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer',
-                  date === getTodayIso()
-                    ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
-                    : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark',
-                ].join(' ')}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => setDate(getYesterdayIso())}
-                className={[
-                  'px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer',
-                  date === getYesterdayIso()
-                    ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
-                    : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark',
-                ].join(' ')}
-              >
-                Yesterday
-              </button>
-            </div>
-          </div>
-          <input
-            id="tx-date-input"
-            data-testid="tx-date-input"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="w-full rounded-2xl px-3.5 py-2.5 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-          />
-        </div>
+        {/* Custom Date Selector + Calendar Popover */}
+        <DatePickerField
+          id="tx-date-input"
+          testId="tx-date-input"
+          label="Date"
+          placeholder="Select a date"
+          value={date}
+          onChange={(nextDate) => {
+            setDate(nextDate);
+            if (nextDate) {
+              setDateError(false);
+            }
+          }}
+          open={datePickerOpen}
+          onOpenChange={setDatePickerOpen}
+          error={dateError}
+          errorMessage="Please select a date"
+          shakeKey={dateShakeKey}
+        />
 
         {/* Colorful M3 Expressive Category Icon Grid */}
         <div className="space-y-2.5">

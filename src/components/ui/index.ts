@@ -26,3 +26,7 @@ export {
   type ValoraLogoProps,
   type ValoraWordmarkProps,
 } from './ValoraLogo';
+export {
+  DatePickerField,
+  type DatePickerFieldProps,
+} from './DatePickerField';
