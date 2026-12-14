@@ -367,10 +367,10 @@ def run_desktop_suite(browser) -> None:
         assert return_svg.locator("defs clipPath").count() >= 2, "Expected >= 2 SVG <clipPath> elements for Pine/Coral split"
         print("[PASS] Desktop 5d. Portfolio hybrid SWRD share continuity (10 + 2 = 12) & Return % chart verified")
 
-        # 6. Analytics 8-View Navigation + All-Time Money Flow Income
+        # 6. Analytics 5-View Navigation + All-Time Money Flow Income
         page.locator("[data-testid='nav-insights']").click()
         page.wait_for_selector("[data-testid='insights-screen']", timeout=5000)
-        for view_id in ["drivers", "trends", "cashflow", "net_worth", "pivot", "contributions", "projection", "fire"]:
+        for view_id in ["drivers", "trends", "cashflow", "net_worth", "pivot"]:
             page.locator(f"[data-testid='insights-rail-{view_id}']").click()
             view_testid = "net-worth" if view_id == "net_worth" else view_id
             page.wait_for_selector(f"[data-testid='insights-view-{view_testid}']", timeout=5000)
@@ -383,7 +383,7 @@ def run_desktop_suite(browser) -> None:
         page.wait_for_timeout(200)
         cashflow_text = cashflow_view.inner_text()
         assert "2,500" in cashflow_text, f"Expected €2,500 income in All Time Money Flow, got: {cashflow_text}"
-        print("[PASS] Desktop 6. Analytics 8-view navigation & All-Time Money Flow income verified")
+        print("[PASS] Desktop 6. Analytics 5-view navigation & All-Time Money Flow income verified")
 
         # 7. Vault Manual Price Save, Encrypted Backup (.enc.json) Round-Trip & Recursive Backups
         page.locator("[data-testid='nav-vault']").click()
@@ -508,7 +508,7 @@ def run_mobile_suite(browser) -> None:
         # 5. Mobile Analytics Pills
         page.locator("[data-testid='mobile-nav-insights']").click()
         page.wait_for_selector("[data-testid='insights-screen']", timeout=5000)
-        for view_id in ["drivers", "pivot", "fire"]:
+        for view_id in ["drivers", "trends", "pivot"]:
             page.locator(f"[data-testid='insights-nav-{view_id}']").click()
             page.wait_for_selector(f"[data-testid='insights-view-{view_id}']", timeout=5000)
         print("[PASS] Mobile 5. Mobile Analytics navigation verified")

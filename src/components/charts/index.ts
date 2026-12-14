@@ -28,10 +28,6 @@ export {
   type SpendingPaceChartProps,
 } from './SpendingPaceChart';
 export {
-  FireRingGauge,
-  type FireRingGaugeProps,
-} from './FireRingGauge';
-export {
   Sparkline,
   type SparklineProps,
 } from './Sparkline';
@@ -44,10 +40,6 @@ export {
   type StackedNetWorthChartProps,
   type StackedWealthPoint,
 } from './StackedNetWorthChart';
-export {
-  InvestmentProjectionChart,
-  type InvestmentProjectionChartProps,
-} from './InvestmentProjectionChart';
 export {
   MonthlyExpensesRecapChart,
   computeNiceYTicks,

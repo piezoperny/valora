@@ -13,10 +13,6 @@ export {
   type ExpensesStructureWidgetProps,
 } from './ExpensesStructureWidget';
 export {
-  FireProgressWidget,
-  type FireProgressWidgetProps,
-} from './FireProgressWidget';
-export {
   CategoriesWatchlistWidget,
   type CategoriesWatchlistWidgetProps,
 } from './CategoriesWatchlistWidget';

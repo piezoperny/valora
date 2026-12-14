@@ -207,9 +207,12 @@ describe('InsightsScreen Trends Comparison stacked expenses recap', () => {
       />,
     );
 
-    // Still exactly 8 analytics views (no new tabs created)
+    // Exactly 5 analytics views (Contributions, Investment Projection, and FIRE removed)
     const desktopRailButtons = screen.getAllByTestId(/^insights-rail-/);
-    expect(desktopRailButtons.length).toBe(8);
+    expect(desktopRailButtons.length).toBe(5);
+    expect(screen.queryByTestId('insights-rail-contributions')).toBeNull();
+    expect(screen.queryByTestId('insights-rail-projection')).toBeNull();
+    expect(screen.queryByTestId('insights-rail-fire')).toBeNull();
 
     // Switch to Trends Comparison
     fireEvent.click(screen.getByTestId('insights-rail-trends'));

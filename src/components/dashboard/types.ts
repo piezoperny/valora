@@ -11,7 +11,6 @@ export type DashboardWidgetId =
   | 'latest_transactions'
   | 'cash_flow'
   | 'expenses_structure'
-  | 'fire_progress'
   | 'categories_watchlist'
   | 'spending_pace'
   | 'credit_utilization';
@@ -52,13 +51,6 @@ export const DEFAULT_DASHBOARD_LAYOUT: readonly DashboardWidgetConfig[] = [
     id: 'latest_transactions',
     label: 'Latest transactions',
     description: 'Recent cashflow activity with split & refund badges',
-    visible: true,
-    colSpan: 'half',
-  },
-  {
-    id: 'fire_progress',
-    label: 'FIRE progress',
-    description: 'Lean, Regular & Fat FIRE ring gauge and milestones',
     visible: true,
     colSpan: 'half',
   },

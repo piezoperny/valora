@@ -6,14 +6,15 @@ import { BalanceTrendWidget } from '../../src/components/dashboard/BalanceTrendW
 import { CashFlowWidget } from '../../src/components/dashboard/CashFlowWidget';
 import { CategoriesWatchlistWidget } from '../../src/components/dashboard/CategoriesWatchlistWidget';
 import { CustomizeDashboardDrawer } from '../../src/components/dashboard/CustomizeDashboardDrawer';
-import { DEFAULT_DASHBOARD_LAYOUT } from '../../src/components/dashboard/types';
+import {
+  DEFAULT_DASHBOARD_LAYOUT,
+  parseDashboardLayout,
+} from '../../src/components/dashboard/types';
 import { ExpensesStructureWidget } from '../../src/components/dashboard/ExpensesStructureWidget';
 import { LatestTransactionsWidget } from '../../src/components/dashboard/LatestTransactionsWidget';
 import { CashflowBarChart } from '../../src/components/charts/CashflowBarChart';
 import { CashflowTrendChart } from '../../src/components/charts/CashflowTrendChart';
 import { CategoryDonutChart } from '../../src/components/charts/CategoryDonutChart';
-import { FireRingGauge } from '../../src/components/charts/FireRingGauge';
-import { InvestmentProjectionChart } from '../../src/components/charts/InvestmentProjectionChart';
 import { NetWorthDriversChart } from '../../src/components/charts/NetWorthDriversChart';
 import { NetWorthScrubChart } from '../../src/components/charts/NetWorthScrubChart';
 import { PortfolioColumnsChart } from '../../src/components/charts/PortfolioColumnsChart';
@@ -246,19 +247,16 @@ describe('M2b §2b.1 critical widget & chart fixes', () => {
     expect(screen.getAllByText('€••••').length).toBeGreaterThanOrEqual(2);
   });
 
-  it('FireRingGauge guards non-finite progressPct and hides progress circle when clamped === 0', () => {
-    const { container, rerender } = render(<FireRingGauge progressPct={0} />);
-    expect(container.querySelectorAll('circle').length).toBe(1);
-    expect(screen.getByText('0.0%')).toBeTruthy();
-
-    rerender(<FireRingGauge progressPct={Number.NaN} />);
-    expect(container.querySelectorAll('circle').length).toBe(1);
-    expect(screen.getByText('0.0%')).toBeTruthy();
-    expect(screen.queryByText('NaN%')).toBeNull();
-
-    rerender(<FireRingGauge progressPct={42.5} />);
-    expect(container.querySelectorAll('circle').length).toBe(2);
-    expect(screen.getByText('42.5%')).toBeTruthy();
+  it('parseDashboardLayout ignores legacy fire_progress widget IDs in saved layouts', () => {
+    const legacyJson = JSON.stringify([
+      { id: 'balance_trend', visible: true },
+      { id: 'fire_progress', visible: true },
+      { id: 'cash_flow', visible: false },
+    ]);
+    const parsed = parseDashboardLayout(legacyJson);
+    expect(parsed.some((w) => (w.id as string) === 'fire_progress')).toBe(false);
+    expect(parsed.find((w) => w.id === 'cash_flow')?.visible).toBe(false);
+    expect(parsed.length).toBe(DEFAULT_DASHBOARD_LAYOUT.length);
   });
 
   it('CustomizeDashboardDrawer uses Valora branding, dialog ARIA attributes, and closes on Escape', () => {
@@ -458,31 +456,6 @@ describe('M2b §2b.2 chart visual, mobile touch & edge-case polish', () => {
         name: 'Cumulative saved vs grown net worth chart',
       }).length,
     ).toBe(2);
-  });
-
-  it('InvestmentProjectionChart handles negative starting net worth and sets ARIA img label', () => {
-    const { container } = render(
-      <InvestmentProjectionChart
-        currentNw={-5000}
-        horizons={[
-          {
-            years: 5,
-            months: 60,
-            projectedNetWorth: 15000,
-            totalContributions: 12000,
-            totalGrowth: 8000,
-          },
-        ]}
-      />,
-    );
-
-    expect(
-      screen.getByRole('img', { name: 'Investment compound projection chart' }),
-    ).toBeTruthy();
-    const rects = Array.from(container.querySelectorAll('rect'));
-    for (const r of rects) {
-      expect(Number.isFinite(Number(r.getAttribute('height')))).toBe(true);
-    }
   });
 
   it('StackedNetWorthChart sets ARIA img label and resets hoverIdx on range change', () => {

@@ -8,7 +8,6 @@ import {
 import {
   addMonthsToYearMonth,
   buildNetWorthTimeline,
-  computeFireMetrics,
   computeNetWorthGrowthProjection12m,
   filterEffectiveTimeline,
   formatYearMonthLabel,
@@ -32,7 +31,6 @@ import {
   CreditUtilizationWidget,
   CustomizeDashboardDrawer,
   ExpensesStructureWidget,
-  FireProgressWidget,
   LatestTransactionsWidget,
   parseDashboardLayout,
   serializeDashboardLayout,
@@ -148,24 +146,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     [timeline],
   );
 
-  const latestPoint = timeline.length > 0 ? timeline[timeline.length - 1] : null;
-
-  const fire = useMemo(
-    () =>
-      computeFireMetrics({
-        currentNw: latestPoint?.totalNetWorth ?? 0,
-        monthlyTarget: parsedSettings.fireMonthlyTarget,
-        desiredWr: parsedSettings.fireDesiredWr,
-        timeline,
-      }),
-    [
-      latestPoint?.totalNetWorth,
-      parsedSettings.fireMonthlyTarget,
-      parsedSettings.fireDesiredWr,
-      timeline,
-    ],
-  );
-
   const stepPeriod = (delta: -1 | 1) => {
     setPeriod((prev) => {
       if (prev.mode === 'month') {
@@ -240,15 +220,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             period={period}
             currency={currency}
             privacyMask={privacyMask}
-          />
-        );
-      case 'fire_progress':
-        return (
-          <FireProgressWidget
-            fire={fire}
-            currency={currency}
-            privacyMask={privacyMask}
-            onOpenAnalytics={onNavigate ? () => onNavigate('insights') : undefined}
           />
         );
       case 'categories_watchlist':
