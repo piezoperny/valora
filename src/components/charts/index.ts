@@ -49,6 +49,14 @@ export {
   type InvestmentProjectionChartProps,
 } from './InvestmentProjectionChart';
 export {
+  MonthlyExpensesRecapChart,
+  computeNiceYTicks,
+  type MonthlyExpensesRecapChartProps,
+  type MonthlyExpenseRecapPoint,
+  type MonthlyExpenseSeriesMeta,
+  type ExpenseTrendOverlayMode,
+} from './MonthlyExpensesRecapChart';
+export {
   useSvgChartScrub,
   clientToSvgX,
   type UseSvgChartScrubOptions,

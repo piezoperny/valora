@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  addMonthsToYearMonth,
   buildNetWorthTimeline,
   computeCompoundProjection,
   computeExpensesBreakdown,
@@ -56,8 +57,18 @@ import {
   SegmentedControl,
   TabularAmount,
 } from '../components/ui';
+import {
+  CATEGORY_COLOR_PALETTE,
+  getCategoryColor,
+} from '../components/ui/CategoryIcon';
 import { CashflowBarChart } from '../components/charts/CashflowBarChart';
 import { CategoryDonutChart } from '../components/charts/CategoryDonutChart';
+import {
+  MonthlyExpensesRecapChart,
+  type ExpenseTrendOverlayMode,
+  type MonthlyExpenseRecapPoint,
+  type MonthlyExpenseSeriesMeta,
+} from '../components/charts/MonthlyExpensesRecapChart';
 import { NetWorthDriversChart } from '../components/charts/NetWorthDriversChart';
 import {
   StackedNetWorthChart,
@@ -141,6 +152,44 @@ const GROUP_COLORS = [
 
 function maskText(currency: string): string {
   return `${currency}••••`;
+}
+
+function buildContinuousYearMonths(startYm: string, endYm: string): string[] {
+  if (
+    !/^\d{4}-\d{2}$/.test(startYm) ||
+    !/^\d{4}-\d{2}$/.test(endYm) ||
+    startYm > endYm
+  ) {
+    return [];
+  }
+  const result: string[] = [];
+  let cur = startYm;
+  for (let guard = 0; guard < 600 && cur <= endYm; guard++) {
+    result.push(cur);
+    const next = addMonthsToYearMonth(cur, 1);
+    if (next === cur) break;
+    cur = next;
+  }
+  return result;
+}
+
+function pickSubcategoryColor(
+  index: number,
+  parentColor: string,
+  usedColors: Set<string>,
+): string {
+  if (index === 0) {
+    usedColors.add(parentColor.toUpperCase());
+    return parentColor;
+  }
+  for (const hex of CATEGORY_COLOR_PALETTE) {
+    const upper = hex.toUpperCase();
+    if (!usedColors.has(upper)) {
+      usedColors.add(upper);
+      return hex;
+    }
+  }
+  return CATEGORY_COLOR_PALETTE[index % CATEGORY_COLOR_PALETTE.length];
 }
 
 export const InsightsScreen: React.FC<InsightsScreenProps> = ({
@@ -310,68 +359,270 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   // View 2: Trends Comparison state
   // --------------------------------------------------------------------------
   const [trendsCategory, setTrendsCategory] = useState<string>('ALL');
-  const [trendsMonths, setTrendsMonths] = useState<'6' | '12' | '24'>('12');
+  const [trendsMonths, setTrendsMonths] = useState<'6' | '12' | '24' | 'ALL'>('12');
+  const [trendsHiddenSeries, setTrendsHiddenSeries] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [trendsOverlay, setTrendsOverlay] =
+    useState<ExpenseTrendOverlayMode>('off');
+
+  const handleTrendsCategoryChange = (nextCategory: string) => {
+    setTrendsCategory(nextCategory);
+    setTrendsHiddenSeries(new Set());
+  };
+
+  const handleToggleTrendsSeries = (seriesKey: string) => {
+    setTrendsHiddenSeries((prev) => {
+      const next = new Set(prev);
+      if (next.has(seriesKey)) {
+        next.delete(seriesKey);
+      } else {
+        next.add(seriesKey);
+      }
+      return next;
+    });
+  };
+
+  const primaryCategoryColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of categories) {
+      if (c.deleted_at_ms !== null) continue;
+      const key = c.primary_name.trim().toLowerCase();
+      if (!key) continue;
+      const cleanedHex = c.color_hex?.trim();
+      const hasCustom = Boolean(
+        cleanedHex && cleanedHex.toUpperCase() !== '#9AA5B1',
+      );
+      if (!map.has(key) || hasCustom) {
+        map.set(key, getCategoryColor(c.primary_name, c.color_hex));
+      }
+    }
+    return map;
+  }, [categories]);
 
   const trendsData = useMemo(() => {
     if (activeView !== 'trends') {
       return {
-        points: [],
+        points: [] as MonthlyExpenseRecapPoint[],
+        series: [] as MonthlyExpenseSeriesMeta[],
+        isSubcategoryBreakdown: false,
         currentAmount: 0,
         avg3m: 0,
         avg12m: 0,
         periodDelta: 0,
-        periodDeltaPct: null,
+        periodDeltaPct: null as number | null,
       };
     }
-    const months = availableMonths.slice(-Number(trendsMonths));
-    const monthTotals = months.map((ym) => {
-      let total = 0;
-      for (const entry of ledger.leafEntries) {
-        if (entry.kind !== 'expense') continue;
-        if (entry.yearMonth !== ym) continue;
-        if (
-          trendsCategory !== 'ALL' &&
-          entry.tx.primary_category !== trendsCategory
-        ) {
-          continue;
-        }
-        total += entry.netAmount;
+
+    const validAvailableMonths = availableMonths.filter((m) =>
+      /^\d{4}-\d{2}$/.test(m),
+    );
+    let firstAnyExpenseYm: string | null = null;
+    let lastAnyExpenseYm: string | null = null;
+
+    for (const entry of ledger.leafEntries) {
+      if (entry.kind !== 'expense') continue;
+      if (entry.netAmount <= 0) continue;
+      if (!/^\d{4}-\d{2}$/.test(entry.yearMonth)) continue;
+      if (firstAnyExpenseYm === null || entry.yearMonth < firstAnyExpenseYm) {
+        firstAnyExpenseYm = entry.yearMonth;
       }
-      return { yearMonth: ym, amount: total };
+      if (lastAnyExpenseYm === null || entry.yearMonth > lastAnyExpenseYm) {
+        lastAnyExpenseYm = entry.yearMonth;
+      }
+    }
+
+    const latestAvailableYm =
+      validAvailableMonths.length > 0
+        ? validAvailableMonths[validAvailableMonths.length - 1]
+        : null;
+    const endYm =
+      latestAvailableYm && lastAnyExpenseYm
+        ? latestAvailableYm >= lastAnyExpenseYm
+          ? latestAvailableYm
+          : lastAnyExpenseYm
+        : (latestAvailableYm ?? lastAnyExpenseYm);
+
+    if (!endYm) {
+      return {
+        points: [] as MonthlyExpenseRecapPoint[],
+        series: [] as MonthlyExpenseSeriesMeta[],
+        isSubcategoryBreakdown: false,
+        currentAmount: 0,
+        avg3m: 0,
+        avg12m: 0,
+        periodDelta: 0,
+        periodDeltaPct: null as number | null,
+      };
+    }
+
+    const earliestAvailableYm =
+      validAvailableMonths.length > 0 ? validAvailableMonths[0] : endYm;
+    const rawStartYm = firstAnyExpenseYm ?? earliestAvailableYm;
+    const historyStartYm = rawStartYm <= endYm ? rawStartYm : endYm;
+    const allCalendarMonths = buildContinuousYearMonths(historyStartYm, endYm);
+
+    if (allCalendarMonths.length === 0) {
+      return {
+        points: [] as MonthlyExpenseRecapPoint[],
+        series: [] as MonthlyExpenseSeriesMeta[],
+        isSubcategoryBreakdown: false,
+        currentAmount: 0,
+        avg3m: 0,
+        avg12m: 0,
+        periodDelta: 0,
+        periodDeltaPct: null as number | null,
+      };
+    }
+
+    const visibleStartIdx =
+      trendsMonths === 'ALL'
+        ? 0
+        : Math.max(0, allCalendarMonths.length - Number(trendsMonths));
+    const visibleMonths = allCalendarMonths.slice(visibleStartIdx);
+    const visibleMonthSet = new Set(visibleMonths);
+
+    const normalizedSelectedCat =
+      trendsCategory === 'ALL' ? null : trendsCategory.trim().toLowerCase();
+
+    const matchingExpenses = ledger.leafEntries.filter((entry) => {
+      if (entry.kind !== 'expense' || entry.netAmount <= 0) return false;
+      if (!normalizedSelectedCat) return true;
+      const entryPrimary = (
+        entry.tx.primary_category.trim() || 'Uncategorized'
+      ).toLowerCase();
+      return entryPrimary === normalizedSelectedCat;
     });
 
-    const withAverages = monthTotals.map((pt, idx) => {
+    const hasSubcategories =
+      normalizedSelectedCat !== null &&
+      matchingExpenses.some(
+        (entry) =>
+          visibleMonthSet.has(entry.yearMonth) &&
+          entry.tx.secondary_category.trim() !== '',
+      );
+
+    const segmentsByMonth = new Map<string, Record<string, number>>();
+    const visibleTotalsByKey = new Map<string, { label: string; total: number }>();
+
+    for (const entry of matchingExpenses) {
+      let seriesLabel: string;
+      if (normalizedSelectedCat === null) {
+        seriesLabel = entry.tx.primary_category.trim() || 'Uncategorized';
+      } else if (hasSubcategories) {
+        seriesLabel = entry.tx.secondary_category.trim() || 'General';
+      } else {
+        seriesLabel = trendsCategory.trim() || 'Uncategorized';
+      }
+      const seriesKey = seriesLabel.toLowerCase();
+
+      let monthSegments = segmentsByMonth.get(entry.yearMonth);
+      if (!monthSegments) {
+        monthSegments = {};
+        segmentsByMonth.set(entry.yearMonth, monthSegments);
+      }
+      monthSegments[seriesKey] = (monthSegments[seriesKey] ?? 0) + entry.netAmount;
+
+      if (visibleMonthSet.has(entry.yearMonth)) {
+        const existing = visibleTotalsByKey.get(seriesKey);
+        if (existing) {
+          existing.total += entry.netAmount;
+        } else {
+          visibleTotalsByKey.set(seriesKey, {
+            label: seriesLabel,
+            total: entry.netAmount,
+          });
+        }
+      }
+    }
+
+    const sortedSeriesEntries = Array.from(visibleTotalsByKey.entries()).sort(
+      ([, a], [, b]) => b.total - a.total || a.label.localeCompare(b.label),
+    );
+
+    const usedSubColors = new Set<string>();
+    const parentColor =
+      normalizedSelectedCat !== null
+        ? (primaryCategoryColorMap.get(normalizedSelectedCat) ??
+          getCategoryColor(trendsCategory))
+        : '';
+
+    const series: MonthlyExpenseSeriesMeta[] = sortedSeriesEntries.map(
+      ([key, meta], idx) => ({
+        key,
+        label: meta.label,
+        total: meta.total,
+        color:
+          normalizedSelectedCat === null
+            ? (primaryCategoryColorMap.get(key) ?? getCategoryColor(meta.label))
+            : hasSubcategories
+              ? pickSubcategoryColor(idx, parentColor, usedSubColors)
+              : parentColor,
+      }),
+    );
+
+    const monthTotals = allCalendarMonths.map((ym) => {
+      const rawSegments = segmentsByMonth.get(ym) ?? {};
+      let visibleTotal = 0;
+      for (const [k, v] of Object.entries(rawSegments)) {
+        if (!trendsHiddenSeries.has(k)) {
+          visibleTotal += v;
+        }
+      }
+      return { yearMonth: ym, segments: rawSegments, total: visibleTotal };
+    });
+
+    const allPoints: MonthlyExpenseRecapPoint[] = monthTotals.map((pt, idx) => {
       const slice3 = monthTotals.slice(Math.max(0, idx - 2), idx + 1);
       const avg3 =
-        slice3.reduce((acc, p) => acc + p.amount, 0) / Math.max(1, slice3.length);
+        slice3.reduce((acc, p) => acc + p.total, 0) / Math.max(1, slice3.length);
       const slice12 = monthTotals.slice(Math.max(0, idx - 11), idx + 1);
       const avg12 =
-        slice12.reduce((acc, p) => acc + p.amount, 0) / Math.max(1, slice12.length);
-      const prev = idx > 0 ? monthTotals[idx - 1].amount : null;
+        slice12.reduce((acc, p) => acc + p.total, 0) /
+        Math.max(1, slice12.length);
+      const prev = idx > 0 ? monthTotals[idx - 1].total : null;
       const momPct =
-        prev !== null && prev > 0 ? ((pt.amount - prev) / prev) * 100 : null;
-      return { ...pt, avg3, avg12, momPct };
+        prev !== null && prev > 0 ? ((pt.total - prev) / prev) * 100 : null;
+      return {
+        yearMonth: pt.yearMonth,
+        segments: pt.segments,
+        total: pt.total,
+        avg3,
+        avg12,
+        momPct,
+      };
     });
 
-    const currentPeriod = withAverages[withAverages.length - 1];
+    const points = allPoints.slice(visibleStartIdx);
+    const currentPeriod = allPoints[allPoints.length - 1];
     const prevPeriod =
-      withAverages.length >= 2 ? withAverages[withAverages.length - 2] : null;
+      allPoints.length >= 2 ? allPoints[allPoints.length - 2] : null;
     const periodDelta =
-      currentPeriod && prevPeriod ? currentPeriod.amount - prevPeriod.amount : 0;
+      currentPeriod && prevPeriod ? currentPeriod.total - prevPeriod.total : 0;
     const periodDeltaPct =
-      currentPeriod && prevPeriod && prevPeriod.amount > 0
-        ? (periodDelta / prevPeriod.amount) * 100
+      currentPeriod && prevPeriod && prevPeriod.total > 0
+        ? (periodDelta / prevPeriod.total) * 100
         : null;
 
     return {
-      points: withAverages,
-      currentAmount: currentPeriod?.amount ?? 0,
+      points,
+      series,
+      isSubcategoryBreakdown: hasSubcategories,
+      currentAmount: currentPeriod?.total ?? 0,
       avg3m: currentPeriod?.avg3 ?? 0,
       avg12m: currentPeriod?.avg12 ?? 0,
       periodDelta,
       periodDeltaPct,
     };
-  }, [activeView, availableMonths, trendsMonths, ledger.leafEntries, trendsCategory]);
+  }, [
+    activeView,
+    availableMonths,
+    trendsMonths,
+    ledger.leafEntries,
+    trendsCategory,
+    trendsHiddenSeries,
+    primaryCategoryColorMap,
+  ]);
 
   // --------------------------------------------------------------------------
   // View 3: Cash & Money Flow state
@@ -982,7 +1233,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   <select
                     aria-label="Select category for trends"
                     value={trendsCategory}
-                    onChange={(e) => setTrendsCategory(e.target.value)}
+                    onChange={(e) => handleTrendsCategoryChange(e.target.value)}
                     className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
                   >
                     <option value="ALL">All Categories</option>
@@ -993,7 +1244,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     ))}
                   </select>
 
-                  <SegmentedControl<'6' | '12' | '24'>
+                  <SegmentedControl<'6' | '12' | '24' | 'ALL'>
                     size="sm"
                     value={trendsMonths}
                     onChange={setTrendsMonths}
@@ -1001,6 +1252,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                       { value: '6', label: '6M' },
                       { value: '12', label: '12M' },
                       { value: '24', label: '24M' },
+                      { value: 'ALL', label: 'All' },
                     ]}
                   />
                 </div>
@@ -1077,8 +1329,37 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 </Card>
               </div>
 
+              <Card padding="md" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold tracking-tight">
+                      Monthly Expenses Recap
+                    </h3>
+                    <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                      {trendsCategory === 'ALL'
+                        ? 'Stacked by primary category · click legend pills to filter'
+                        : trendsData.isSubcategoryBreakdown
+                          ? `Stacked by subcategory in ${trendsCategory} · click legend pills to filter`
+                          : `Monthly spend for ${trendsCategory}`}
+                    </p>
+                  </div>
+                </div>
+
+                <MonthlyExpensesRecapChart
+                  points={trendsData.points}
+                  series={trendsData.series}
+                  hiddenSeriesKeys={trendsHiddenSeries}
+                  onToggleSeries={handleToggleTrendsSeries}
+                  onResetHidden={() => setTrendsHiddenSeries(new Set())}
+                  overlayMode={trendsOverlay}
+                  onChangeOverlayMode={setTrendsOverlay}
+                  currency={currency}
+                  privacyMask={privacyMask}
+                />
+              </Card>
+
               <Card padding="md">
-                {/* Monthly Trend Table with Bars & Averages */}
+                {/* Monthly Trend Table with Averages */}
                 {trendsData.points.length === 0 ? (
                   <p className="py-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
                     No expense history available for this selection.
@@ -1111,7 +1392,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                                   </span>
                                 ) : (
                                   <TabularAmount
-                                    amount={pt.amount}
+                                    amount={pt.total}
                                     currency={currency}
                                     decimals={0}
                                     className="font-semibold"
