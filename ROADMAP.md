@@ -54,8 +54,8 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 | Phase | Title | Status | Primary Outcome | Modularization Target |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 1** | Purge FIRE & Live-Quote Leftovers + Doc Alignment | `DONE` | Zero dead FIRE/quote code, UI fields, or stale docs | `src/domain/analytics.ts` cleanup |
-| **Phase 2** | Smart Quick-Add Memory & 1-Tap Templates | `NEXT` | Instant payee->category prefill & pinned presets | `QuickAddTransactionModal.tsx`, `LedgerScreen.tsx` |
-| **Phase 3** | Guided Monthly Check-In Ritual (Manual Prices) | `PLANNED` | 60-second month-end balance & manual ETF price update | `SnapshotsMatrixScreen.tsx` |
+| **Phase 2** | Smart Quick-Add Memory & 1-Tap Templates | `DONE` | Instant payee->category prefill & pinned presets | `QuickAddTransactionModal.tsx`, `LedgerScreen.tsx` |
+| **Phase 3** | Guided Monthly Check-In Ritual (Manual Prices) | `NEXT` | 60-second month-end balance & manual ETF price update | `SnapshotsMatrixScreen.tsx` |
 | **Phase 4** | Portfolio Target Allocation & Cash-Advisor Bridge | `PLANNED` | Buy-only ETF split suggestion for Cash Advisor surplus | `PortfolioScreen.tsx` |
 | **Phase 5** | Fixed vs. Flexible Burn & Monthly/Annual Recap Digest | `PLANNED` | Core vs. discretionary burn + plain-English anomaly recap | `InsightsScreen.tsx` |
 
@@ -91,22 +91,22 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ---
 
 ### Phase 2 — Effortless Daily Logging (Quick-Add Memory & 1-Tap Templates)
-**Status:** `NEXT`
+**Status:** `DONE`
 
 **Why:** Daily expense entry is Valora's highest-frequency action. Typing a familiar note/merchant should immediately recall its usual category, and recurring bills/income should take 1 tap—without background auto-posting rules.
 
 #### Tasks
-- [ ] **Smart payee/notes autocomplete & category memory (`src/domain/quickAddMemory.ts`)**:
+- [x] **Smart payee/notes autocomplete & category memory (`src/domain/quickAddMemory.ts`)**:
   - Build a pure, fast lookup over active transactions (`deleted_at_ms === null`, excluding `split_parent`) ranking distinct recent notes/payees by recency and frequency.
   - As the user types in `QuickAddTransactionModal` `notes` (or picks a suggestion chip), offer lightweight autocomplete suggestions; selecting one pre-fills `primary_category`, `secondary_category`, `category_id`, and `txType` (only if the user hasn't manually locked a category yet, or smoothly updates it on explicit selection).
-- [ ] **Pinned 1-Tap Transaction Templates**:
+- [x] **Pinned 1-Tap Transaction Templates**:
   - Allow saving/pinning frequent transactions (e.g., *Groceries*, *Rent*, *Coffee*, *Salary*, *Gym*—with optional pre-filled amount, category, type, and note) stored in `financial_settings` (`quick_add_templates_json`) so presets sync across Desktop & Android via Google Drive without a schema bump.
   - Render a compact horizontal 1-tap preset strip at the top of `QuickAddTransactionModal` (`create` mode): tapping a template pre-fills the form (and focuses `amount` if amount is blank, or enables instant 1-tap save if amount is pre-set).
   - Add *"Save as template"* toggle/action in Quick-Add or Ledger row actions, plus simple reorder/delete management.
-- [ ] **Boy-Scout Modularization (`QuickAddTransactionModal` & `LedgerScreen`)**:
+- [x] **Boy-Scout Modularization (`QuickAddTransactionModal` & `LedgerScreen`)**:
   - Split `src/components/forms/QuickAddTransactionModal.tsx` (~1,450 lines) into focused subcomponents (`src/components/forms/quick-add/{QuickAddTemplatesStrip,QuickAddCategoryPicker,QuickAddSplitEditor,QuickAddNumpad}.tsx`).
   - Extract cohesive slices from `src/screens/LedgerScreen.tsx` (~1,960 lines) if touched (e.g., `LedgerFiltersSheet`, `LedgerBulkActionBar`, `LedgerTrashDrawer`).
-- [ ] **Tests**:
+- [x] **Tests**:
   - Unit tests in `tests/domain/quickAddMemory.test.ts` + component workflow tests in `tests/importers/quickAddModal.test.tsx`.
 
 #### Acceptance Criteria
@@ -117,7 +117,7 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ---
 
 ### Phase 3 — Guided Monthly Check-In Ritual (Fast Manual Prices)
-**Status:** `PLANNED`
+**Status:** `NEXT`
 
 **Why:** Updating month-end cash balances and manual ETF unit prices should feel like a calm 60-second ritual—pre-filling what didn't change, highlighting what still needs a fresh number, and saving atomically.
 
@@ -210,3 +210,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 
 - **Baseline (through v5)** — SQLite-WASM v4 schema (`11` tables), Google Drive row-level Smart Merge + GFS & `pre-sync` backups, Botanical Pine & Apple-Satin adaptive PWA, simplified `CashAdvisorWidget` (`€500`-rounded verdict), `MonthlyExpensesRecapChart`, removal of legacy Contributions / Investment Projection / FIRE views, and 10k-row `<10ms` `normalizeLedger` performance.
 - **Phase 1 — Purge FIRE & Live-Quote Leftovers + Doc Alignment** — Deleted dead FIRE/compound-projection domain math, types, defaults, and tests; removed `Quote Ticker` input, `quote_ticker` UI fallbacks, and legacy `localStorage` quote cache hydration (preserving SQLite `holdings.quote_ticker` for sync compatibility); aligned `README.md` and `models.ts` docstrings with post-v5 reality.
+- **Phase 2 — Effortless Daily Logging (Quick-Add Memory & 1-Tap Templates)** — Added `src/domain/quickAddMemory.ts` (privacy-safe payee/note memory + synced `quick_add_templates_json` presets), moved Notes above Category with smart autocomplete/auto-prefill, added 1-tap template strip + inline Pin/Manage + Ledger row Pin action, and extracted 5 Quick-Add subcomponents + `LedgerRowActions.tsx` (`QuickAddTransactionModal.tsx`: `1,453 -> 1,203` lines, `LedgerScreen.tsx`: `1,963 -> 1,947` lines).

@@ -390,4 +390,121 @@ describe('QuickAddTransactionModal', () => {
 
     expect((screen.getByTestId('tx-amount-input') as HTMLInputElement).value).toBe('99.50');
   });
+
+  it('auto-prefills category from Notes memory when untouched, respects manual category selection, and applies suggestion on click', () => {
+    const onSubmit = vi.fn();
+    const pastTransactions = [
+      {
+        id: 'past-1',
+        date: '2026-05-01',
+        type: 'withdrawal' as const,
+        amount: -65,
+        category_id: 'cat-exp-2',
+        primary_category: 'Transport',
+        secondary_category: 'Fuel',
+        notes: 'Shell Station',
+        parent_tx_id: null,
+        refund_of_tx_id: null,
+        exclude_from_stats: 0,
+        created_at_ms: 1000,
+        updated_at_ms: 1000,
+        deleted_at_ms: null,
+      },
+    ];
+
+    render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={CATEGORIES}
+        transactions={pastTransactions}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const notesInput = screen.getByTestId('tx-notes-input') as HTMLInputElement;
+    fireEvent.focus(notesInput);
+    expect(screen.getByTestId('tx-notes-suggestions')).toBeTruthy();
+    // Never displays monetary amount in note suggestions
+    expect(screen.getByTestId('tx-notes-suggestions').textContent).not.toContain('65');
+
+    // Typing "sh" auto-matches Transport · Fuel since user hasn't manually picked a category
+    fireEvent.change(notesInput, { target: { value: 'sh' } });
+    expect(screen.getByTestId('tx-notes-automatch-hint').textContent).toContain('Transport');
+
+    // Now manually pick Food -> subsequent typing in Notes must NOT override Food
+    fireEvent.click(screen.getByRole('button', { name: 'Food' }));
+    fireEvent.change(notesInput, { target: { value: 'Shell Station' } });
+    expect(screen.queryByTestId('tx-notes-automatch-hint')).toBeNull();
+
+    // Explicitly clicking the suggestion applies Transport · Fuel
+    fireEvent.mouseDown(screen.getByTestId('tx-note-suggestion-0'));
+    expect(screen.getByTestId('tx-notes-automatch-hint').textContent).toContain('Transport');
+
+    fireEvent.change(screen.getByTestId('tx-amount-input'), { target: { value: '50' } });
+    fireEvent.click(screen.getByTestId('tx-date-today-pill'));
+    fireEvent.click(screen.getByTestId('tx-submit-btn'));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].primary_category).toBe('Transport');
+    expect(onSubmit.mock.calls[0][0].secondary_category).toBe('Fuel');
+    expect(onSubmit.mock.calls[0][0].notes).toBe('Shell Station');
+  });
+
+  it('pre-fills form from 1-tap pinned template, respects privacyMask, and supports inline Pin + Manage delete', () => {
+    const onSubmit = vi.fn();
+    const onSaveSetting = vi.fn();
+    const templatesJson = JSON.stringify([
+      {
+        id: 'tpl-fuel',
+        label: 'Full Tank',
+        type: 'withdrawal',
+        amount: 60,
+        category_id: 'cat-exp-2',
+        primary_category: 'Transport',
+        secondary_category: 'Fuel',
+        notes: 'Shell Station',
+      },
+    ]);
+
+    render(
+      <QuickAddTransactionModal
+        open={true}
+        onClose={() => {}}
+        categories={CATEGORIES}
+        privacyMask={true}
+        settings={{ quick_add_templates_json: templatesJson }}
+        onSaveSetting={onSaveSetting}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const strip = screen.getByTestId('quick-add-templates-strip');
+    expect(strip.textContent).toContain('Full Tank');
+    // Amount must be masked when privacyMask is true
+    expect(strip.textContent).not.toContain('60.00');
+
+    // Tapping template pre-fills Amount, Notes, Category, and defaults Date to today
+    fireEvent.click(screen.getByTestId('quick-add-template-btn-tpl-fuel'));
+    expect((screen.getByTestId('tx-amount-input') as HTMLInputElement).value).toBe('60');
+    expect((screen.getByTestId('tx-notes-input') as HTMLInputElement).value).toBe('Shell Station');
+    expect(screen.getByTestId('tx-date-input').getAttribute('data-value')).not.toBe('');
+
+    // Inline Pin as template saves a second preset
+    fireEvent.click(screen.getByTestId('tx-pin-template-toggle'));
+    fireEvent.change(screen.getByTestId('tx-pin-label-input'), {
+      target: { value: 'Quick Fuel' },
+    });
+    fireEvent.click(screen.getByTestId('tx-pin-template-save'));
+    expect(onSaveSetting).toHaveBeenCalledWith(
+      'quick_add_templates_json',
+      expect.stringContaining('Quick Fuel'),
+    );
+    expect(screen.getByTestId('tx-pin-template-saved')).toBeTruthy();
+
+    // Manage toggle allows deleting a template
+    fireEvent.click(screen.getByTestId('quick-add-templates-manage-toggle'));
+    fireEvent.click(screen.getByLabelText('Delete Full Tank template'));
+    expect(screen.queryByTestId('quick-add-template-btn-tpl-fuel')).toBeNull();
+  });
 });

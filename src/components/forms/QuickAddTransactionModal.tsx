@@ -1,22 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Delete, Link2, Plus, Split, Trash2, Users } from 'lucide-react';
+import { BookmarkPlus, Check, Copy, Trash2, Users } from 'lucide-react';
 import type { CreateCategoryInput } from '../../db/repositories';
 import { evaluateAmountExpression } from '../../domain/amountExpression';
+import {
+  buildQuickAddMemory,
+  deleteQuickAddTemplate,
+  findAutoMatchMemory,
+  parseQuickAddTemplates,
+  QUICK_ADD_TEMPLATES_SETTING_KEY,
+  rankQuickAddSuggestions,
+  reorderQuickAddTemplate,
+  serializeQuickAddTemplates,
+  upsertQuickAddTemplate,
+  type QuickAddMemoryEntry,
+  type QuickAddTemplate,
+} from '../../domain/quickAddMemory';
 import type { Category, Transaction, TransactionType } from '../../types/models';
 import {
   BottomSheetOrModal,
   DatePickerField,
-  FilterChip,
-  PillBadge,
   SegmentedControl,
-  TabularAmount,
 } from '../ui';
+import { QuickAddCategoryPicker } from './quick-add/QuickAddCategoryPicker';
+import { QuickAddNotesField } from './quick-add/QuickAddNotesField';
+import { QuickAddNumpad, type NumpadKey } from './quick-add/QuickAddNumpad';
 import {
-  getCategoryColor,
-  getCategoryIcon,
-  pickNextCategoryColor,
-  suggestIconKeyForName,
-} from '../ui/CategoryIcon';
+  QuickAddSplitEditor,
+  type SplitDraftLine,
+} from './quick-add/QuickAddSplitEditor';
+import { QuickAddTemplatesStrip } from './quick-add/QuickAddTemplatesStrip';
 
 export interface QuickAddSplitLine {
   category_id: string | null;
@@ -46,6 +58,9 @@ export interface QuickAddTransactionModalProps {
   categories: readonly Category[];
   transactions?: readonly Transaction[];
   currency?: string;
+  privacyMask?: boolean;
+  settings?: Record<string, string>;
+  onSaveSetting?: (key: string, value: string) => Promise<void> | void;
   initialTransaction?: Transaction | null;
   initialSplits?: readonly Transaction[];
   mode?: 'create' | 'edit' | 'duplicate';
@@ -55,24 +70,16 @@ export interface QuickAddTransactionModalProps {
   onCreateCategory?: (input: CreateCategoryInput) => Promise<Category | void>;
 }
 
-const NUMPAD_KEYS = [
-  '1',
-  '2',
-  '3',
-  '4',
-  '5',
-  '6',
-  '7',
-  '8',
-  '9',
-  '.',
-  '0',
-  '+',
-  'BACK',
-] as const;
-
 const EMPTY_TRANSACTIONS: readonly Transaction[] = [];
 const EMPTY_SPLITS: readonly Transaction[] = [];
+
+function toLocalIsoToday(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> = ({
   open,
@@ -80,6 +87,9 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   categories,
   transactions = EMPTY_TRANSACTIONS,
   currency = '€',
+  privacyMask = false,
+  settings,
+  onSaveSetting,
   initialTransaction = null,
   initialSplits = EMPTY_SPLITS,
   mode,
@@ -116,30 +126,34 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     ? Math.max(2, Math.min(99, parsedPeople))
     : 2;
 
-  // v2 advanced options (collapsible, leaving 2-tap top flow untouched)
+  // Advanced options (collapsible)
   const [splitOpen, setSplitOpen] = useState<boolean>(false);
-  const [splitLines, setSplitLines] = useState<
-    Array<{
-      categoryId: string | null;
-      primary: string;
-      secondary: string;
-      amountStr: string;
-      notes: string;
-    }>
-  >([]);
+  const [splitLines, setSplitLines] = useState<SplitDraftLine[]>([]);
   const [refundOpen, setRefundOpen] = useState<boolean>(false);
   const [refundSearch, setRefundSearch] = useState<string>('');
   const [refundOfTxId, setRefundOfTxId] = useState<string | null>(null);
   const [excludeFromStats, setExcludeFromStats] = useState<boolean>(false);
 
-  // Inline category creation state (must NOT use <form> inside outer <form>)
-  const [creatingPrimary, setCreatingPrimary] = useState<boolean>(false);
-  const [newPrimaryName, setNewPrimaryName] = useState<string>('');
-  const [newPrimarySubName, setNewPrimarySubName] = useState<string>('');
-  const [creatingSub, setCreatingSub] = useState<boolean>(false);
-  const [newSubName, setNewSubName] = useState<string>('');
-  const [inlineCatError, setInlineCatError] = useState<string | null>(null);
-  const [savingInlineCat, setSavingInlineCat] = useState<boolean>(false);
+  // Smart memory & pinned templates state
+  const rawTemplatesSetting = settings?.[QUICK_ADD_TEMPLATES_SETTING_KEY];
+  const [templates, setTemplates] = useState<QuickAddTemplate[]>(() =>
+    parseQuickAddTemplates(rawTemplatesSetting),
+  );
+  const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
+  const [autoMatchedHint, setAutoMatchedHint] = useState<string | null>(null);
+  const [pinPanelOpen, setPinPanelOpen] = useState<boolean>(false);
+  const [pinLabelDraft, setPinLabelDraft] = useState<string>('');
+  const [pinIncludeAmount, setPinIncludeAmount] = useState<boolean>(true);
+  const [pinSavedToast, setPinSavedToast] = useState<boolean>(false);
+
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const categoryManuallyPickedRef = useRef<boolean>(false);
+  const initializedForRef = useRef<string | null>(null);
+  const pendingCreatedCatRef = useRef<{ primary: string; secondary: string } | null>(null);
+
+  useEffect(() => {
+    setTemplates(parseQuickAddTemplates(rawTemplatesSetting));
+  }, [rawTemplatesSetting]);
 
   const activeCategories = useMemo(() => {
     const targetType = txType === 'deposit' ? 'income' : 'expense';
@@ -169,6 +183,16 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     return activeCategories.filter((c) => c.primary_name === primaryCategory);
   }, [activeCategories, primaryCategory]);
 
+  const quickAddMemory = useMemo(
+    () => buildQuickAddMemory(transactions, categories),
+    [transactions, categories],
+  );
+
+  const noteSuggestions = useMemo(
+    () => rankQuickAddSuggestions(quickAddMemory, notes, { limit: 5, txType }),
+    [quickAddMemory, notes, txType],
+  );
+
   const withdrawalCandidates = useMemo(() => {
     const q = refundSearch.trim().toLowerCase();
     return transactions
@@ -192,9 +216,6 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
       .slice(0, 30);
   }, [transactions, refundSearch, initialTransaction]);
 
-  const initializedForRef = useRef<string | null>(null);
-  const pendingCreatedCatRef = useRef<{ primary: string; secondary: string } | null>(null);
-
   // Reset form ONLY when modal opens or switches to a different transaction/mode
   useEffect(() => {
     if (!open) {
@@ -213,21 +234,21 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     setDateError(false);
     setDateShakeKey(0);
     setDatePickerOpen(false);
-    setCreatingPrimary(false);
-    setNewPrimaryName('');
-    setNewPrimarySubName('');
-    setCreatingSub(false);
-    setNewSubName('');
-    setInlineCatError(null);
     setRefundSearch('');
     setSplitPeopleEnabled(false);
     setSplitPeopleStr('2');
+    setActiveTemplateId(null);
+    setAutoMatchedHint(null);
+    setPinPanelOpen(false);
+    setPinLabelDraft('');
+    setPinSavedToast(false);
 
     if (initialTransaction) {
       const inferredBaseType: 'withdrawal' | 'deposit' =
         initialTransaction.type === 'deposit' || initialTransaction.amount > 0
           ? 'deposit'
           : 'withdrawal';
+      categoryManuallyPickedRef.current = true;
       setTxType(inferredBaseType);
       setAmountStr(String(Math.abs(initialTransaction.amount)));
       setDate(isDuplicating ? '' : initialTransaction.date);
@@ -255,6 +276,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         setSplitLines([]);
       }
     } else {
+      categoryManuallyPickedRef.current = false;
       setTxType('withdrawal');
       setAmountStr('');
       setDate('');
@@ -286,7 +308,6 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         primaryCategory === pending.primary &&
         secondaryCategory === pending.secondary
       ) {
-        // Wait for freshly created category to arrive in props before fallback reset
         return;
       } else {
         pendingCreatedCatRef.current = null;
@@ -341,115 +362,120 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     activeCategories,
   ]);
 
+  const persistTemplates = (next: QuickAddTemplate[]) => {
+    setTemplates(next);
+    void onSaveSetting?.(
+      QUICK_ADD_TEMPLATES_SETTING_KEY,
+      serializeQuickAddTemplates(next),
+    );
+  };
+
+  const applyMemoryEntry = (
+    entry: QuickAddMemoryEntry,
+    options: { lockCategory: boolean; updateNotes: boolean },
+  ) => {
+    const targetCatType = entry.type === 'deposit' ? 'income' : 'expense';
+    const matchingCats = categories.filter(
+      (c) => c.deleted_at_ms === null && c.is_archived === 0 && c.type === targetCatType,
+    );
+    const hasPrimary = matchingCats.some((c) => c.primary_name === entry.primary_category);
+    if (options.updateNotes) {
+      setNotes(entry.note);
+    }
+    if (!hasPrimary) return;
+
+    const matchingSub = matchingCats.find(
+      (c) =>
+        c.primary_name === entry.primary_category &&
+        c.secondary_name === entry.secondary_category,
+    );
+    const fallbackSub = matchingCats.find(
+      (c) => c.primary_name === entry.primary_category,
+    );
+    const nextSecondary = matchingSub?.secondary_name ?? fallbackSub?.secondary_name ?? '';
+
+    if (entry.type !== txType) {
+      setTxType(entry.type);
+      if (entry.type === 'withdrawal') {
+        setRefundOpen(false);
+        setRefundOfTxId(null);
+      }
+    }
+    setPrimaryCategory(entry.primary_category);
+    setSecondaryCategory(nextSecondary);
+    setAutoMatchedHint(
+      nextSecondary
+        ? `${entry.primary_category} · ${nextSecondary}`
+        : entry.primary_category,
+    );
+    if (options.lockCategory) {
+      categoryManuallyPickedRef.current = true;
+    }
+  };
+
+  const handleNotesChange = (nextNotes: string) => {
+    setNotes(nextNotes);
+    if (nextNotes.trim().length < 2) {
+      setAutoMatchedHint(null);
+      return;
+    }
+    if (!categoryManuallyPickedRef.current && !splitOpen && !isEditing) {
+      const match = findAutoMatchMemory(quickAddMemory, nextNotes);
+      if (match) {
+        applyMemoryEntry(match, { lockCategory: false, updateNotes: false });
+      }
+    }
+  };
+
+  const handleSelectNoteSuggestion = (entry: QuickAddMemoryEntry) => {
+    applyMemoryEntry(entry, { lockCategory: true, updateNotes: true });
+  };
+
+  const handleSelectTemplate = (tpl: QuickAddTemplate) => {
+    setActiveTemplateId(tpl.id);
+    setErrorMsg(null);
+    setAutoMatchedHint(null);
+    setSplitOpen(false);
+    setSplitLines([]);
+    setRefundOpen(false);
+    setRefundOfTxId(null);
+    setSplitPeopleEnabled(false);
+    categoryManuallyPickedRef.current = true;
+
+    setTxType(tpl.type);
+    setPrimaryCategory(tpl.primary_category);
+    setSecondaryCategory(tpl.secondary_category);
+    setNotes(tpl.notes);
+    setAmountStr(tpl.amount !== null ? String(tpl.amount) : '');
+
+    if (!date) {
+      setDate(toLocalIsoToday());
+      setDateError(false);
+    }
+
+    if (tpl.amount === null) {
+      requestAnimationFrame(() => {
+        amountInputRef.current?.focus();
+      });
+    }
+  };
+
   const handlePrimarySelect = (name: string) => {
     pendingCreatedCatRef.current = null;
+    categoryManuallyPickedRef.current = true;
+    setAutoMatchedHint(null);
     setPrimaryCategory(name);
     const firstSec = activeCategories.find((c) => c.primary_name === name);
     setSecondaryCategory(firstSec?.secondary_name ?? '');
-    setCreatingSub(false);
-    setInlineCatError(null);
   };
 
-  const handleCreatePrimaryInline = async () => {
-    if (!onCreateCategory) return;
-    setInlineCatError(null);
-    const trimmedPrimary = newPrimaryName.trim();
-    if (!trimmedPrimary) {
-      setInlineCatError('Enter a category name.');
-      return;
-    }
-    const trimmedSub = newPrimarySubName.trim() || 'General';
-    const categoryType = txType === 'deposit' ? 'income' : 'expense';
-    const dup = categories.find(
-      (c) =>
-        c.deleted_at_ms === null &&
-        c.type === categoryType &&
-        c.primary_name.trim().toLowerCase() === trimmedPrimary.toLowerCase() &&
-        c.secondary_name.trim().toLowerCase() === trimmedSub.toLowerCase(),
-    );
-    if (dup) {
-      setInlineCatError(`"${trimmedPrimary} · ${trimmedSub}" already exists.`);
-      return;
-    }
-
-    const colorHex = pickNextCategoryColor(categories, trimmedPrimary);
-    const iconKey = suggestIconKeyForName(trimmedPrimary);
-
-    try {
-      setSavingInlineCat(true);
-      const created = await onCreateCategory({
-        primary_name: trimmedPrimary,
-        secondary_name: trimmedSub,
-        type: categoryType,
-        icon_key: iconKey,
-        color_hex: colorHex,
-      });
-      const nextPrimary = created?.primary_name ?? trimmedPrimary;
-      const nextSecondary = created?.secondary_name ?? trimmedSub;
-      pendingCreatedCatRef.current = { primary: nextPrimary, secondary: nextSecondary };
-      setPrimaryCategory(nextPrimary);
-      setSecondaryCategory(nextSecondary);
-      setNewPrimaryName('');
-      setNewPrimarySubName('');
-      setCreatingPrimary(false);
-    } catch (err) {
-      setInlineCatError(
-        err instanceof Error ? err.message : 'Failed to create category.',
-      );
-    } finally {
-      setSavingInlineCat(false);
-    }
+  const handleSecondarySelect = (name: string) => {
+    categoryManuallyPickedRef.current = true;
+    setAutoMatchedHint(null);
+    setSecondaryCategory(name);
   };
 
-  const handleCreateSubInline = async () => {
-    if (!onCreateCategory || !primaryCategory) return;
-    setInlineCatError(null);
-    const trimmedSub = newSubName.trim();
-    if (!trimmedSub) {
-      setInlineCatError('Enter a subcategory name.');
-      return;
-    }
-    const categoryType = txType === 'deposit' ? 'income' : 'expense';
-    const dup = categories.find(
-      (c) =>
-        c.deleted_at_ms === null &&
-        c.type === categoryType &&
-        c.primary_name.trim().toLowerCase() === primaryCategory.trim().toLowerCase() &&
-        c.secondary_name.trim().toLowerCase() === trimmedSub.toLowerCase(),
-    );
-    if (dup) {
-      setInlineCatError(`"${primaryCategory} · ${trimmedSub}" already exists.`);
-      return;
-    }
-
-    const parent = primaryList.find((p) => p.name === primaryCategory);
-    const colorHex = getCategoryColor(primaryCategory, parent?.colorHex);
-    const iconKey = parent?.iconKey || suggestIconKeyForName(primaryCategory);
-
-    try {
-      setSavingInlineCat(true);
-      const created = await onCreateCategory({
-        primary_name: primaryCategory,
-        secondary_name: trimmedSub,
-        type: categoryType,
-        icon_key: iconKey,
-        color_hex: colorHex,
-      });
-      const nextSecondary = created?.secondary_name ?? trimmedSub;
-      pendingCreatedCatRef.current = { primary: primaryCategory, secondary: nextSecondary };
-      setSecondaryCategory(nextSecondary);
-      setNewSubName('');
-      setCreatingSub(false);
-    } catch (err) {
-      setInlineCatError(
-        err instanceof Error ? err.message : 'Failed to create subcategory.',
-      );
-    } finally {
-      setSavingInlineCat(false);
-    }
-  };
-
-  const handleNumpadPress = (key: (typeof NUMPAD_KEYS)[number]) => {
+  const handleNumpadPress = (key: NumpadKey) => {
     if (key === 'BACK') {
       setAmountStr((prev) => prev.slice(0, -1));
       return;
@@ -528,6 +554,43 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         notes: '',
       },
     ]);
+  };
+
+  const handleOpenPinPanel = () => {
+    const nextOpen = !pinPanelOpen;
+    setPinPanelOpen(nextOpen);
+    setPinSavedToast(false);
+    if (nextOpen) {
+      const defaultLabel =
+        notes.trim() || secondaryCategory || primaryCategory || 'Preset';
+      setPinLabelDraft(defaultLabel);
+      setPinIncludeAmount(totalAmountAbs > 0);
+    }
+  };
+
+  const handleSaveTemplate = () => {
+    const label =
+      pinLabelDraft.trim() || notes.trim() || secondaryCategory || primaryCategory;
+    if (!label || !primaryCategory) return;
+    const matchedCat =
+      activeCategories.find(
+        (c) =>
+          c.primary_name === primaryCategory &&
+          c.secondary_name === secondaryCategory,
+      ) ?? activeCategories.find((c) => c.primary_name === primaryCategory);
+
+    const next = upsertQuickAddTemplate(templates, {
+      label,
+      type: txType,
+      amount: pinIncludeAmount && totalAmountAbs > 0 ? totalAmountAbs : null,
+      category_id: matchedCat?.id ?? null,
+      primary_category: primaryCategory,
+      secondary_category: secondaryCategory,
+      notes: notes.trim(),
+    });
+    persistTemplates(next);
+    setPinPanelOpen(false);
+    setPinSavedToast(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -731,6 +794,32 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           ]}
         />
 
+        {/* 1-Tap Pinned Templates Strip (create mode) */}
+        {!isEditing && (
+          <QuickAddTemplatesStrip
+            templates={templates}
+            categories={categories}
+            currency={currency}
+            privacyMask={privacyMask}
+            activeTemplateId={activeTemplateId}
+            onSelectTemplate={handleSelectTemplate}
+            onReorderTemplate={
+              onSaveSetting
+                ? (id, dir) =>
+                    persistTemplates(reorderQuickAddTemplate(templates, id, dir))
+                : undefined
+            }
+            onDeleteTemplate={
+              onSaveSetting
+                ? (id) => {
+                    persistTemplates(deleteQuickAddTemplate(templates, id));
+                    if (activeTemplateId === id) setActiveTemplateId(null);
+                  }
+                : undefined
+            }
+          />
+        )}
+
         {/* Expressive Hero Amount Card */}
         <div
           className={[
@@ -786,6 +875,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
               {currency}
             </span>
             <input
+              ref={amountInputRef}
               id="tx-amount-input"
               data-testid="tx-amount-input"
               type="text"
@@ -884,23 +974,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
             </div>
           )}
 
-          {showNumpad && (
-            <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
-              {NUMPAD_KEYS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => handleNumpadPress(key)}
-                  className={[
-                    'h-11 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] text-base font-medium tabular-nums flex items-center justify-center active:scale-95 transition-transform cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.05]',
-                    key === '+' ? 'text-sage-mint font-bold' : '',
-                  ].join(' ')}
-                >
-                  {key === 'BACK' ? <Delete className="w-4 h-4" /> : key}
-                </button>
-              ))}
-            </div>
-          )}
+          {showNumpad && <QuickAddNumpad onPress={handleNumpadPress} />}
         </div>
 
         {/* Custom Date Selector + Calendar Popover */}
@@ -923,479 +997,156 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           shakeKey={dateShakeKey}
         />
 
-        {/* Colorful M3 Expressive Category Icon Grid */}
-        <div className="space-y-2.5">
-          <div>
-            <span className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-2">
-              Category
-            </span>
+        {/* Smart Notes Field (placed above Category so typing auto-prefills Category) */}
+        <QuickAddNotesField
+          value={notes}
+          onChange={handleNotesChange}
+          suggestions={noteSuggestions}
+          categories={categories}
+          autoMatchedHint={autoMatchedHint}
+          onSelectSuggestion={handleSelectNoteSuggestion}
+        />
 
-            {primaryList.length === 0 && !onCreateCategory ? (
-              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                No {txType === 'deposit' ? 'income' : 'expense'} categories yet.
-              </p>
-            ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {primaryList.map((p) => {
-                  const Icon = getCategoryIcon(p.name, p.iconKey);
-                  const color = getCategoryColor(p.name, p.colorHex);
-                  const selected = primaryCategory === p.name;
-                  return (
-                    <button
-                      key={p.name}
-                      type="button"
-                      onClick={() => handlePrimarySelect(p.name)}
-                      className={[
-                        'flex flex-col items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-center transition-all active:scale-95 cursor-pointer border',
-                        selected
-                          ? 'bg-surface-light dark:bg-surface-dark border-ink-light/30 dark:border-ink-dark/40 shadow-sm'
-                          : 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border-transparent hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark',
-                      ].join(' ')}
-                    >
-                      <span
-                        className="w-8 h-8 rounded-xl flex items-center justify-center"
-                        style={{
-                          backgroundColor: `${color}${selected ? '30' : '18'}`,
-                          color,
-                        }}
-                      >
-                        <Icon className="w-4 h-4" />
-                      </span>
-                      <span className="text-[11px] font-medium capitalize leading-tight line-clamp-1">
-                        {p.name}
-                      </span>
-                    </button>
-                  );
-                })}
+        {/* Category & Subcategory Grid */}
+        <QuickAddCategoryPicker
+          txType={txType}
+          categories={categories}
+          primaryList={primaryList}
+          secondaryList={secondaryList}
+          primaryCategory={primaryCategory}
+          secondaryCategory={secondaryCategory}
+          onSelectPrimary={handlePrimarySelect}
+          onSelectSecondary={handleSecondarySelect}
+          onCreateCategory={onCreateCategory}
+          onCreatedCategory={(nextPrimary, nextSecondary) => {
+            pendingCreatedCatRef.current = {
+              primary: nextPrimary,
+              secondary: nextSecondary,
+            };
+            categoryManuallyPickedRef.current = true;
+            setAutoMatchedHint(null);
+            setPrimaryCategory(nextPrimary);
+            setSecondaryCategory(nextSecondary);
+          }}
+        />
 
-                {onCreateCategory && primaryList.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreatingPrimary((v) => !v);
-                      setCreatingSub(false);
-                      setInlineCatError(null);
-                    }}
-                    className={[
-                      'flex flex-col items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-center transition-all active:scale-95 cursor-pointer border border-dashed',
-                      creatingPrimary
-                        ? 'border-sage-mint bg-sage-mint/10 text-sage-mint'
-                        : 'border-black/[0.14] dark:border-white/[0.16] text-ink-muted-light dark:text-ink-muted-dark hover:border-sage-mint/60 hover:text-sage-mint',
-                    ].join(' ')}
-                  >
-                    <span className="w-8 h-8 rounded-xl flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.06]">
-                      <Plus className="w-4 h-4" />
-                    </span>
-                    <span className="text-[11px] font-medium leading-tight">
-                      + New
-                    </span>
-                  </button>
-                )}
-              </div>
-            )}
+        {/* Collapsible Split / Refund / Exclude Options */}
+        <QuickAddSplitEditor
+          txType={txType}
+          currency={currency}
+          privacyMask={privacyMask}
+          activeCategories={activeCategories}
+          primaryCategory={primaryCategory}
+          secondaryCategory={secondaryCategory}
+          splitOpen={splitOpen}
+          onToggleSplitOpen={() => {
+            const next = !splitOpen;
+            setSplitOpen(next);
+            if (next && splitLines.length === 0) {
+              initDefaultSplits();
+            }
+            if (next) {
+              setRefundOpen(false);
+              setRefundOfTxId(null);
+              setPinPanelOpen(false);
+            }
+          }}
+          splitLines={splitLines}
+          onChangeSplitLines={setSplitLines}
+          splitRemaining={splitRemaining}
+          refundOpen={refundOpen}
+          onToggleRefundOpen={() => setRefundOpen((v) => !v)}
+          refundSearch={refundSearch}
+          onChangeRefundSearch={setRefundSearch}
+          refundOfTxId={refundOfTxId}
+          onSelectRefundOfTxId={setRefundOfTxId}
+          withdrawalCandidates={withdrawalCandidates}
+          excludeFromStats={excludeFromStats}
+          onChangeExcludeFromStats={setExcludeFromStats}
+        />
 
-            {/* Inline Primary Category Creator (div, not form!) */}
-            {onCreateCategory && (primaryList.length === 0 || creatingPrimary) && (
-              <div className="mt-2.5 rounded-2xl border border-sage-mint/30 bg-sage-mint/[0.06] p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-ink-light dark:text-ink-dark">
-                    {primaryList.length === 0
-                      ? `Create your first ${txType === 'deposit' ? 'income' : 'expense'} category`
-                      : 'New primary category'}
-                  </span>
-                  {primaryList.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCreatingPrimary(false);
-                        setInlineCatError(null);
-                      }}
-                      className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark hover:underline cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    placeholder="Category name (e.g. Food)"
-                    value={newPrimaryName}
-                    onChange={(e) => setNewPrimaryName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void handleCreatePrimaryInline();
-                      }
-                    }}
-                    className="w-full rounded-xl px-3 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Subcategory (default: General)"
-                    value={newPrimarySubName}
-                    onChange={(e) => setNewPrimarySubName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void handleCreatePrimaryInline();
-                      }
-                    }}
-                    className="w-full rounded-xl px-3 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-                  />
-                </div>
-                {inlineCatError && creatingPrimary && (
-                  <p className="text-[11px] text-coral font-medium">{inlineCatError}</p>
-                )}
-                {inlineCatError && primaryList.length === 0 && !creatingPrimary && (
-                  <p className="text-[11px] text-coral font-medium">{inlineCatError}</p>
-                )}
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={savingInlineCat}
-                    onClick={() => void handleCreatePrimaryInline()}
-                    className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint text-white hover:opacity-95 cursor-pointer disabled:opacity-50"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{savingInlineCat ? 'Adding…' : 'Create Category'}</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {primaryCategory && (secondaryList.length > 0 || onCreateCategory) && (
-            <div>
-              <span className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
-                Subcategory
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {secondaryList.map((s) => (
-                  <FilterChip
-                    key={s.id}
-                    label={s.secondary_name || 'General'}
-                    selected={secondaryCategory === s.secondary_name}
-                    onClick={() => setSecondaryCategory(s.secondary_name)}
-                  />
-                ))}
-                {onCreateCategory && (
-                  <FilterChip
-                    label="+ New"
-                    selected={creatingSub}
-                    onClick={() => {
-                      setCreatingSub((v) => !v);
-                      setCreatingPrimary(false);
-                      setInlineCatError(null);
-                    }}
-                    className="border-dashed"
-                  />
-                )}
-              </div>
-
-              {onCreateCategory && creatingSub && (
-                <div className="mt-2 rounded-xl border border-sage-mint/30 bg-sage-mint/[0.06] p-2.5 space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      placeholder={`New subcategory under ${primaryCategory}…`}
-                      value={newSubName}
-                      onChange={(e) => setNewSubName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleCreateSubInline();
-                        }
-                      }}
-                      className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-                    />
-                    <button
-                      type="button"
-                      disabled={savingInlineCat}
-                      onClick={() => void handleCreateSubInline()}
-                      className="rounded-full px-3 py-1.5 text-xs font-semibold bg-sage-mint text-white hover:opacity-95 cursor-pointer disabled:opacity-50 shrink-0"
-                    >
-                      {savingInlineCat ? 'Adding…' : 'Add'}
-                    </button>
-                  </div>
-                  {inlineCatError && (
-                    <p className="text-[11px] text-coral font-medium">{inlineCatError}</p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Notes */}
-        <div>
-          <label
-            htmlFor="tx-notes-input"
-            className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
-          >
-            Notes
-          </label>
-          <input
-            id="tx-notes-input"
-            data-testid="tx-notes-input"
-            type="text"
-            placeholder="Merchant, description, or tag…"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="w-full rounded-2xl px-3.5 py-2.5 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-          />
-        </div>
-
-        {/* Collapsible v2 Options: Split, Refund Link, Exclude */}
-        <div className="space-y-2 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-surface-muted-light/40 dark:bg-surface-muted-dark/40 p-3">
-          {/* 1. Split across categories */}
-          <div>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !splitOpen;
-                setSplitOpen(next);
-                if (next && splitLines.length === 0) {
-                  initDefaultSplits();
-                }
-                if (next) {
-                  setRefundOpen(false);
-                  setRefundOfTxId(null);
-                }
-              }}
-              className="w-full flex items-center justify-between text-xs font-medium text-ink-light dark:text-ink-dark cursor-pointer py-0.5"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Split className="w-3.5 h-3.5 text-sage-mint" />
-                <span>Split across categories</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                {splitOpen && (
-                  <PillBadge variant={Math.abs(splitRemaining) < 0.01 ? 'mint' : 'amber'}>
-                    {Math.abs(splitRemaining) < 0.01
-                      ? 'Balanced'
-                      : `Remaining ${currency}${splitRemaining.toFixed(2)}`}
-                  </PillBadge>
-                )}
-                {splitOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5 text-ink-muted-light" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light" />
-                )}
-              </span>
-            </button>
-
-            {splitOpen && (
-              <div className="mt-2.5 space-y-2">
-                {splitLines.map((line, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] p-2.5 space-y-2"
-                  >
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={line.categoryId ?? '__unmapped__'}
-                        onChange={(e) => {
-                          const cat = activeCategories.find(
-                            (c) => c.id === e.target.value,
-                          );
-                          if (!cat) return;
-                          setSplitLines((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? {
-                                    ...item,
-                                    categoryId: cat.id,
-                                    primary: cat.primary_name,
-                                    secondary: cat.secondary_name,
-                                  }
-                                : item,
-                            ),
-                          );
-                        }}
-                        className="flex-1 min-w-0 rounded-lg px-2 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-                      >
-                        {(!line.categoryId ||
-                          !activeCategories.some((c) => c.id === line.categoryId)) && (
-                          <option value={line.categoryId ?? '__unmapped__'}>
-                            {line.primary} · {line.secondary || 'General'} (Archived)
-                          </option>
-                        )}
-                        {activeCategories.map((cat) => (
-                          <option key={cat.id} value={cat.id}>
-                            {cat.primary_name} · {cat.secondary_name || 'General'}
-                          </option>
-                        ))}
-                      </select>
-
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="0.00"
-                        value={line.amountStr}
-                        onChange={(e) =>
-                          setSplitLines((prev) =>
-                            prev.map((item, i) =>
-                              i === idx ? { ...item, amountStr: e.target.value } : item,
-                            ),
-                          )
-                        }
-                        className="w-24 rounded-lg px-2 py-1.5 text-xs text-right tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]"
-                      />
-
-                      {splitLines.length > 2 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSplitLines((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          aria-label="Remove split line"
-                          className="p-1 text-coral hover:opacity-80 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    <input
-                      type="text"
-                      placeholder="Line note (optional)…"
-                      value={line.notes}
-                      onChange={(e) =>
-                        setSplitLines((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, notes: e.target.value } : item,
-                          ),
-                        )
-                      }
-                      className="w-full rounded-lg px-2 py-1 text-[11px] bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border border-black/[0.05] dark:border-white/[0.06]"
-                    />
-                  </div>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const firstCat = activeCategories[0];
-                    setSplitLines((prev) => [
-                      ...prev,
-                      {
-                        categoryId: firstCat?.id ?? null,
-                        primary: firstCat?.primary_name ?? primaryCategory ?? 'Other',
-                        secondary: firstCat?.secondary_name ?? secondaryCategory ?? 'General',
-                        amountStr: splitRemaining > 0 ? splitRemaining.toFixed(2) : '',
-                        notes: '',
-                      },
-                    ]);
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-sage-mint hover:underline cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add split line</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* 2. Link as refund (only for deposits when not split) */}
-          {txType === 'deposit' && !splitOpen && (
-            <div className="pt-1.5 border-t border-black/[0.05] dark:border-white/[0.06]">
+        {/* Inline Pin as Template Action */}
+        {onSaveSetting && !splitOpen && primaryCategory && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setRefundOpen((v) => !v)}
-                className="w-full flex items-center justify-between text-xs font-medium text-ink-light dark:text-ink-dark cursor-pointer py-0.5"
+                data-testid="tx-pin-template-toggle"
+                onClick={handleOpenPinPanel}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark hover:text-sage-mint cursor-pointer transition-colors"
               >
-                <span className="inline-flex items-center gap-1.5">
-                  <Link2 className="w-3.5 h-3.5 text-sage-mint" />
-                  <span>Link as refund</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  {refundOfTxId && <PillBadge variant="mint">Linked</PillBadge>}
-                  {refundOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 text-ink-muted-light" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light" />
-                  )}
-                </span>
+                <BookmarkPlus className="w-3.5 h-3.5 text-sage-mint" />
+                <span>{pinPanelOpen ? 'Cancel pinning' : 'Pin as template'}</span>
               </button>
-
-              {refundOpen && (
-                <div className="mt-2 space-y-2">
-                  <input
-                    type="text"
-                    placeholder="Search prior expenses by category, note, or date…"
-                    value={refundSearch}
-                    onChange={(e) => setRefundSearch(e.target.value)}
-                    className="w-full rounded-xl px-3 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
-                  />
-
-                  <div className="max-h-36 overflow-y-auto space-y-1">
-                    {refundOfTxId && (
-                      <button
-                        type="button"
-                        onClick={() => setRefundOfTxId(null)}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] text-coral hover:bg-coral/10 cursor-pointer"
-                      >
-                        Clear refund link
-                      </button>
-                    )}
-                    {withdrawalCandidates.length === 0 ? (
-                      <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark px-1">
-                        No matching withdrawal transactions found.
-                      </p>
-                    ) : (
-                      withdrawalCandidates.map((tx) => {
-                        const selected = refundOfTxId === tx.id;
-                        return (
-                          <button
-                            key={tx.id}
-                            type="button"
-                            onClick={() => setRefundOfTxId(tx.id)}
-                            className={[
-                              'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[11px] border cursor-pointer transition-colors',
-                              selected
-                                ? 'border-sage-mint bg-sage-mint/12'
-                                : 'border-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.05]',
-                            ].join(' ')}
-                          >
-                            <div className="min-w-0">
-                              <span className="font-medium block truncate">
-                                {tx.primary_category}
-                                {tx.notes ? ` · ${tx.notes}` : ''}
-                              </span>
-                              <span className="text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-                                {tx.date}
-                              </span>
-                            </div>
-                            <TabularAmount
-                              amount={tx.amount}
-                              currency={currency}
-                              className="shrink-0 font-semibold"
-                            />
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
+              {pinSavedToast && (
+                <span
+                  data-testid="tx-pin-template-saved"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-sage-mint"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Pinned</span>
+                </span>
               )}
             </div>
-          )}
 
-          {/* 3. Exclude from stats */}
-          <div className="pt-1.5 border-t border-black/[0.05] dark:border-white/[0.06]">
-            <label className="inline-flex items-center gap-2 text-xs text-ink-light dark:text-ink-dark cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={excludeFromStats}
-                onChange={(e) => setExcludeFromStats(e.target.checked)}
-                className="rounded border-black/20 text-sage-mint focus:ring-sage-mint"
-              />
-              <span>Exclude from stats (transfers, internal moves)</span>
-            </label>
+            {pinPanelOpen && (
+              <div
+                data-testid="tx-pin-template-panel"
+                className="rounded-2xl border border-sage-mint/30 bg-sage-mint/[0.06] p-3 space-y-2.5"
+              >
+                <div>
+                  <label
+                    htmlFor="tx-pin-label-input"
+                    className="block text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+                  >
+                    Template label
+                  </label>
+                  <input
+                    id="tx-pin-label-input"
+                    data-testid="tx-pin-label-input"
+                    type="text"
+                    placeholder="e.g. Groceries, Rent, Coffee…"
+                    value={pinLabelDraft}
+                    onChange={(e) => setPinLabelDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveTemplate();
+                      }
+                    }}
+                    className="w-full rounded-xl px-3 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs text-ink-light dark:text-ink-dark cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      data-testid="tx-pin-include-amount"
+                      checked={pinIncludeAmount}
+                      disabled={totalAmountAbs <= 0}
+                      onChange={(e) => setPinIncludeAmount(e.target.checked)}
+                      className="rounded border-black/20 text-sage-mint focus:ring-sage-mint disabled:opacity-40"
+                    />
+                    <span>
+                      {totalAmountAbs > 0
+                        ? `Include amount (${privacyMask ? '••••' : `${currency}${totalAmountAbs.toFixed(2)}`})`
+                        : 'Leave amount blank (enter each time)'}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="tx-pin-template-save"
+                    onClick={handleSaveTemplate}
+                    className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-sage-mint text-white hover:opacity-95 cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>Save template</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         {errorMsg && (
           <p className="text-xs text-coral font-medium">{errorMsg}</p>

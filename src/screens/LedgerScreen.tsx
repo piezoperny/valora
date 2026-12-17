@@ -3,11 +3,9 @@ import {
   Bookmark,
   Check,
   ChevronDown,
-  Copy,
   EyeOff,
   GitBranch,
   LayoutList,
-  Pencil,
   Plus,
   RotateCcw,
   Search,
@@ -20,6 +18,13 @@ import {
   X,
 } from 'lucide-react';
 import { normalizeLedger } from '../domain/ledger';
+import {
+  createTemplateInputFromTransaction,
+  parseQuickAddTemplates,
+  QUICK_ADD_TEMPLATES_SETTING_KEY,
+  serializeQuickAddTemplates,
+  upsertQuickAddTemplate,
+} from '../domain/quickAddMemory';
 import type { Category, Transaction } from '../types/models';
 import {
   BottomSheetOrModal,
@@ -34,6 +39,7 @@ import {
   CsvImportModal,
   type CsvImportRowInput,
 } from '../components/forms/CsvImportModal';
+import { LedgerRowActions } from '../components/ledger/LedgerRowActions';
 
 export interface LedgerScreenProps {
   transactions: readonly Transaction[];
@@ -208,6 +214,37 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const [confirmHardDeleteId, setConfirmHardDeleteId] = useState<string | null>(
     null,
   );
+  const [justPinnedId, setJustPinnedId] = useState<string | null>(null);
+  const pinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pinTimerRef.current !== null) {
+        window.clearTimeout(pinTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handlePinAsTemplate = onSaveSetting
+    ? (tx: Transaction) => {
+        const existing = parseQuickAddTemplates(
+          settings?.[QUICK_ADD_TEMPLATES_SETTING_KEY],
+        );
+        const input = createTemplateInputFromTransaction(tx);
+        const next = upsertQuickAddTemplate(existing, input);
+        void onSaveSetting(
+          QUICK_ADD_TEMPLATES_SETTING_KEY,
+          serializeQuickAddTemplates(next),
+        );
+        setJustPinnedId(tx.id);
+        if (pinTimerRef.current !== null) {
+          window.clearTimeout(pinTimerRef.current);
+        }
+        pinTimerRef.current = window.setTimeout(() => {
+          setJustPinnedId((curr) => (curr === tx.id ? null : curr));
+        }, 1800);
+      }
+    : undefined;
 
   useEffect(() => {
     if (!catDropdownOpen && !viewsDropdownOpen && !bulkCatPickerOpen) return;
@@ -1493,46 +1530,15 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                       </td>
                       <td className="py-2.5 pl-2.5 pr-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
-                          {onDuplicateTransaction && (
-                            <button
-                              type="button"
-                              title="Duplicate"
-                              aria-label={`Duplicate transaction ${tx.notes || tx.primary_category}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onDuplicateTransaction(tx);
-                              }}
-                              className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-sage-mint hover:bg-sage-mint/10 transition-colors cursor-pointer"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            title="Edit"
-                            aria-label={`Edit transaction ${tx.notes || tx.primary_category}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onEditTransaction(tx);
-                            }}
-                            className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Delete"
-                            aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              Promise.resolve(onDeleteTransaction(tx.id)).catch((err) => {
-                                console.error('Failed to delete transaction:', err);
-                              });
-                            }}
-                            className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-coral hover:bg-coral/10 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <LedgerRowActions
+                            tx={tx}
+                            showEditButton
+                            isJustPinned={justPinnedId === tx.id}
+                            onPinAsTemplate={handlePinAsTemplate}
+                            onDuplicateTransaction={onDuplicateTransaction}
+                            onEditTransaction={onEditTransaction}
+                            onDeleteTransaction={onDeleteTransaction}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -1673,34 +1679,13 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                               className="text-sm font-semibold mr-1"
                             />
                           )}
-                          {onDuplicateTransaction && (
-                            <button
-                              type="button"
-                              title="Duplicate"
-                              aria-label={`Duplicate transaction ${tx.notes || tx.primary_category}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onDuplicateTransaction(tx);
-                              }}
-                              className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-sage-mint hover:bg-sage-mint/10 transition-colors cursor-pointer"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            title="Delete"
-                            aria-label={`Delete transaction ${tx.notes || tx.primary_category}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              Promise.resolve(onDeleteTransaction(tx.id)).catch((err) => {
-                                console.error('Failed to delete transaction:', err);
-                              });
-                            }}
-                            className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-coral hover:bg-coral/10 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <LedgerRowActions
+                            tx={tx}
+                            isJustPinned={justPinnedId === tx.id}
+                            onPinAsTemplate={handlePinAsTemplate}
+                            onDuplicateTransaction={onDuplicateTransaction}
+                            onDeleteTransaction={onDeleteTransaction}
+                          />
                         </div>
                       </div>
                     );

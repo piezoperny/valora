@@ -1809,6 +1809,9 @@ export function App() {
         categories={categories}
         transactions={transactions}
         currency={currency}
+        privacyMask={privacyMask}
+        settings={settings}
+        onSaveSetting={handleSaveSetting}
         initialTransaction={editingTx}
         initialSplits={editingSplits}
         mode={txModalMode}
