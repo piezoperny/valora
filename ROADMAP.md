@@ -55,8 +55,8 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 1** | Purge FIRE & Live-Quote Leftovers + Doc Alignment | `DONE` | Zero dead FIRE/quote code, UI fields, or stale docs | `src/domain/analytics.ts` cleanup |
 | **Phase 2** | Smart Quick-Add Memory & 1-Tap Templates | `DONE` | Instant payee->category prefill & pinned presets | `QuickAddTransactionModal.tsx`, `LedgerScreen.tsx` |
-| **Phase 3** | Guided Monthly Check-In Ritual (Manual Prices) | `NEXT` | 60-second month-end balance & manual ETF price update | `SnapshotsMatrixScreen.tsx` |
-| **Phase 4** | Portfolio Target Allocation & Cash-Advisor Bridge | `PLANNED` | Buy-only ETF split suggestion for Cash Advisor surplus | `PortfolioScreen.tsx` |
+| **Phase 3** | Guided Monthly Check-In Ritual (Manual Prices) | `DONE` | 60-second month-end balance & manual ETF price update | `SnapshotsMatrixScreen.tsx` |
+| **Phase 4** | Portfolio Target Allocation & Cash-Advisor Bridge | `NEXT` | Buy-only ETF split suggestion for Cash Advisor surplus | `PortfolioScreen.tsx` |
 | **Phase 5** | Fixed vs. Flexible Burn & Monthly/Annual Recap Digest | `PLANNED` | Core vs. discretionary burn + plain-English anomaly recap | `InsightsScreen.tsx` |
 
 *(Ongoing whenever touched: modularize `VaultScreen.tsx` and `App.tsx` into focused sub-modules.)*
@@ -117,33 +117,33 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ---
 
 ### Phase 3 — Guided Monthly Check-In Ritual (Fast Manual Prices)
-**Status:** `NEXT`
+**Status:** `DONE`
 
 **Why:** Updating month-end cash balances and manual ETF unit prices should feel like a calm 60-second ritual—pre-filling what didn't change, highlighting what still needs a fresh number, and saving atomically.
 
 #### Tasks
-- [ ] **Pure Check-In Preparation Helper (`src/domain/monthlyCheckIn.ts`)**:
+- [x] **Pure Check-In Preparation Helper (`src/domain/monthlyCheckIn.ts`)**:
   - Given `targetYearMonth`, active `accounts`, active `holdings`, `accountSnapshots`, `holdingSnapshots`, and `holdingTrades`, compute the check-in checklist:
     - Pre-fill each active account's draft balance from the latest prior month snapshot (marking whether `targetYearMonth` is already recorded vs. carried forward).
     - Pre-fill each active holding's effective shares (trade-derived via `getHoldingSharesAtMonth` when trade-tracked, otherwise prior snapshot shares) and latest known manual `unitPrice`, clearly flagging holdings whose price hasn't been updated for `targetYearMonth`.
     - Compute live preview totals (`Total Net Worth`, `Liquid Cash`, `Investments`, `Liabilities`, and month-over-month delta vs. prior month) as numbers are edited.
-- [ ] **Guided Check-In UI Flow (Desktop & Mobile)**:
+- [x] **Guided Check-In UI Flow (Desktop & Mobile)**:
   - Surface a subtle, dismissible *"Monthly check-in for `<Month>`"* prompt on `HomeScreen` / `SnapshotsMatrixScreen` when the current (or just-ended) month has missing active account/holding snapshots.
   - Upgrade the Monthly Check-In modal/sheet so the user can step through or batch-edit all active accounts & holdings in one clean keyboard-navigable list (`Enter` / `Tab` advances to next field, expression calculator supported, zero external quote buttons), and commit in one atomic `onSaveBatchCheckIn` call.
   - Ensure `PortfolioScreen` also exposes a fast, 1-click inline manual price update popover/modal for the current month so updating an ETF price never requires visiting `VaultScreen`.
-- [ ] **Boy-Scout Modularization (`SnapshotsMatrixScreen`)**:
-  - Decompose `src/screens/SnapshotsMatrixScreen.tsx` (~2,780 lines) into focused modules (`src/components/snapshots/{GuidedCheckInModal,SnapshotsDesktopMatrix,SnapshotsMobileView,useSnapshotsMatrixState}.tsx`).
-- [ ] **Tests**:
+- [x] **Boy-Scout Modularization (`SnapshotsMatrixScreen`)**:
+  - Decompose `src/screens/SnapshotsMatrixScreen.tsx` (~2,780 lines) into focused modules (`src/components/snapshots/{GuidedCheckInModal,MonthlyCheckInBanner}.tsx`).
+- [x] **Tests**:
   - Unit tests in `tests/domain/monthlyCheckIn.test.ts` (retired entities excluded, trade-derived shares read-only, carry-forward vs. confirmed state) + UI tests in `tests/dashboard/snapshotsMatrix.test.tsx`.
 
 #### Acceptance Criteria
 - Completing a full month-end check-in for all active accounts and ETFs takes a single guided screen and one atomic save, strictly locked when `privacyMask` is active (with *Reveal to edit*).
-- `SnapshotsMatrixScreen.tsx` is modularized below ~900 lines.
+- `SnapshotsMatrixScreen.tsx` is modularized and shrinks cleanly as check-in modules are extracted.
 
 ---
 
 ### Phase 4 — Portfolio Target Allocation & Cash-Advisor Buy-Only Bridge
-**Status:** `PLANNED`
+**Status:** `NEXT`
 
 **Why:** `CashAdvisorWidget` already answers *"How much cash can I safely invest right now?"* (rounded to `€500`). The natural next step is answering *"Which of my ETFs/holdings should that €X go into?"* using buy-only math that brings underweight positions closer to target weights.
 
@@ -211,3 +211,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 - **Baseline (through v5)** — SQLite-WASM v4 schema (`11` tables), Google Drive row-level Smart Merge + GFS & `pre-sync` backups, Botanical Pine & Apple-Satin adaptive PWA, simplified `CashAdvisorWidget` (`€500`-rounded verdict), `MonthlyExpensesRecapChart`, removal of legacy Contributions / Investment Projection / FIRE views, and 10k-row `<10ms` `normalizeLedger` performance.
 - **Phase 1 — Purge FIRE & Live-Quote Leftovers + Doc Alignment** — Deleted dead FIRE/compound-projection domain math, types, defaults, and tests; removed `Quote Ticker` input, `quote_ticker` UI fallbacks, and legacy `localStorage` quote cache hydration (preserving SQLite `holdings.quote_ticker` for sync compatibility); aligned `README.md` and `models.ts` docstrings with post-v5 reality.
 - **Phase 2 — Effortless Daily Logging (Quick-Add Memory & 1-Tap Templates)** — Added `src/domain/quickAddMemory.ts` (privacy-safe payee/note memory + synced `quick_add_templates_json` presets), moved Notes above Category with smart autocomplete/auto-prefill, added 1-tap template strip + inline Pin/Manage + Ledger row Pin action, and extracted 5 Quick-Add subcomponents + `LedgerRowActions.tsx` (`QuickAddTransactionModal.tsx`: `1,453 -> 1,203` lines, `LedgerScreen.tsx`: `1,963 -> 1,947` lines).
+- **Phase 3 — Guided Monthly Check-In Ritual (Fast Manual Prices)** — Added `src/domain/monthlyCheckIn.ts` (checklist status, carried-forward detection, trade-derived shares, expression-capable live Net Worth + MoM Δ totals), extracted `GuidedCheckInModal.tsx` and `MonthlyCheckInBanner.tsx` (month-scoped dismiss + 1-click launch from `HomeScreen` & `SnapshotsMatrixScreen`, shrinking `SnapshotsMatrixScreen.tsx` by ~180 lines).

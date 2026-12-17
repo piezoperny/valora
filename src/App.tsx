@@ -209,6 +209,7 @@ const ConflictRowSummary: React.FC<{
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [pendingCheckInYm, setPendingCheckInYm] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(readStoredTheme);
   const [privacyMask, setPrivacyMask] = useState<boolean>(readStoredPrivacyMask);
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -1602,6 +1603,7 @@ export function App() {
                 monthlySnapshots={monthlySnapshots}
                 accountSnapshots={accountSnapshots}
                 holdingSnapshots={holdingSnapshots}
+                holdingTrades={holdingTrades}
                 transactions={transactions}
                 accounts={accounts}
                 holdings={holdings}
@@ -1611,6 +1613,10 @@ export function App() {
                 privacyMask={privacyMask}
                 onDataReload={loadAllData}
                 onNavigate={setActiveTab}
+                onStartMonthlyCheckIn={(ym) => {
+                  setPendingCheckInYm(ym);
+                  setActiveTab('snapshots');
+                }}
                 onAddTransaction={() => {
                   setTxModalMode('create');
                   setEditingTx(null);
@@ -1708,6 +1714,8 @@ export function App() {
                   onAddEtf={handleAddEtf}
                   onUpdateAccountMetadata={handleUpdateAccountMetadata}
                   onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
+                  initialOpenCheckInYm={pendingCheckInYm}
+                  onConsumeInitialOpenCheckIn={() => setPendingCheckInYm(null)}
                 />
               )}
 

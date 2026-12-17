@@ -418,4 +418,73 @@ describe('SnapshotsMatrixScreen M2b overhaul', () => {
 
     expect((within(mobileSection).getByDisplayValue('6250') as HTMLInputElement).value).toBe('6250');
   });
+
+  it('shows dismissible MonthlyCheckInBanner when month is incomplete, opens GuidedCheckInModal with status badges, evaluates expressions, and saves atomically', async () => {
+    localStorage.removeItem('valora_checkin_dismissed_ym');
+    const onSaveBatchCheckIn = vi.fn().mockResolvedValue(undefined);
+    const acc1 = makeAccount('acc-1', 'Main Bank');
+    const acc2 = makeAccount('acc-2', 'Savings');
+    const prevYm =
+      CURRENT_MONTH === 1
+        ? `${CURRENT_YEAR - 1}-12`
+        : `${CURRENT_YEAR}-${String(CURRENT_MONTH - 1).padStart(2, '0')}`;
+
+    render(
+      <SnapshotsMatrixScreen
+        accounts={[acc1, acc2]}
+        holdings={[]}
+        monthlySnapshots={[makeMonthly(prevYm), makeMonthly(CURRENT_YM)]}
+        accountSnapshots={[
+          makeAccSnap(prevYm, acc1.id, 3000),
+          makeAccSnap(prevYm, acc2.id, 5000),
+          makeAccSnap(CURRENT_YM, acc1.id, 3500),
+        ]}
+        transactions={[]}
+        onSaveAccountSnapshot={vi.fn()}
+        onSaveEtfSnapshot={vi.fn()}
+        onSaveBatchCheckIn={onSaveBatchCheckIn}
+        onAddAccount={vi.fn()}
+        onAddEtf={vi.fn()}
+      />,
+    );
+
+    // Banner shows "1 of 2 updated"
+    const banner = screen.getByTestId('monthly-checkin-banner');
+    expect(within(banner).getByTestId('monthly-checkin-progress-text').textContent).toContain(
+      '1 of 2 updated',
+    );
+
+    // Click Start check-in -> opens GuidedCheckInModal
+    fireEvent.click(within(banner).getByTestId('monthly-checkin-start-btn'));
+    expect(screen.getByTestId('guided-checkin-live-summary')).toBeTruthy();
+    expect(screen.getByTestId(`checkin-acc-row-${acc1.id}`).textContent).toContain('Updated');
+    expect(screen.getByTestId(`checkin-acc-row-${acc2.id}`).textContent).toContain('Carried from');
+
+    // Type an arithmetic expression in Savings and press Enter -> evaluates to 5450
+    const acc1Input = screen.getByTestId(`checkin-acc-input-${acc1.id}`) as HTMLInputElement;
+    const acc2Input = screen.getByTestId(`checkin-acc-input-${acc2.id}`) as HTMLInputElement;
+    fireEvent.keyDown(acc1Input, { key: 'Enter' });
+    expect(document.activeElement).toBe(acc2Input);
+
+    fireEvent.change(acc2Input, { target: { value: '5000+450' } });
+    fireEvent.blur(acc2Input);
+    expect(acc2Input.value).toBe('5450');
+
+    // Save commits all active accounts atomically
+    fireEvent.click(screen.getByTestId('guided-checkin-save-btn'));
+    expect(onSaveBatchCheckIn).toHaveBeenCalledWith({
+      yearMonth: CURRENT_YM,
+      accounts: [
+        { accountId: acc1.id, balance: 3500 },
+        { accountId: acc2.id, balance: 5450 },
+      ],
+      etfs: [],
+    });
+
+    // Dismissing banner hides it for this month
+    fireEvent.click(screen.getByTestId('monthly-checkin-dismiss-btn'));
+    expect(screen.queryByTestId('monthly-checkin-banner')).toBeNull();
+    expect(localStorage.getItem('valora_checkin_dismissed_ym')).toBe(CURRENT_YM);
+    localStorage.removeItem('valora_checkin_dismissed_ym');
+  });
 });

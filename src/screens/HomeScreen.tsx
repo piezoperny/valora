@@ -21,6 +21,7 @@ import type {
   CategoryBudget,
   Holding,
   HoldingSnapshot,
+  HoldingTrade,
   MonthlySnapshot,
   Transaction,
 } from '../types/models';
@@ -41,12 +42,14 @@ import {
   type DashboardWidgetConfig,
   type DashboardWidgetId,
 } from '../components/dashboard';
+import { MonthlyCheckInBanner } from '../components/snapshots/MonthlyCheckInBanner';
 import { SegmentedControl } from '../components/ui';
 
 export interface HomeScreenProps {
   monthlySnapshots: readonly MonthlySnapshot[];
   accountSnapshots: readonly AccountSnapshot[];
   holdingSnapshots?: readonly HoldingSnapshot[];
+  holdingTrades?: readonly HoldingTrade[];
   transactions: readonly Transaction[];
   accounts: readonly Account[];
   holdings: readonly Holding[];
@@ -56,6 +59,7 @@ export interface HomeScreenProps {
   privacyMask?: boolean;
   onDataReload?: () => Promise<void> | void;
   onNavigate?: (tab: 'home' | 'ledger' | 'portfolio' | 'snapshots' | 'insights' | 'vault') => void;
+  onStartMonthlyCheckIn?: (yearMonth: string) => void;
   onAddTransaction?: () => void;
   onAddAccount?: () => void;
   onAddEtf?: () => void;
@@ -73,6 +77,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   monthlySnapshots,
   accountSnapshots,
   holdingSnapshots = [],
+  holdingTrades = [],
   transactions,
   accounts,
   holdings,
@@ -82,6 +87,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   privacyMask: controlledPrivacyMask,
   onDataReload,
   onNavigate,
+  onStartMonthlyCheckIn,
   onAddTransaction,
   onAddAccount,
   onUpsertCategoryBudget,
@@ -348,6 +354,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Dismissible Monthly Check-In Prompt */}
+      {(onStartMonthlyCheckIn || onNavigate) && (
+        <MonthlyCheckInBanner
+          accounts={accounts}
+          holdings={holdings}
+          accountSnapshots={accountSnapshots}
+          holdingSnapshots={holdingSnapshots}
+          holdingTrades={holdingTrades}
+          onStartCheckIn={(ym) => {
+            if (onStartMonthlyCheckIn) {
+              onStartMonthlyCheckIn(ym);
+            } else {
+              onNavigate?.('snapshots');
+            }
+          }}
+        />
+      )}
 
       {/* Customizable MoneyMatter Widget Grid */}
       {visibleWidgets.length === 0 ? (
