@@ -106,23 +106,9 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
     ],
   );
 
-  const badgeProps = useMemo(() => {
-    switch (advisor.status) {
-      case 'ready_to_invest':
-        return { variant: 'mint' as const, label: 'Ready to invest' };
-      case 'on_target':
-        return { variant: 'lavender' as const, label: 'On target' };
-      case 'build_cushion':
-        return { variant: 'amber' as const, label: 'Build cushion' };
-      default:
-        return { variant: 'neutral' as const, label: 'Needs data' };
-    }
-  }, [advisor.status]);
-
   // Visual bar geometry:
-  // - If availableCash <= totalCashTarget: bar spans 0..totalCashTarget (fill = coveragePct%)
-  // - If availableCash > totalCashTarget: bar spans 0..availableCash, split into
-  //   target segment (left) + investable surplus segment (right) with a target tick mark.
+  // - Below/at target: fills 0..100% toward emergency fund target
+  // - Above target: muted neutral bar for safety reserve + bright mint bar for investable surplus
   const barSegments = useMemo(() => {
     if (advisor.totalCashTarget <= 0) {
       return {
@@ -145,8 +131,8 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
       };
     }
     const targetPct = Math.max(
-      12,
-      Math.min(92, (advisor.totalCashTarget / advisor.availableCash) * 100),
+      14,
+      Math.min(90, (advisor.totalCashTarget / advisor.availableCash) * 100),
     );
     return {
       mode: 'surplus' as const,
@@ -188,60 +174,60 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
     }
   };
 
-  const expenseLabel = advisor.isManualExpenseOverride
+  const expenseSourceTag = advisor.isManualExpenseOverride
     ? 'Manual'
     : advisor.usedCurrentMonthFallback
       ? 'This mo'
-      : `${advisor.config.expenseWindowMonths}M avg`;
-
-  const subtitleParts = [
-    `${formatMonths(advisor.config.targetRunwayMonths)} target`,
-    expenseLabel,
-  ];
-  if (advisor.extraCashReserve > 0 && !privacyMask) {
-    subtitleParts.push(
-      `+${currency}${Math.round(advisor.extraCashReserve).toLocaleString()} reserve`,
-    );
-  }
+      : `${advisor.config.expenseWindowMonths}M`;
 
   return (
     <Card padding="md" data-testid="widget-cash-advisor">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2 mb-3">
+      {/* Header + Hero Verdict */}
+      <div className="flex items-start justify-between gap-2 mb-3.5">
         <div>
           <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
-            Cash &amp; invest advisor · {subtitleParts.join(' · ')}
+            Cash &amp; invest advisor
           </p>
 
-          <div className="flex flex-wrap items-baseline gap-2 mt-1">
+          <div
+            className="flex flex-wrap items-baseline gap-2 mt-1"
+            data-testid="cash-advisor-verdict"
+          >
             {advisor.status === 'insufficient_data' ? (
               <span className="text-lg font-semibold text-ink-muted-light dark:text-ink-muted-dark">
                 No expense baseline yet
               </span>
-            ) : (
+            ) : advisor.status === 'on_target' ? (
               <>
-                {privacyMask ? (
-                  <span className="text-2xl font-bold tracking-tight tabular-nums">
-                    {currency}••••
-                  </span>
-                ) : (
-                  <TabularAmount
-                    amount={
-                      advisor.status === 'ready_to_invest'
-                        ? advisor.investableSurplus
-                        : advisor.status === 'build_cushion'
-                          ? advisor.cushionShortfall
-                          : advisor.availableCash
-                    }
-                    currency={currency}
-                    decimals={0}
-                    className="text-2xl font-bold tracking-tight"
-                  />
-                )}
-                <PillBadge variant={badgeProps.variant} size="sm">
-                  {badgeProps.label}
+                <span className="text-2xl font-bold tracking-tight text-ink-light dark:text-ink-dark">
+                  On target
+                </span>
+                <PillBadge variant="lavender" size="sm">
+                  Hold
                 </PillBadge>
               </>
+            ) : (
+              <span className="text-2xl font-bold tracking-tight tabular-nums inline-flex items-baseline gap-1.5">
+                <span
+                  className={
+                    advisor.status === 'ready_to_invest'
+                      ? 'text-pine dark:text-sage-mint'
+                      : 'text-amber-600 dark:text-amber-pastel'
+                  }
+                >
+                  {advisor.status === 'ready_to_invest' ? 'Invest' : 'Retire'}
+                </span>
+                {privacyMask ? (
+                  <span>{currency}••••</span>
+                ) : (
+                  <TabularAmount
+                    amount={advisor.recommendedActionAmount}
+                    currency={currency}
+                    decimals={0}
+                    className="font-bold"
+                  />
+                )}
+              </span>
             )}
           </div>
         </div>
@@ -272,16 +258,12 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
         </button>
       </div>
 
-      {/* Verdict caption & Runway progress bar */}
+      {/* Emergency fund runway bar */}
       {advisor.status !== 'insufficient_data' ? (
         <div className="mb-3.5">
           <div className="flex items-center justify-between text-xs mb-1.5 tabular-nums">
             <span className="text-ink-muted-light dark:text-ink-muted-dark">
-              {advisor.status === 'ready_to_invest'
-                ? 'Cash above your runway target'
-                : advisor.status === 'build_cushion'
-                  ? 'Needed to reach your runway target'
-                  : 'Your cash cushion matches your target'}
+              Emergency fund
             </span>
             <span className="font-semibold text-ink-light dark:text-ink-dark">
               {privacyMask
@@ -295,7 +277,7 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
           <div
             className="relative h-2.5 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden"
             role="progressbar"
-            aria-label="Emergency cash runway progress"
+            aria-label="Emergency fund runway progress"
             aria-valuenow={
               advisor.coveragePct !== null
                 ? Math.round(Math.min(200, advisor.coveragePct))
@@ -307,7 +289,7 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
             {barSegments.mode === 'surplus' ? (
               <div className="flex h-full w-full">
                 <div
-                  className="h-full bg-pine/65 dark:bg-pine/75 transition-all"
+                  className="h-full bg-black/15 dark:bg-white/25 transition-all"
                   style={{ width: `${barSegments.targetPct.toFixed(1)}%` }}
                 />
                 <div
@@ -320,7 +302,7 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
                 className={[
                   'h-full rounded-full transition-all',
                   advisor.status === 'on_target'
-                    ? 'bg-pine'
+                    ? 'bg-sage-mint'
                     : barSegments.fillPct >= 60
                       ? 'bg-amber-pastel'
                       : 'bg-coral',
@@ -337,19 +319,6 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
               />
             ) : null}
           </div>
-
-          {barSegments.mode === 'surplus' ? (
-            <div className="flex items-center justify-between text-[11px] text-ink-muted-light dark:text-ink-muted-dark mt-1">
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-pine/70" />
-                <span>Safety reserve</span>
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-sage-mint" />
-                <span>Investable surplus</span>
-              </span>
-            </div>
-          ) : null}
         </div>
       ) : (
         <div className="mb-3 rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 px-3 py-2.5 text-xs text-ink-muted-light dark:text-ink-muted-dark flex items-center justify-between gap-2">
@@ -369,84 +338,30 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
         </div>
       )}
 
-      {/* Key metrics row */}
-      <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-black/[0.05] dark:border-white/[0.06] text-xs">
-        <div>
-          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-            Available cash
-          </p>
-          <p className="font-semibold tabular-nums mt-0.5">
-            {privacyMask ? (
-              `${currency}••••`
-            ) : (
+      {/* Clean single-line Avg Expense footer */}
+      <div className="pt-2.5 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-xs">
+        <span className="text-ink-muted-light dark:text-ink-muted-dark">
+          Avg expense{' '}
+          <span className="text-[11px] opacity-80">({expenseSourceTag})</span>
+        </span>
+        <span className="font-semibold tabular-nums">
+          {privacyMask ? (
+            `${currency}••••/mo`
+          ) : advisor.effectiveMonthlyExpense > 0 ? (
+            <>
               <TabularAmount
-                amount={advisor.availableCash}
+                amount={advisor.effectiveMonthlyExpense}
                 currency={currency}
                 decimals={0}
               />
-            )}
-          </p>
-          {advisor.creditCardBalance > 0 && !privacyMask ? (
-            <p className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-              −{currency}
-              {Math.round(advisor.creditCardBalance).toLocaleString()} cards
-            </p>
-          ) : null}
-        </div>
-
-        <div>
-          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-            Target reserve
-          </p>
-          <p className="font-semibold tabular-nums mt-0.5">
-            {privacyMask ? (
-              `${currency}••••`
-            ) : (
-              <TabularAmount
-                amount={advisor.totalCashTarget}
-                currency={currency}
-                decimals={0}
-              />
-            )}
-          </p>
-          {advisor.extraCashReserve > 0 && !privacyMask ? (
-            <p className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-              incl. {currency}
-              {Math.round(advisor.extraCashReserve).toLocaleString()} extra
-            </p>
-          ) : null}
-        </div>
-
-        <div className="text-right">
-          <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-            Avg expense
-          </p>
-          <p className="font-semibold tabular-nums mt-0.5">
-            {privacyMask ? (
-              `${currency}••••/mo`
-            ) : advisor.effectiveMonthlyExpense > 0 ? (
-              <>
-                <TabularAmount
-                  amount={advisor.effectiveMonthlyExpense}
-                  currency={currency}
-                  decimals={0}
-                />
-                <span className="font-normal text-ink-muted-light dark:text-ink-muted-dark">
-                  /mo
-                </span>
-              </>
-            ) : (
-              '—'
-            )}
-          </p>
-          <p className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
-            {advisor.isManualExpenseOverride
-              ? 'Custom override'
-              : advisor.expenseMonthsUsed > 0
-                ? `${advisor.expenseMonthsUsed} mo used`
-                : 'No history'}
-          </p>
-        </div>
+              <span className="font-normal text-ink-muted-light dark:text-ink-muted-dark">
+                /mo
+              </span>
+            </>
+          ) : (
+            '—'
+          )}
+        </span>
       </div>
 
       {/* Collapsible inline tuning panel */}
@@ -455,6 +370,41 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
           data-testid="cash-advisor-settings-panel"
           className="mt-3.5 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-3"
         >
+          {/* Compact exact breakdown while tuning */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 px-2.5 py-1.5 text-[11px] tabular-nums text-ink-muted-light dark:text-ink-muted-dark">
+            <span>
+              Cash:{' '}
+              <strong className="text-ink-light dark:text-ink-dark">
+                {privacyMask ? (
+                  `${currency}••••`
+                ) : (
+                  <TabularAmount
+                    amount={advisor.availableCash}
+                    currency={currency}
+                    decimals={0}
+                  />
+                )}
+              </strong>
+              {advisor.creditCardBalance > 0 && !privacyMask
+                ? ` (−${currency}${Math.round(advisor.creditCardBalance).toLocaleString()} cards)`
+                : ''}
+            </span>
+            <span>
+              Target:{' '}
+              <strong className="text-ink-light dark:text-ink-dark">
+                {privacyMask ? (
+                  `${currency}••••`
+                ) : (
+                  <TabularAmount
+                    amount={advisor.totalCashTarget}
+                    currency={currency}
+                    decimals={0}
+                  />
+                )}
+              </strong>
+            </span>
+          </div>
+
           {/* Runway target stepper + presets */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">

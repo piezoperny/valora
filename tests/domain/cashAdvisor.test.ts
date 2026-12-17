@@ -140,8 +140,47 @@ describe('cashAdvisor.ts', () => {
     expect(result.emergencyFundTarget).toBeCloseTo(10800, 5); // 9 * 1200
     expect(result.currentRunwayMonths).toBeCloseTo(12.5, 5); // 15000 / 1200
     expect(result.investableSurplus).toBeCloseTo(4200, 5);
+    expect(result.recommendedActionAmount).toBe(4000); // 4200 rounded to nearest €500
     expect(result.cushionShortfall).toBe(0);
     expect(result.status).toBe('ready_to_invest');
+  });
+
+  it('keeps deltas under €500 as on_target and rounds larger Invest/Retire amounts to the nearest €500', () => {
+    const accounts = [makeAccount('checking', 'cash_liquidity', 0)];
+    const transactions = [makeTx('m1', '2026-11-10', -1000)];
+
+    // €400 short -> still on_target (won't tell user to retire investments for <€500)
+    const smallShortfall = computeCashAdvisor({
+      transactions,
+      accounts,
+      accountSnapshots: [makeAccSnap('2026-12', 'checking', 8600)],
+      asOfYearMonth: '2026-12',
+      config: { targetRunwayMonths: 9 },
+    });
+    expect(smallShortfall.status).toBe('on_target');
+    expect(smallShortfall.recommendedActionAmount).toBe(0);
+
+    // €1,300 short -> Retire €1,500
+    const largerShortfall = computeCashAdvisor({
+      transactions,
+      accounts,
+      accountSnapshots: [makeAccSnap('2026-12', 'checking', 7700)],
+      asOfYearMonth: '2026-12',
+      config: { targetRunwayMonths: 9 },
+    });
+    expect(largerShortfall.status).toBe('build_cushion');
+    expect(largerShortfall.recommendedActionAmount).toBe(1500);
+
+    // €13,243 surplus -> Invest €13,000
+    const largeSurplus = computeCashAdvisor({
+      transactions,
+      accounts,
+      accountSnapshots: [makeAccSnap('2026-12', 'checking', 22243)],
+      asOfYearMonth: '2026-12',
+      config: { targetRunwayMonths: 9 },
+    });
+    expect(largeSurplus.status).toBe('ready_to_invest');
+    expect(largeSurplus.recommendedActionAmount).toBe(13000);
   });
 
   it('distinguishes 6M vs 12M expense window and honors manual override + extra cash reserve', () => {

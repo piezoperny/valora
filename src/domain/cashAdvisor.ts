@@ -17,6 +17,7 @@ import { normalizeLedger, type NormalizedLedger } from './ledger';
 import { computeWealthSnapshot } from './wealth';
 
 export const CASH_ADVISOR_SETTING_KEY = 'cash_advisor_config_json';
+export const CASH_ADVISOR_ROUNDING_STEP = 500;
 
 export type CashAdvisorExpenseWindow = 6 | 12;
 
@@ -70,6 +71,8 @@ export interface CashAdvisorResult {
   deltaAmount: number;
   investableSurplus: number;
   cushionShortfall: number;
+  /** Magnitude rounded to nearest €500 when |deltaAmount| >= 500, else 0 */
+  recommendedActionAmount: number;
   coverageRatio: number | null;
   coveragePct: number | null;
   status: CashAdvisorStatus;
@@ -276,20 +279,18 @@ export function computeCashAdvisor(input: CashAdvisorInput): CashAdvisorResult {
   const coveragePct = coverageRatio !== null ? coverageRatio * 100 : null;
 
   let status: CashAdvisorStatus;
+  let recommendedActionAmount = 0;
+
   if (effectiveMonthlyExpense <= 0 && extraCashReserve <= 0) {
     status = 'insufficient_data';
+  } else if (Math.abs(deltaAmount) < CASH_ADVISOR_ROUNDING_STEP) {
+    status = 'on_target';
+    recommendedActionAmount = 0;
   } else {
-    const tolerance =
-      effectiveMonthlyExpense > 0
-        ? Math.min(250, effectiveMonthlyExpense * 0.25)
-        : 250;
-    if (deltaAmount > tolerance) {
-      status = 'ready_to_invest';
-    } else if (deltaAmount < -tolerance) {
-      status = 'build_cushion';
-    } else {
-      status = 'on_target';
-    }
+    recommendedActionAmount =
+      Math.round(Math.abs(deltaAmount) / CASH_ADVISOR_ROUNDING_STEP) *
+      CASH_ADVISOR_ROUNDING_STEP;
+    status = deltaAmount > 0 ? 'ready_to_invest' : 'build_cushion';
   }
 
   return {
@@ -312,6 +313,7 @@ export function computeCashAdvisor(input: CashAdvisorInput): CashAdvisorResult {
     deltaAmount,
     investableSurplus,
     cushionShortfall,
+    recommendedActionAmount,
     coverageRatio,
     coveragePct,
     status,
