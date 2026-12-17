@@ -7,6 +7,7 @@ import {
   Landmark,
   Layers,
   PieChart,
+  Sparkles,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -66,6 +67,7 @@ import {
   StackedNetWorthChart,
   type StackedWealthPoint,
 } from '../components/charts/StackedNetWorthChart';
+import { RecapDigestView } from '../components/insights/RecapDigestView';
 
 export interface InsightsScreenProps {
   transactions: readonly Transaction[];
@@ -84,6 +86,7 @@ export interface InsightsScreenProps {
 }
 
 type AnalyticsViewId =
+  | 'recap'
   | 'drivers'
   | 'trends'
   | 'cashflow'
@@ -118,6 +121,7 @@ const NAV_VIEWS: Array<{
   shortLabel: string;
   icon: React.FC<{ className?: string }>;
 }> = [
+  { id: 'recap', label: 'Recap Digest', shortLabel: 'Recap', icon: Sparkles },
   { id: 'drivers', label: 'Net Worth Drivers', shortLabel: 'Drivers', icon: TrendingUp },
   { id: 'trends', label: 'Trends Comparison', shortLabel: 'Trends', icon: Activity },
   { id: 'cashflow', label: 'Cash & Money Flow', shortLabel: 'Cash Flow', icon: ArrowDownUp },
@@ -188,7 +192,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   );
   const currency = parsedSettings.currencySymbol;
 
-  const [activeView, setActiveView] = useState<AnalyticsViewId>('drivers');
+  const [activeView, setActiveView] = useState<AnalyticsViewId>('recap');
 
   const activeTxs = useMemo(
     () => transactions.filter((t) => t.deleted_at_ms === null),
@@ -895,6 +899,22 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
 
         {/* Active Analytics View Panel */}
         <div className="flex-1 min-w-0 w-full space-y-4">
+          {activeView === 'recap' && (
+            <RecapDigestView
+              transactions={activeTxs}
+              categories={categories}
+              monthlySnapshots={monthlySnapshots}
+              accounts={accounts}
+              holdings={holdings}
+              accountSnapshots={cappedAccountSnapshots}
+              holdingSnapshots={cappedHoldingSnapshots}
+              holdingTrades={holdingTrades}
+              ledger={ledger}
+              currency={currency}
+              privacyMask={privacyMask}
+            />
+          )}
+
           {/* =============================================================== */}
           {/* VIEW 1: Net Worth Drivers (Saved vs. Grown)                     */}
           {/* =============================================================== */}

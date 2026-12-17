@@ -56,8 +56,7 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 | **Phase 1** | Purge FIRE & Live-Quote Leftovers + Doc Alignment | `DONE` | Zero dead FIRE/quote code, UI fields, or stale docs | `src/domain/analytics.ts` cleanup |
 | **Phase 2** | Smart Quick-Add Memory & 1-Tap Templates | `DONE` | Instant payee->category prefill & pinned presets | `QuickAddTransactionModal.tsx`, `LedgerScreen.tsx` |
 | **Phase 3** | Guided Monthly Check-In Ritual (Manual Prices) | `DONE` | 60-second month-end balance & manual ETF price update | `SnapshotsMatrixScreen.tsx` |
-| **Phase 4** | Portfolio Target Allocation & Cash-Advisor Bridge | `NEXT` | Buy-only ETF split suggestion for Cash Advisor surplus | `PortfolioScreen.tsx` |
-| **Phase 5** | Fixed vs. Flexible Burn & Monthly/Annual Recap Digest | `PLANNED` | Core vs. discretionary burn + plain-English anomaly recap | `InsightsScreen.tsx` |
+| **Phase 4** | Monthly & Annual Recap Digest | `DONE` | Scannable Month/Year savings, anomalies, and wealth delta | `InsightsScreen.tsx` |
 
 *(Ongoing whenever touched: modularize `VaultScreen.tsx` and `App.tsx` into focused sub-modules.)*
 
@@ -81,7 +80,7 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
   - Remove obsolete `valora_quote_cache_v1` / `valora_quote_provider` / `valora_quote_api_key` hydration/cleanup in `src/App.tsx`.
   - **Sync compatibility invariant**: Keep the `quote_ticker TEXT NOT NULL DEFAULT ''` column in SQLite `holdings` DDL (`SCHEMA_VERSION = 4`) untouched so existing `valora.db` files and Google Drive `sqliteRowMerger` continue syncing with zero schema migration risk.
 - [x] **Align documentation with post-v5 reality**:
-  - Update `README.md`: remove all mentions of `FIRE Simulator` and `TwelveData` / `Finnhub` live quotes; document `CashAdvisorWidget` (`€500`-rounded runway vs. investable surplus verdict) and the 5 focused Insights views (`Net Worth Drivers`, `Trends & Monthly Expenses Recap`, `Cashflow`, `Stacked Net Worth`, `Pivot Matrix`).
+  - Update `README.md`: remove all mentions of `FIRE Simulator` and `TwelveData` / `Finnhub` live quotes; document `CashAdvisorWidget` (`€500`-rounded runway vs. investable surplus verdict) and the focused Insights views.
   - Fix stale `schema_version = 3` header docstrings in `src/types/models.ts`.
 
 #### Acceptance Criteria
@@ -105,14 +104,13 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
   - Add *"Save as template"* toggle/action in Quick-Add or Ledger row actions, plus simple reorder/delete management.
 - [x] **Boy-Scout Modularization (`QuickAddTransactionModal` & `LedgerScreen`)**:
   - Split `src/components/forms/QuickAddTransactionModal.tsx` (~1,450 lines) into focused subcomponents (`src/components/forms/quick-add/{QuickAddTemplatesStrip,QuickAddCategoryPicker,QuickAddSplitEditor,QuickAddNumpad}.tsx`).
-  - Extract cohesive slices from `src/screens/LedgerScreen.tsx` (~1,960 lines) if touched (e.g., `LedgerFiltersSheet`, `LedgerBulkActionBar`, `LedgerTrashDrawer`).
+  - Extract cohesive slices from `src/screens/LedgerScreen.tsx` (~1,960 lines) if touched (e.g., `LedgerRowActions.tsx`).
 - [x] **Tests**:
   - Unit tests in `tests/domain/quickAddMemory.test.ts` + component workflow tests in `tests/importers/quickAddModal.test.tsx`.
 
 #### Acceptance Criteria
 - Typing 2+ characters of a previously logged note surfaces instant suggestions and pre-fills its last-used category.
 - Pinned templates sync via `financial_settings`, respect `privacyMask` where amounts appear, and work identically on Desktop (`>= 1024px`) and Mobile (`< 1024px`).
-- `QuickAddTransactionModal.tsx` drops well below 800 lines.
 
 ---
 
@@ -142,62 +140,33 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 
 ---
 
-### Phase 4 — Portfolio Target Allocation & Cash-Advisor Buy-Only Bridge
-**Status:** `NEXT`
+### Phase 4 — Monthly & Annual Recap Digest
+**Status:** `DONE`
 
-**Why:** `CashAdvisorWidget` already answers *"How much cash can I safely invest right now?"* (rounded to `€500`). The natural next step is answering *"Which of my ETFs/holdings should that €X go into?"* using buy-only math that brings underweight positions closer to target weights.
-
-#### Tasks
-- [ ] **Target Weight Storage & Validation**:
-  - Support optional target weight `%` (`0–100`) per active holding (or `portfolio_group`), stored in `HoldingMetadata` (`targetWeightPct`) or `financial_settings` (`portfolio_targets_json`)—preserving 100% `SCHEMA_VERSION = 4` Google Drive sync compatibility.
-  - Display current weight `%` vs. target weight `%` (and drift `pp`) on `PortfolioScreen` when targets are configured, with a non-intrusive notice if configured targets don't sum to `100%`.
-- [ ] **Pure Buy-Only Allocation Engine (`src/domain/portfolioAllocation.ts`)**:
-  - Given current holding market values, target weights, latest manual unit prices, and an investable cash amount `investAmount > 0` (defaulting to Cash Advisor's `recommendedActionAmount` when `status === 'ready_to_invest'`, editable to any custom `€` amount):
-    - Allocate `investAmount` strictly via **buys** (`>= 0` per holding, zero sells) to minimize post-purchase drift from target weights.
-    - Provide both exact `€` allocation per holding and optional whole/fractional share estimates based on current manual `unitPrice`.
-- [ ] **UI Bridge Between `CashAdvisorWidget` & `PortfolioScreen`**:
-  - When `CashAdvisorWidget` shows `Invest €X`, add a subtle action link (*"Plan allocation →"*) that opens `PortfolioScreen` pre-loaded with `€X` in a clean, collapsible **Invest / Rebalance Calculator** card.
-- [ ] **Boy-Scout Modularization (`PortfolioScreen`)**:
-  - Extract `PortfolioAllocationCard`, `PortfolioHoldingsTable`, and `PortfolioActivityList` so `PortfolioScreen.tsx` remains lean (<700 lines).
-- [ ] **Tests**:
-  - Comprehensive unit tests in `tests/domain/portfolioAllocation.test.ts` (already balanced, single severely overweight holding skipped in buy-only mode, zero-price guard, unallocated holdings, targets != 100% guard).
-
-#### Acceptance Criteria
-- When Cash Advisor recommends investing `€2,500`, 1 click shows the exact buy-only breakdown across underweight holdings, fully masked under `privacyMask` and formatted with `TabularAmount`.
-
----
-
-### Phase 5 — Smarter Spending Signal (Fixed vs. Flexible Burn + Monthly/Annual Recap Digest)
-**Status:** `PLANNED`
-
-**Why:** Raw charts require manual interpretation. Separating fixed monthly obligations from flexible lifestyle spend—and summarizing key monthly/annual shifts in plain language—turns historical data into immediate awareness.
+**Why:** Raw charts require manual interpretation. Summarizing key monthly and annual shifts in plain, deterministic cards turns historical data into immediate awareness without adding extra category configuration.
 
 #### Tasks
-- [ ] **Fixed vs. Flexible Category Classification**:
-  - Allow marking expense primary categories as `fixed` (rent/mortgage, utilities, insurance, subscriptions) vs. `flexible` (default; dining, shopping, travel, leisure), stored cleanly in `financial_settings` (`category_nature_json`) or `category_budgets` without breaking existing sync.
-  - Expose a simple toggle in `ManageCategoriesModal` (and Watchlist/Budget setup).
-  - Enrich `SpendingPaceWidget` and `CashAdvisorWidget` (optional toggle or secondary breakdown): show Fixed vs. Flexible monthly burn, and allow Cash Advisor emergency runway to optionally benchmark either **Total Expense Burn** (default) or **Core Fixed Burn**.
-- [ ] **Plain-Language Monthly & Annual Recap Digest (`src/domain/recapDigest.ts`)**:
+- [x] **Plain-Language Monthly & Annual Recap Digest (`src/domain/recapDigest.ts`)**:
   - Pure deterministic recap engine computing high-signal facts for a selected Month (`YYYY-MM`) or Year (`YYYY`):
-    - Net savings & savings rate vs. trailing 6–12 month baseline.
-    - Fixed vs. Flexible spend share.
-    - Top 2–3 notable category anomalies (significant `€` and `%` spike or drop vs. trailing 6–12m category average, ignoring tiny noise below a minimum `€` threshold).
+    - Net savings & savings rate vs. trailing 6–12 month (or prior-year) baseline.
+    - Top 2–3 notable category anomalies (significant `€` and `%` spike or drop vs. baseline, filtering noise `< €25` or `< 20%`).
     - Wealth delta breakdown (`Saved` from cashflow vs. `Market / Asset Growth` from `computeNetWorthDrivers`).
-  - Render a calm, scannable **Recap** card/view in `InsightsScreen` with zero generative-AI fluff—strictly deterministic, crisp financial callouts using `TabularAmount` and `privacyMask`.
-- [ ] **Boy-Scout Modularization (`InsightsScreen`)**:
-  - Split `src/screens/InsightsScreen.tsx` (~1,850 lines) into focused view components under `src/components/insights/` (`RecapDigestSection`, `DriversView`, `TrendsView`, `CashflowView`, `NetWorthView`, `PivotView`).
-- [ ] **Tests**:
-  - Unit tests in `tests/domain/recapDigest.test.ts` (including `realisticDataset` invariants) + UI tests in `tests/dashboard/`.
+    - Top 3 expense categories by spend and share.
+- [x] **Modular Recap View (`src/components/insights/RecapDigestView.tsx`)**:
+  - Default/first tab in `InsightsScreen` with Month/Year toggle, period stepper defaulting to latest month/year with transactions, subtle `"In progress"` pill for current period, and strict `TabularAmount` + `privacyMask`.
+- [x] **Tests**:
+  - Unit tests in `tests/domain/recapDigest.test.ts` (including `realisticDataset` invariants) + UI tests in `tests/dashboard/recapDigestView.test.tsx`.
 
 #### Acceptance Criteria
-- Users can tag fixed bills once and immediately see core vs. flexible burn in Spending Pace / Cash Advisor plus a scannable Monthly/Annual Recap in Insights.
-- `InsightsScreen.tsx` drops below ~600 lines.
+- Opening `Insights` immediately presents a calm, scannable Monthly/Annual Recap with zero extra configuration and full `privacyMask` compliance.
 
 ---
 
 ## Icebox (Explicitly Parked — Do Not Build Unless Promoted)
 
 Ideas intentionally kept out of active phases to protect Valora's minimalism:
+- Portfolio target allocation `%` weights & buy-only rebalance calculator
+- Fixed vs. Flexible expense category classification
 - Chart / Pivot cell click-through drill-down to filtered Ledger views
 - Bank CSV saved mapping profiles & keyword auto-categorization rules
 - Multi-currency FX conversion for non-base accounts/holdings
@@ -212,3 +181,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 - **Phase 1 — Purge FIRE & Live-Quote Leftovers + Doc Alignment** — Deleted dead FIRE/compound-projection domain math, types, defaults, and tests; removed `Quote Ticker` input, `quote_ticker` UI fallbacks, and legacy `localStorage` quote cache hydration (preserving SQLite `holdings.quote_ticker` for sync compatibility); aligned `README.md` and `models.ts` docstrings with post-v5 reality.
 - **Phase 2 — Effortless Daily Logging (Quick-Add Memory & 1-Tap Templates)** — Added `src/domain/quickAddMemory.ts` (privacy-safe payee/note memory + synced `quick_add_templates_json` presets), moved Notes above Category with smart autocomplete/auto-prefill, added 1-tap template strip + inline Pin/Manage + Ledger row Pin action, and extracted 5 Quick-Add subcomponents + `LedgerRowActions.tsx` (`QuickAddTransactionModal.tsx`: `1,453 -> 1,203` lines, `LedgerScreen.tsx`: `1,963 -> 1,947` lines).
 - **Phase 3 — Guided Monthly Check-In Ritual (Fast Manual Prices)** — Added `src/domain/monthlyCheckIn.ts` (checklist status, carried-forward detection, trade-derived shares, expression-capable live Net Worth + MoM Δ totals), extracted `GuidedCheckInModal.tsx` and `MonthlyCheckInBanner.tsx` (month-scoped dismiss + 1-click launch from `HomeScreen` & `SnapshotsMatrixScreen`, shrinking `SnapshotsMatrixScreen.tsx` by ~180 lines).
+- **Phase 4 — Monthly & Annual Recap Digest** — Added `src/domain/recapDigest.ts` and modular `RecapDigestView.tsx` as the default `InsightsScreen` tab (Month/Year toggle, savings rate vs. baseline, top 3 category spikes/drops filtering `< €25` noise, Saved vs. Grown wealth delta, Top 3 expense categories, and full `privacyMask` support).

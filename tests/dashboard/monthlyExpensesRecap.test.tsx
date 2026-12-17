@@ -207,9 +207,10 @@ describe('InsightsScreen Trends Comparison stacked expenses recap', () => {
       />,
     );
 
-    // Exactly 5 analytics views (Contributions, Investment Projection, and FIRE removed)
+    // Exactly 6 analytics views (Recap + 5 core views; Contributions, Investment Projection, and FIRE removed)
     const desktopRailButtons = screen.getAllByTestId(/^insights-rail-/);
-    expect(desktopRailButtons.length).toBe(5);
+    expect(desktopRailButtons.length).toBe(6);
+    expect(screen.getByTestId('insights-rail-recap')).toBeTruthy();
     expect(screen.queryByTestId('insights-rail-contributions')).toBeNull();
     expect(screen.queryByTestId('insights-rail-projection')).toBeNull();
     expect(screen.queryByTestId('insights-rail-fire')).toBeNull();
