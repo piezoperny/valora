@@ -13,6 +13,7 @@ import {
   computeCreditUtilization,
   computeWealthSnapshot,
 } from '../../src/domain/wealth';
+import { computeCashAdvisor } from '../../src/domain/cashAdvisor';
 import { buildRealisticDataset } from '../fixtures/realisticDataset';
 
 describe('realistic 12-month dataset invariants', () => {
@@ -128,5 +129,34 @@ describe('realistic 12-month dataset invariants', () => {
     expect(timeline[11].netWorth).toBeCloseTo(wealth.totalNetWorth, 5);
     expect(timeline[11].income).toBeCloseTo(600, 5);
     expect(timeline[11].expenses).toBeCloseTo(840, 5);
+  });
+
+  it('computes Cash & Invest Advisor runway and investable surplus accurately on the 12-month dataset', () => {
+    const data = buildRealisticDataset();
+    const ledger = normalizeLedger(data.transactions);
+
+    const advisor = computeCashAdvisor({
+      transactions: data.transactions,
+      accounts: data.accounts,
+      accountSnapshots: data.accountSnapshots,
+      monthlySnapshots: data.monthlySnapshots,
+      asOfYearMonth: data.activeYearMonth,
+      config: { targetRunwayMonths: 9, expenseWindowMonths: 12 },
+      ledger,
+    });
+
+    // Checking (4850) + Savings (17500) - Credit Card (550) = 21800
+    expect(advisor.grossLiquidity).toBeCloseTo(22350, 5);
+    expect(advisor.creditCardBalance).toBeCloseTo(550, 5);
+    expect(advisor.availableCash).toBeCloseTo(21800, 5);
+    // Completed 11 months (2026-01..2026-11) exclude partial 2026-12
+    expect(advisor.expenseMonthsUsed).toBe(11);
+    expect(advisor.usedCurrentMonthFallback).toBe(false);
+    expect(advisor.status).toBe('ready_to_invest');
+    expect(advisor.currentRunwayMonths).toBeGreaterThan(15);
+    expect(advisor.investableSurplus).toBeCloseTo(
+      advisor.availableCash - advisor.totalCashTarget,
+      5,
+    );
   });
 });

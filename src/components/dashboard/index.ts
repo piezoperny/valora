@@ -21,6 +21,10 @@ export {
   type SpendingPaceWidgetProps,
 } from './SpendingPaceWidget';
 export {
+  CashAdvisorWidget,
+  type CashAdvisorWidgetProps,
+} from './CashAdvisorWidget';
+export {
   CreditUtilizationWidget,
   type CreditUtilizationWidgetProps,
 } from './CreditUtilizationWidget';

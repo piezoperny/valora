@@ -13,6 +13,7 @@ export type DashboardWidgetId =
   | 'expenses_structure'
   | 'categories_watchlist'
   | 'spending_pace'
+  | 'cash_advisor'
   | 'credit_utilization';
 
 export interface DashboardWidgetConfig {
@@ -65,6 +66,13 @@ export const DEFAULT_DASHBOARD_LAYOUT: readonly DashboardWidgetConfig[] = [
     id: 'spending_pace',
     label: 'Spending pace',
     description: 'Cumulative month spend vs 3-month average curve',
+    visible: true,
+    colSpan: 'half',
+  },
+  {
+    id: 'cash_advisor',
+    label: 'Cash & invest advisor',
+    description: 'Liquid cash runway vs target emergency fund & investable surplus',
     visible: true,
     colSpan: 'half',
   },

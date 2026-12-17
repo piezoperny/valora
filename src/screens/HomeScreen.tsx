@@ -26,6 +26,7 @@ import type {
 } from '../types/models';
 import {
   BalanceTrendWidget,
+  CashAdvisorWidget,
   CashFlowWidget,
   CategoriesWatchlistWidget,
   CreditUtilizationWidget,
@@ -245,6 +246,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             period={period}
             currency={currency}
             privacyMask={privacyMask}
+          />
+        );
+      case 'cash_advisor':
+        return (
+          <CashAdvisorWidget
+            transactions={transactions}
+            accounts={accounts}
+            accountSnapshots={accountSnapshots}
+            monthlySnapshots={monthlySnapshots}
+            settings={settings}
+            onSaveSetting={onSaveSetting}
+            currency={currency}
+            privacyMask={privacyMask}
+            asOfYearMonth={currentYm}
+            onAddSnapshot={onNavigate ? () => onNavigate('snapshots') : undefined}
           />
         );
       case 'credit_utilization':
