@@ -163,9 +163,21 @@ export function computeSpendingPace(
 
   const currentSpentToDate = currentCum[asOfDay];
   const threeMonthAvgAtSameDay = curve[asOfDay - 1].threeMonthAvgCumulative;
+  const threeMonthAvgAtMonthEnd = curve[daysInMonth - 1].threeMonthAvgCumulative;
   const threeMonthAvgTotal = curve[30].threeMonthAvgCumulative;
-  const projectedMonthEndSpend =
-    asOfDay > 0 ? (currentSpentToDate / asOfDay) * daysInMonth : currentSpentToDate;
+  const expectedRemainingSpend = Math.max(
+    0,
+    threeMonthAvgAtMonthEnd - threeMonthAvgAtSameDay,
+  );
+  let projectedMonthEndSpend: number;
+  if (daysRemaining === 0) {
+    projectedMonthEndSpend = currentSpentToDate;
+  } else if (trailingMonthsUsed.length > 0 && threeMonthAvgAtMonthEnd > 0) {
+    projectedMonthEndSpend = currentSpentToDate + expectedRemainingSpend;
+  } else {
+    projectedMonthEndSpend =
+      asOfDay > 0 ? (currentSpentToDate / asOfDay) * daysInMonth : currentSpentToDate;
+  }
 
   const pctVsThreeMonthAvg =
     threeMonthAvgAtSameDay > 0

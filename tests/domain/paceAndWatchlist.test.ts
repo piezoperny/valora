@@ -70,10 +70,56 @@ describe('paceAndWatchlist.ts', () => {
     expect(pace.currentSpentToDate).toBe(450);
     expect(pace.threeMonthAvgAtSameDay).toBe(300);
     expect(pace.pctVsThreeMonthAvg).toBeCloseTo(50, 5); // 450 vs 300 = +50%
-    expect(pace.projectedMonthEndSpend).toBeCloseTo(900, 5); // 450/15 * 30
+    expect(pace.projectedMonthEndSpend).toBeCloseTo(750, 5); // 450 + (600 - 300)
     expect(pace.curve).toHaveLength(31);
     expect(pace.curve[14].currentCumulative).toBe(450);
     expect(pace.curve[15].currentCumulative).toBeNull();
+  });
+
+  it('does not double-count front-loaded Day-1 fixed bills when projecting month-end spend', () => {
+    const txs: Transaction[] = [
+      // Trailing 3 months: €600 rent on day 1 + €363 variable by day 17 + €257 variable days 18..31 = €1,220/mo
+      makeTx('s1', '2026-09-01', -600, 'housing'),
+      makeTx('s2', '2026-09-10', -363, 'food'),
+      makeTx('s3', '2026-09-25', -257, 'food'),
+      makeTx('o1', '2026-10-01', -600, 'housing'),
+      makeTx('o2', '2026-10-10', -363, 'food'),
+      makeTx('o3', '2026-10-25', -257, 'food'),
+      makeTx('n1', '2026-11-01', -600, 'housing'),
+      makeTx('n2', '2026-11-10', -363, 'food'),
+      makeTx('n3', '2026-11-25', -257, 'food'),
+      // Active month 2026-12: €600 rent on day 1 + €151 variable by day 17 = €751 (-22.0% vs €963)
+      makeTx('d1', '2026-12-01', -600, 'housing'),
+      makeTx('d2', '2026-12-10', -151, 'food'),
+    ];
+
+    const pace = computeSpendingPace(txs, '2026-12', { asOfDay: 17 });
+    expect(pace.currentSpentToDate).toBe(751);
+    expect(pace.threeMonthAvgAtSameDay).toBeCloseTo(963, 5);
+    expect(pace.threeMonthAvgTotal).toBeCloseTo(1220, 5);
+    expect(pace.pctVsThreeMonthAvg).toBeCloseTo(((751 - 963) / 963) * 100, 5);
+    // Additive: 751 + (1220 - 963) = 1008 (strictly below 1220 avg, instead of naive 1369)
+    expect(pace.projectedMonthEndSpend).toBeCloseTo(1008, 5);
+    expect(pace.projectedMonthEndSpend).toBeLessThan(pace.threeMonthAvgTotal);
+
+    // On Day 1 right after rent hits, projection stays anchored to the 3-mo curve (1220), not 600*31=18600
+    const day1Pace = computeSpendingPace(txs, '2026-12', { asOfDay: 1 });
+    expect(day1Pace.projectedMonthEndSpend).toBeCloseTo(1220, 5);
+  });
+
+  it('returns exact spend when no days remain and falls back to linear when no trailing history exists', () => {
+    const txs: Transaction[] = [
+      makeTx('a1', '2026-04-05', -300, 'food'),
+    ];
+    // No trailing months -> linear fallback: 300 / 15 * 30 = 600
+    const noHistory = computeSpendingPace(txs, '2026-04', { asOfDay: 15 });
+    expect(noHistory.trailingMonthsUsed).toEqual([]);
+    expect(noHistory.projectedMonthEndSpend).toBeCloseTo(600, 5);
+
+    // Completed month (daysRemaining === 0) -> exact spent
+    const completed = computeSpendingPace(txs, '2026-04', { asOfDay: 30 });
+    expect(completed.daysRemaining).toBe(0);
+    expect(completed.projectedMonthEndSpend).toBe(300);
   });
 
   it('computes Categories Watchlist sparkline, % vs previous period, and budget progress', () => {

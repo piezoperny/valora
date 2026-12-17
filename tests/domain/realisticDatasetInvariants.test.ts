@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildMonthlyRecapMatrix,
+  buildNetWorthTimeline,
+  computeExpensesBreakdown,
+} from '../../src/domain/analytics';
+import { normalizeLedger } from '../../src/domain/ledger';
+import {
+  computeCategoriesWatchlist,
+  computeSpendingPace,
+} from '../../src/domain/paceAndWatchlist';
+import {
+  computeCreditUtilization,
+  computeWealthSnapshot,
+} from '../../src/domain/wealth';
+import { buildRealisticDataset } from '../fixtures/realisticDataset';
+
+describe('realistic 12-month dataset invariants', () => {
+  it('keeps Spending Pace projection below 3-mo avg when spending is below pace with front-loaded Day-1 bills', () => {
+    const data = buildRealisticDataset();
+    const pace = computeSpendingPace(data.transactions, data.activeYearMonth, {
+      asOfDay: data.asOfDay,
+    });
+
+    // Day 17: 715 (Day-1 bills) + 40 (split) + 45 (dining) + 40 (net shopping after refund) = 840
+    expect(pace.currentSpentToDate).toBe(840);
+    // Sep/Oct/Nov average by Day 17 = 980; full month = 1230
+    expect(pace.threeMonthAvgAtSameDay).toBeCloseTo(980, 5);
+    expect(pace.threeMonthAvgTotal).toBeCloseTo(1230, 5);
+    expect(pace.pctVsThreeMonthAvg).toBeLessThan(0);
+
+    // Core real-world invariant: spending below 3-mo avg must project below 3-mo avg total
+    expect(pace.projectedMonthEndSpend).toBeCloseTo(1090, 5);
+    expect(pace.projectedMonthEndSpend).toBeLessThan(pace.threeMonthAvgTotal);
+    expect(pace.projectedMonthEndSpend).toBeGreaterThanOrEqual(
+      pace.currentSpentToDate,
+    );
+  });
+
+  it('never double-counts split parents, nets refunds, and ignores excluded/deleted transactions', () => {
+    const data = buildRealisticDataset();
+    const ledger = normalizeLedger(data.transactions);
+
+    // 2026-12 expenses should sum to exactly 840 across breakdown and ledger
+    const breakdown = computeExpensesBreakdown(
+      data.transactions,
+      { yearMonth: '2026-12' },
+      { ledger },
+    );
+    expect(breakdown.totalExpenses).toBeCloseTo(840, 5);
+
+    const byCat = new Map(
+      breakdown.categories.map((r) => [r.primaryCategory.toLowerCase(), r.amount]),
+    );
+    expect(byCat.get('housing')).toBeCloseTo(715, 5);
+    expect(byCat.get('food')).toBeCloseTo(25, 5);
+    expect(byCat.get('household')).toBeCloseTo(15, 5);
+    expect(byCat.get('dining out')).toBeCloseTo(45, 5);
+    expect(byCat.get('shopping')).toBeCloseTo(40, 5); // 80 - 40 refund
+    expect(byCat.has('split')).toBe(false);
+    expect(byCat.has('transfer')).toBe(false);
+  });
+
+  it('produces consistent watchlist budgets, monthly recap totals, wealth snapshot, and credit utilization', () => {
+    const data = buildRealisticDataset();
+    const ledger = normalizeLedger(data.transactions);
+
+    const watchlist = computeCategoriesWatchlist(
+      data.transactions,
+      data.categoryBudgets,
+      {
+        activeYearMonth: data.activeYearMonth,
+        trailingMonths: 12,
+        ledger,
+      },
+    );
+    expect(watchlist).toHaveLength(3); // Transport is not watchlisted
+    const food = watchlist.find((w) => w.primaryCategory === 'Food')!;
+    expect(food.currentPeriodSpend).toBe(25);
+    expect(food.sparklineValues).toHaveLength(12);
+
+    const recap = buildMonthlyRecapMatrix(data.transactions, data.categories, {
+      year: '2026',
+      ledger,
+    });
+    expect(recap.months).toHaveLength(12);
+    expect(recap.cells['Salary']?.['2026-12']).toBeCloseTo(600, 5);
+    expect(recap.cells['Housing']?.['2026-12']).toBeCloseTo(715, 5);
+    expect(recap.cells['Shopping']?.['2026-12']).toBeCloseTo(40, 5);
+
+    const wealth = computeWealthSnapshot({
+      yearMonth: '2026-12',
+      accounts: data.accounts,
+      accountSnapshots: data.accountSnapshots,
+      holdings: data.holdings,
+      holdingSnapshots: data.holdingSnapshots,
+    });
+    // Assets = checking (3200 + 11*150 = 4850) + savings (12000 + 11*500 = 17500)
+    //        + VWCE (144 shares * 136.5 = 19656) = 42006
+    // Liabilities = credit card (450 + (11%3)*50 = 550)
+    expect(wealth.totalAssets).toBeCloseTo(42006, 5);
+    expect(wealth.totalLiabilities).toBeCloseTo(550, 5);
+    expect(wealth.totalNetWorth).toBeCloseTo(
+      wealth.totalAssets - wealth.totalLiabilities,
+      5,
+    );
+
+    const credit = computeCreditUtilization(
+      data.accounts,
+      data.accountSnapshots,
+      '2026-12',
+    );
+    expect(credit.totalBalance).toBeCloseTo(550, 5);
+    expect(credit.totalCreditLimit).toBeCloseTo(3000, 5);
+    expect(credit.aggregateUtilization).toBeCloseTo(550 / 3000, 5);
+
+    const timeline = buildNetWorthTimeline(
+      data.monthlySnapshots,
+      data.transactions,
+      {
+        accounts: data.accounts,
+        accountSnapshots: data.accountSnapshots,
+        holdings: data.holdings,
+        holdingSnapshots: data.holdingSnapshots,
+      },
+    );
+    expect(timeline).toHaveLength(12);
+    expect(timeline[11].netWorth).toBeCloseTo(wealth.totalNetWorth, 5);
+    expect(timeline[11].income).toBeCloseTo(600, 5);
+    expect(timeline[11].expenses).toBeCloseTo(840, 5);
+  });
+});

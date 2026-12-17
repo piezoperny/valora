@@ -85,16 +85,33 @@ export const SpendingPaceWidget: React.FC<SpendingPaceWidgetProps> = ({
         <span className="text-ink-muted-light dark:text-ink-muted-dark">
           Projected month-end
         </span>
-        {privacyMask ? (
-          <span className="font-semibold tabular-nums">{currency}••••</span>
-        ) : (
-          <TabularAmount
-            amount={pace.projectedMonthEndSpend}
-            currency={currency}
-            decimals={0}
-            className="font-semibold"
-          />
-        )}
+        <div className="flex items-baseline gap-1.5 tabular-nums">
+          {privacyMask ? (
+            <span className="font-semibold">{currency}••••</span>
+          ) : (
+            <TabularAmount
+              amount={pace.projectedMonthEndSpend}
+              currency={currency}
+              decimals={0}
+              className="font-semibold"
+            />
+          )}
+          {pace.trailingMonthsUsed.length > 0 && pace.threeMonthAvgTotal > 0 ? (
+            <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+              vs{' '}
+              {privacyMask ? (
+                `${currency}••••`
+              ) : (
+                <TabularAmount
+                  amount={pace.threeMonthAvgTotal}
+                  currency={currency}
+                  decimals={0}
+                />
+              )}{' '}
+              avg
+            </span>
+          ) : null}
+        </div>
       </div>
     </Card>
   );

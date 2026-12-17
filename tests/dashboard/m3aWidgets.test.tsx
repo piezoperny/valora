@@ -206,4 +206,71 @@ describe('SpendingPaceChart & SpendingPaceWidget', () => {
     );
     expect(screen.getByText(`Spending pace · ${expectedYm}`)).toBeTruthy();
   });
+
+  it('shows projected month-end alongside 3-month average total in SpendingPaceWidget', () => {
+    const txs = [
+      {
+        id: 't1',
+        date: '2026-03-01',
+        type: 'withdrawal' as const,
+        amount: -600,
+        category_id: null,
+        primary_category: 'Housing',
+        secondary_category: '',
+        notes: '',
+        parent_tx_id: null,
+        refund_of_tx_id: null,
+        exclude_from_stats: 0,
+        created_at_ms: 1000,
+        updated_at_ms: 1000,
+        deleted_at_ms: null,
+      },
+      {
+        id: 't2',
+        date: '2026-03-20',
+        type: 'withdrawal' as const,
+        amount: -400,
+        category_id: null,
+        primary_category: 'Food',
+        secondary_category: '',
+        notes: '',
+        parent_tx_id: null,
+        refund_of_tx_id: null,
+        exclude_from_stats: 0,
+        created_at_ms: 1000,
+        updated_at_ms: 1000,
+        deleted_at_ms: null,
+      },
+      {
+        id: 't3',
+        date: '2026-04-01',
+        type: 'withdrawal' as const,
+        amount: -600,
+        category_id: null,
+        primary_category: 'Housing',
+        secondary_category: '',
+        notes: '',
+        parent_tx_id: null,
+        refund_of_tx_id: null,
+        exclude_from_stats: 0,
+        created_at_ms: 1000,
+        updated_at_ms: 1000,
+        deleted_at_ms: null,
+      },
+    ];
+
+    render(
+      <SpendingPaceWidget
+        transactions={txs}
+        period={{ mode: 'month', yearMonth: '2026-04', year: '2026' }}
+        currency="€"
+      />,
+    );
+
+    const card = screen.getByTestId('widget-spending-pace');
+    expect(card.textContent).toContain('Projected month-end');
+    expect(card.textContent).toContain('vs');
+    expect(card.textContent).toContain('€1,000');
+    expect(card.textContent).toContain('avg');
+  });
 });
