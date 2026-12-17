@@ -63,7 +63,7 @@ describe('Wave 0 smoke tests', () => {
     expect(snapshot.year_month).toBe('2026-12');
     expect(conflict.table).toBe('transactions');
     expect(DEFAULT_FINANCIAL_SETTINGS.currency_symbol).toBe('€');
-    expect(DEFAULT_FINANCIAL_SETTINGS.fire_desired_wr).toBe('0.03');
+    expect(DEFAULT_FINANCIAL_SETTINGS.runway_burn_window_months).toBe('18');
   });
 
   it('imports @sqlite.org/sqlite-wasm and executes a query in Vitest node environment', async () => {

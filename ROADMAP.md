@@ -53,8 +53,8 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 
 | Phase | Title | Status | Primary Outcome | Modularization Target |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 1** | Purge FIRE & Live-Quote Leftovers + Doc Alignment | `NEXT` | Zero dead FIRE/quote code, UI fields, or stale docs | `src/domain/analytics.ts` cleanup |
-| **Phase 2** | Smart Quick-Add Memory & 1-Tap Templates | `PLANNED` | Instant payee->category prefill & pinned presets | `QuickAddTransactionModal.tsx`, `LedgerScreen.tsx` |
+| **Phase 1** | Purge FIRE & Live-Quote Leftovers + Doc Alignment | `DONE` | Zero dead FIRE/quote code, UI fields, or stale docs | `src/domain/analytics.ts` cleanup |
+| **Phase 2** | Smart Quick-Add Memory & 1-Tap Templates | `NEXT` | Instant payee->category prefill & pinned presets | `QuickAddTransactionModal.tsx`, `LedgerScreen.tsx` |
 | **Phase 3** | Guided Monthly Check-In Ritual (Manual Prices) | `PLANNED` | 60-second month-end balance & manual ETF price update | `SnapshotsMatrixScreen.tsx` |
 | **Phase 4** | Portfolio Target Allocation & Cash-Advisor Bridge | `PLANNED` | Buy-only ETF split suggestion for Cash Advisor surplus | `PortfolioScreen.tsx` |
 | **Phase 5** | Fixed vs. Flexible Burn & Monthly/Annual Recap Digest | `PLANNED` | Core vs. discretionary burn + plain-English anomaly recap | `InsightsScreen.tsx` |
@@ -66,21 +66,21 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ## Detailed Phase Plans
 
 ### Phase 1 — Purge Remaining FIRE & Live-Quote Leftovers + Doc Alignment
-**Status:** `NEXT`
+**Status:** `DONE`
 
 **Why:** FIRE views and live ETF quote fetching were dropped from Valora's product direction, but ~400 lines of FIRE math/types, `Quote Ticker` form inputs, legacy `localStorage` quote hydration, and `README.md` descriptions still linger in the codebase.
 
 #### Tasks
-- [ ] **Remove dead FIRE domain code & settings defaults**:
+- [x] **Remove dead FIRE domain code & settings defaults**:
   - Delete `computeFireMetrics`, `buildFireTierSummary`, `FireMetrics`, `FireCalculatorInput`, `FireTierSummary`, `CoastFireSummary`, `FireMilestone`, `FireSafeAllowance`, and `fireMonthlyTarget` / `fireDesiredWr` from `src/domain/analytics.ts`.
   - Remove `fire_monthly_target_allowance` and `fire_desired_wr` from `DEFAULT_FINANCIAL_SETTINGS` in `src/types/models.ts` (and seed defaults in `src/db/schema.sql.ts`, keeping existing DB rows harmlessly ignored).
   - Remove obsolete `computeFireMetrics` unit tests from `tests/domain/analytics.test.ts` (keep all timeline, expense breakdown, and net-worth projection tests intact) and confirm `src/components/charts/FireRingGauge.tsx` / `InvestmentProjectionChart.tsx` are absent from `src/components/charts/index.ts` and disk.
-- [ ] **Remove remaining live-quote & `Quote Ticker` UI/runtime leftovers**:
+- [x] **Remove remaining live-quote & `Quote Ticker` UI/runtime leftovers**:
   - Remove the `Quote Ticker` input field from `src/components/forms/AddEtfModal.tsx` (pass `quote_ticker: ''` internally so the repository contract stays simple) and remove `quote_ticker` display fallbacks in `src/components/forms/EditEtfPositionModal.tsx` and `src/screens/VaultScreen.tsx` (show `symbol` / `exchange_label` / `asset_class` instead).
   - Update the `3. LIVE QUOTES & APPEARANCE / CURRENCY` section comment/headings in `src/screens/VaultScreen.tsx` to reflect manual holding prices & appearance.
   - Remove obsolete `valora_quote_cache_v1` / `valora_quote_provider` / `valora_quote_api_key` hydration/cleanup in `src/App.tsx`.
   - **Sync compatibility invariant**: Keep the `quote_ticker TEXT NOT NULL DEFAULT ''` column in SQLite `holdings` DDL (`SCHEMA_VERSION = 4`) untouched so existing `valora.db` files and Google Drive `sqliteRowMerger` continue syncing with zero schema migration risk.
-- [ ] **Align documentation with post-v5 reality**:
+- [x] **Align documentation with post-v5 reality**:
   - Update `README.md`: remove all mentions of `FIRE Simulator` and `TwelveData` / `Finnhub` live quotes; document `CashAdvisorWidget` (`€500`-rounded runway vs. investable surplus verdict) and the 5 focused Insights views (`Net Worth Drivers`, `Trends & Monthly Expenses Recap`, `Cashflow`, `Stacked Net Worth`, `Pivot Matrix`).
   - Fix stale `schema_version = 3` header docstrings in `src/types/models.ts`.
 
@@ -91,7 +91,7 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ---
 
 ### Phase 2 — Effortless Daily Logging (Quick-Add Memory & 1-Tap Templates)
-**Status:** `PLANNED`
+**Status:** `NEXT`
 
 **Why:** Daily expense entry is Valora's highest-frequency action. Typing a familiar note/merchant should immediately recall its usual category, and recurring bills/income should take 1 tap—without background auto-posting rules.
 
@@ -209,3 +209,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 ## Completed Milestones
 
 - **Baseline (through v5)** — SQLite-WASM v4 schema (`11` tables), Google Drive row-level Smart Merge + GFS & `pre-sync` backups, Botanical Pine & Apple-Satin adaptive PWA, simplified `CashAdvisorWidget` (`€500`-rounded verdict), `MonthlyExpensesRecapChart`, removal of legacy Contributions / Investment Projection / FIRE views, and 10k-row `<10ms` `normalizeLedger` performance.
+- **Phase 1 — Purge FIRE & Live-Quote Leftovers + Doc Alignment** — Deleted dead FIRE/compound-projection domain math, types, defaults, and tests; removed `Quote Ticker` input, `quote_ticker` UI fallbacks, and legacy `localStorage` quote cache hydration (preserving SQLite `holdings.quote_ticker` for sync compatibility); aligned `README.md` and `models.ts` docstrings with post-v5 reality.

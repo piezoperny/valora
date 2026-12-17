@@ -3,9 +3,7 @@ import {
   addMonthsToYearMonth,
   buildMonthlyRecapMatrix,
   buildNetWorthTimeline,
-  computeCompoundProjection,
   computeExpensesBreakdown,
-  computeFireMetrics,
   computeNetWorthGrowthProjection12m,
   computeRunwayAndProjection,
   filterEffectiveTimeline,
@@ -210,21 +208,15 @@ describe('parseAnalyticsSettings & date helpers', () => {
     const defaults = parseAnalyticsSettings();
     expect(defaults).toEqual({
       currencySymbol: '€',
-      fireMonthlyTarget: 1400,
-      fireDesiredWr: 0.03,
       runwayBurnWindowMonths: 18,
     });
 
     const custom = parseAnalyticsSettings({
       currency_symbol: '$',
-      fire_monthly_target_allowance: '2000',
-      fire_desired_wr: '0.04',
       runway_burn_window_months: '12',
     });
     expect(custom).toEqual({
       currencySymbol: '$',
-      fireMonthlyTarget: 2000,
-      fireDesiredWr: 0.04,
       runwayBurnWindowMonths: 12,
     });
   });
@@ -459,130 +451,7 @@ describe('buildMonthlyRecapMatrix', () => {
   });
 });
 
-describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
-  it('computes €1,400 @ 3% = €560,000 Regular FU, Lean/Coast/Fat tiers, Milestones, and Pace', () => {
-    const snapshots = [
-      makeSnapshot('2025-12', { override_income: 5000, override_expenses: 1000 }),
-      makeSnapshot('2026-01', { override_income: 5000, override_expenses: 1000 }),
-      makeSnapshot('2026-02', { override_income: 5000, override_expenses: 1000 }),
-      makeSnapshot('2026-03', { override_income: 5000, override_expenses: 1000 }),
-      makeSnapshot('2026-12', { override_income: 5000, override_expenses: 1000 }),
-    ];
-    const wealth = buildSimpleWealth([
-      { ym: '2025-12', liquidity: 10000 },
-      { ym: '2026-01', liquidity: 21980.25 },
-      { ym: '2026-02', liquidity: 22980.25 },
-      { ym: '2026-03', liquidity: 23980.25 },
-      { ym: '2026-12', liquidity: 33980.25 },
-    ]);
-    const timeline = buildNetWorthTimeline(snapshots, [], wealth);
-
-    const fire = computeFireMetrics({
-      currentNw: 33980.25,
-      monthlyTarget: 1400,
-      desiredWr: 0.03,
-      timeline,
-      asOfYearMonth: '2026-12',
-      annualRealReturn: 0.05,
-      yearsToRetirement: 20,
-    });
-
-    expect(fire.yearlyTarget).toBe(16800);
-    expect(fire.fuNumber).toBe(560000);
-    expect(fire.tiers.lean.fuNumber).toBeCloseTo(420000, 2);
-    expect(fire.tiers.regular.fuNumber).toBeCloseTo(560000, 2);
-    expect(fire.tiers.fat.fuNumber).toBeCloseTo(840000, 2);
-    expect(fire.tiers.coast.coastNumber).toBeCloseTo(
-      560000 / Math.pow(1.05, 20),
-      2,
-    );
-    expect(fire.tiers.coast.isCoastReached).toBe(false);
-
-    // Milestones: 10% = 56,000 is next milestone
-    expect(fire.milestones).toHaveLength(5);
-    expect(fire.nextMilestone?.thresholdPct).toBe(10);
-    expect(fire.nextMilestone?.targetAmount).toBe(56000);
-    expect(fire.nextMilestone?.isReached).toBe(false);
-
-    // On pace vs 12M ago (2025-12 = 10000, 2026-12 = 33980.25)
-    expect(fire.onPaceVs12mAgo.nw12mAgo).toBe(10000);
-    expect(fire.onPaceVs12mAgo.delta12m).toBeCloseTo(23980.25, 2);
-    expect(fire.onPaceVs12mAgo.status).toBe('behind'); // avg momChange = (11980.25+1000+1000+10000)/4 = 5995.06 * 12
-
-    // Honest Compound Projection for 5, 10, 20, 30 years
-    expect(fire.compoundProjection).toHaveLength(4);
-    expect(fire.compoundProjection.map((h) => h.years)).toEqual([5, 10, 20, 30]);
-    expect(fire.compoundProjection[0].projectedNetWorth).toBeGreaterThan(33980.25);
-  });
-
-  it('computes honest compound projection with 0% and 5% real return accurately', () => {
-    const zeroReturn = computeCompoundProjection({
-      currentNw: 10000,
-      avgMonthlySavings: 1000,
-      annualRealReturn: 0,
-      horizons: [5, 10],
-    });
-    expect(zeroReturn[0].projectedNetWorth).toBeCloseTo(10000 + 60 * 1000, 6);
-    expect(zeroReturn[0].totalGrowth).toBeCloseTo(0, 6);
-
-    const fivePct = computeCompoundProjection({
-      currentNw: 10000,
-      avgMonthlySavings: 1000,
-      annualRealReturn: 0.05,
-      horizons: [10],
-    });
-    expect(fivePct[0].totalContributions).toBe(120000);
-    expect(fivePct[0].totalGrowth).toBeGreaterThan(0);
-    expect(fivePct[0].projectedNetWorth).toBeCloseTo(
-      10000 + fivePct[0].totalContributions + fivePct[0].totalGrowth,
-      6,
-    );
-  });
-
-  it('handles already-FI and zero/negative pace edge cases', () => {
-    const reached = computeFireMetrics({
-      currentNw: 600000,
-      monthlyTarget: 1400,
-      desiredWr: 0.03,
-      asOfYearMonth: '2026-12',
-    });
-    expect(reached.monthsLeft).toBe(0);
-    expect(reached.fireDate).toBe('2026-12');
-    expect(reached.remainingToFi).toBe(0);
-    expect(reached.nextMilestone).toBeNull();
-  });
-
-  it('falls back currentNw to timeline end, guards annualRealReturn <= -1, and returns nextMilestone: null when fuNumber <= 0', () => {
-    const snapshots = [
-      makeSnapshot('2026-01', { override_income: 3000, override_expenses: 1000 }),
-      makeSnapshot('2026-02', { override_income: 3000, override_expenses: 1000 }),
-    ];
-    const wealth = buildSimpleWealth([
-      { ym: '2026-01', liquidity: 20000 },
-      { ym: '2026-02', liquidity: 25000 },
-    ]);
-    const timeline = buildNetWorthTimeline(snapshots, [], wealth);
-
-    const fromTimeline = computeFireMetrics({
-      timeline,
-      monthlyTarget: 1000,
-      desiredWr: 0.04,
-      annualRealReturn: -1.0,
-      yearsToRetirement: 20,
-    });
-    expect(fromTimeline.currentNw).toBe(25000);
-    expect(fromTimeline.tiers.coast.coastNumber).toBe(0);
-    expect(Number.isFinite(fromTimeline.tiers.coast.coastNumber)).toBe(true);
-
-    const zeroWr = computeFireMetrics({
-      currentNw: 100000,
-      monthlyTarget: 2000,
-      desiredWr: 0,
-    });
-    expect(zeroWr.fuNumber).toBe(0);
-    expect(zeroWr.nextMilestone).toBeNull();
-  });
-
+describe('Runway, Growth Projection & Timeline Edge Cases', () => {
   it('uses latest timeline month in computeRunwayAndProjection even when net worth is negative', () => {
     const snapshots = [
       makeSnapshot('2026-01', { override_income: 2000, override_expenses: 1000 }),
@@ -597,6 +466,7 @@ describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
     const runway = computeRunwayAndProjection(timeline);
     expect(runway.asOfYearMonth).toBe('2026-02');
     expect(runway.currentNetWorth).toBe(-4000);
+    expect(runway.runwayMonths).toBe(0);
   });
 
   it('filterEffectiveTimeline caps future empty snapshots and computeNetWorthGrowthProjection12m projects growth', () => {
@@ -620,20 +490,9 @@ describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
     expect(proj[0].yearMonth).toBe('2026-12');
     expect(proj[0].projectedNetWorth).toBeGreaterThan(32913);
     expect(proj[11].projectedNetWorth).toBeGreaterThan(proj[0].projectedNetWorth);
-
-    // FIRE still projects when avgMonthlyNwChange <= 0 using compound growth
-    const fire = computeFireMetrics({
-      currentNw: 32913,
-      monthlyTarget: 1400,
-      desiredWr: 0.03,
-      avgMonthlySavings: 1000,
-      annualRealReturn: 0.05,
-    });
-    expect(fire.monthsLeft).not.toBeNull();
-    expect(fire.monthsLeft!).toBeGreaterThan(0);
   });
 
-  it('includes archived accounts/holdings in buildNetWorthTimeline and compares onPaceVs12mAgo against expected trajectory', () => {
+  it('includes archived accounts/holdings in buildNetWorthTimeline', () => {
     const snapshots = [
       makeSnapshot('2025-01', { override_income: 3000, override_expenses: 2000 }),
       makeSnapshot('2026-01', { override_income: 3000, override_expenses: 2000 }),
@@ -662,18 +521,6 @@ describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
     });
     expect(timeline[0].totalNetWorth).toBe(5000);
     expect(timeline[1].totalNetWorth).toBe(25000);
-
-    // 12M delta = 20000 vs expected with effective monthly rate r_m = (1.05)^(1/12) - 1:
-    // 5000 * (1.05 - 1) + 1000 * ((1.05 - 1) / r_m) ≈ 250 + 12272.58 = 12522.58 -> ahead
-    const fire = computeFireMetrics({
-      timeline,
-      monthlyTarget: 1400,
-      desiredWr: 0.03,
-      annualRealReturn: 0.05,
-      asOfYearMonth: '2026-01',
-    });
-    expect(fire.onPaceVs12mAgo.status).toBe('ahead');
-    expect(fire.onPaceVs12mAgo.expectedDelta12m).toBeCloseTo(12522.58, 1);
   });
 
   it('returns empty/zero results when asOfYearMonth precedes timeline start (never jumps to future)', () => {
@@ -694,117 +541,6 @@ describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
 
     const growth = computeNetWorthGrowthProjection12m(timeline, { asOfYearMonth: '2025-12' });
     expect(growth).toEqual([]);
-
-    const fire = computeFireMetrics({
-      timeline,
-      asOfYearMonth: '2025-12',
-      monthlyTarget: 1500,
-      desiredWr: 0.04,
-    });
-    expect(fire.currentNw).toBe(0);
-    expect(fire.avgMonthlySavings).toBe(0);
-    expect(fire.onPaceVs12mAgo.status).toBe('insufficient_data');
-  });
-
-  it('unifies avgMonthlySavings across active cashflow months and achieves exact Coast FIRE convergence with effective monthly rate', () => {
-    // 2 active cashflow months (+2000 savings each) + 2 empty months (0/0) -> avgMonthlySavings = 2000 (not 1000)
-    const snapshots = [
-      makeSnapshot('2026-01', { override_income: 3000, override_expenses: 1000 }),
-      makeSnapshot('2026-02', { override_income: 0, override_expenses: 0 }),
-      makeSnapshot('2026-03', { override_income: 3000, override_expenses: 1000 }),
-      makeSnapshot('2026-04', { override_income: 0, override_expenses: 0 }),
-    ];
-    const wealth = buildSimpleWealth([
-      { ym: '2026-01', liquidity: 10000 },
-      { ym: '2026-02', liquidity: 10000 },
-      { ym: '2026-03', liquidity: 12000 },
-      { ym: '2026-04', liquidity: 12000 },
-    ]);
-    const timeline = buildNetWorthTimeline(snapshots, [], wealth);
-
-    const fire = computeFireMetrics({
-      timeline,
-      monthlyTarget: 1000,
-      desiredWr: 0.04,
-      annualRealReturn: 0.05,
-    });
-    expect(fire.avgMonthlySavings).toBe(2000);
-
-    // Exact Coast FIRE net worth with avgMonthlySavings = 0 reaches fuNumber in exact yearsToRetirement * 12 months
-    const yearsToRetirement = 20;
-    const annualRealReturn = 0.05;
-    const fuNumber = (1400 * 12) / 0.03; // 560,000
-    const exactCoastNw = fuNumber / Math.pow(1 + annualRealReturn, yearsToRetirement);
-
-    const coastFire = computeFireMetrics({
-      currentNw: exactCoastNw,
-      monthlyTarget: 1400,
-      desiredWr: 0.03,
-      avgMonthlySavings: 0,
-      annualRealReturn,
-      yearsToRetirement,
-      asOfYearMonth: '2026-01',
-    });
-    expect(coastFire.tiers.coast.isCoastReached).toBe(true);
-    expect(coastFire.monthsLeft).toBe(yearsToRetirement * 12);
-
-    // annualRealReturn <= -1 collapses NW cleanly without NaN
-    const collapse = computeCompoundProjection({
-      currentNw: 50000,
-      avgMonthlySavings: 0,
-      annualRealReturn: -1,
-      horizons: [5],
-    });
-    expect(collapse[0].projectedNetWorth).toBe(0);
-    expect(Number.isFinite(collapse[0].totalGrowth)).toBe(true);
-  });
-
-  it('uses symmetric +/-2% band for onPaceVs12mAgo when expectedDelta12m <= 0 and clamps negative NW outputs at 0', () => {
-    const snapshots = [
-      makeSnapshot('2025-01', { override_income: 1000, override_expenses: 2000 }), // savings -1000
-      makeSnapshot('2026-01', { override_income: 1000, override_expenses: 2000 }),
-    ];
-    // Expected 12m delta at 0% return and -1000/mo savings = -12,000; tol = 240
-    const buildForEnd = (endNw: number) =>
-      computeFireMetrics({
-        timeline: buildNetWorthTimeline(
-          snapshots,
-          [],
-          buildSimpleWealth([
-            { ym: '2025-01', liquidity: 20000 },
-            { ym: '2026-01', liquidity: endNw },
-          ]),
-        ),
-        monthlyTarget: 1000,
-        desiredWr: 0.04,
-        annualRealReturn: 0,
-        asOfYearMonth: '2026-01',
-      });
-
-    // delta = -10,000 > -11,760 -> ahead (lost less than expected!)
-    expect(buildForEnd(10000).onPaceVs12mAgo.status).toBe('ahead');
-    // delta = -12,100 in [-12,240, -11,760] -> on_pace
-    expect(buildForEnd(7900).onPaceVs12mAgo.status).toBe('on_pace');
-    // delta = -14,000 < -12,240 -> behind
-    expect(buildForEnd(6000).onPaceVs12mAgo.status).toBe('behind');
-
-    // Negative net worth clamps runwayMonths, currentSafeAllowance, and yearsOfExpenses at >= 0
-    const negTimeline = buildNetWorthTimeline(
-      [makeSnapshot('2026-01', { override_income: 1000, override_expenses: 2000 })],
-      [],
-      buildSimpleWealth([{ ym: '2026-01', liquidity: 1000, liability: 10000 }]),
-    );
-    const negRunway = computeRunwayAndProjection(negTimeline);
-    expect(negRunway.runwayMonths).toBe(0);
-
-    const negFire = computeFireMetrics({
-      currentNw: -9000,
-      monthlyTarget: 1500,
-      desiredWr: 0.04,
-    });
-    expect(negFire.currentSafeAllowance).toEqual({ yearly: 0, monthly: 0, daily: 0 });
-    expect(negFire.yearsOfExpenses).toBe(0);
-    expect(negFire.currentWr).toBeNull();
   });
 
   it('deduplicates snapshots, enforces strict calendar 12M window, accepts precomputed ledger, and hardens settings & date helpers', () => {
@@ -829,16 +565,12 @@ describe('computeFireMetrics & Multi-Tier FIRE + Honest Projection', () => {
     const gappedTimeline = buildNetWorthTimeline(gappedSnaps, []);
     expect(gappedTimeline[gappedTimeline.length - 1].movingAvg12m).toBeNull();
 
-    // parseAnalyticsSettings trims strings, rejects whitespace-only, clamps negative values
+    // parseAnalyticsSettings trims strings and rejects whitespace-only values
     const parsed = parseAnalyticsSettings({
       currency_symbol: '   ',
-      fire_monthly_target_allowance: '-500',
-      fire_desired_wr: ' -0.05 ',
       runway_burn_window_months: '  ',
     });
     expect(parsed.currencySymbol).toBe('€');
-    expect(parsed.fireMonthlyTarget).toBe(0);
-    expect(parsed.fireDesiredWr).toBe(0);
     expect(parsed.runwayBurnWindowMonths).toBe(18);
 
     // addMonthsToYearMonth validates inputs and truncates fractional deltaMonths

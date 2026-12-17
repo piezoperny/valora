@@ -92,7 +92,7 @@ export const EditEtfPositionModal: React.FC<EditEtfPositionModalProps> = ({
       open={open}
       onClose={onClose}
       title={`Edit ${holding.symbol}`}
-      subtitle={holding.exchange_label || holding.quote_ticker || holding.portfolio_group}
+      subtitle={holding.exchange_label || holding.portfolio_group}
       maxWidthClass="sm:max-w-md"
     >
       <form onSubmit={handleSubmit} className="space-y-4">

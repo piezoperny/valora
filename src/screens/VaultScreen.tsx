@@ -1871,7 +1871,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       </Card>
 
       {/* =================================================================== */}
-      {/* 3. LIVE QUOTES & APPEARANCE / CURRENCY                              */}
+      {/* 3. APPEARANCE / CURRENCY & SECURITY                                 */}
       {/* =================================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Card padding="lg" className="space-y-4">
@@ -2178,7 +2178,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold">{h.symbol}</span>
                       <span className="text-ink-muted-light dark:text-ink-muted-dark">
-                        ({h.quote_ticker || h.asset_class}) · {h.portfolio_group}
+                        ({h.exchange_label || h.asset_class}) · {h.portfolio_group}
                       </span>
                       {retiredAfterYm && (
                         <PillBadge variant="neutral">

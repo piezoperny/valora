@@ -1,6 +1,5 @@
 /**
- * Canonical TypeScript data models for Valora (`valora.db`, schema_version = 3).
- * Matches Section 2 of `valora_v3_hydrogen_plan.md` 1:1.
+ * Canonical TypeScript data models for Valora (`valora.db`, schema_version = 4).
  */
 
 export type SyncMetaKey =
@@ -221,7 +220,5 @@ export interface RowConflict {
 
 export const DEFAULT_FINANCIAL_SETTINGS = {
   currency_symbol: '€',
-  fire_monthly_target_allowance: '1400',
-  fire_desired_wr: '0.03',
   runway_burn_window_months: '18',
 } as const;

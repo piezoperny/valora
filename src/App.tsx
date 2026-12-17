@@ -523,45 +523,8 @@ export function App() {
         if (!active) return;
         setStorageBackend(backend);
 
-        // One-time Local Storage Hydration (Section 2.2.3)
+        // One-time Local Storage Hydration for synced UI settings
         try {
-          const rawQuoteCache = localStorage.getItem('valora_quote_cache_v1');
-          if (rawQuoteCache) {
-            const parsed = JSON.parse(rawQuoteCache) as Record<
-              string,
-              { price?: number; updatedAt?: string }
-            >;
-            const currentHoldings = await client.holdings.list({ includeArchived: true });
-            for (const h of currentHoldings) {
-              const cached = parsed[h.symbol];
-              if (cached && typeof cached.price === 'number' && cached.price > 0) {
-                let meta: Record<string, unknown> = {};
-                try {
-                  meta = JSON.parse(h.metadata_json || '{}') as Record<string, unknown>;
-                } catch {
-                  meta = {};
-                }
-                const existingUpdatedAt =
-                  typeof meta.manualPriceUpdatedAt === 'string'
-                    ? meta.manualPriceUpdatedAt
-                    : '';
-                const cachedUpdatedAt = cached.updatedAt ?? '';
-                if (!meta.manualUnitPrice || (cachedUpdatedAt && cachedUpdatedAt > existingUpdatedAt)) {
-                  await client.holdings.update(h.id, {
-                    metadata_json: JSON.stringify({
-                      ...meta,
-                      manualUnitPrice: cached.price,
-                      manualPriceUpdatedAt: cachedUpdatedAt || new Date().toISOString(),
-                    }),
-                  });
-                }
-              }
-            }
-          }
-          localStorage.removeItem('valora_quote_cache_v1');
-          localStorage.removeItem('valora_quote_provider');
-          localStorage.removeItem('valora_quote_api_key');
-
           const existingSettings = await client.settings.getAll();
           const legacyMigrations: Array<[string, string]> = [
             ['valora_dashboard_layout_v1', 'dashboard_layout_json'],

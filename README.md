@@ -13,10 +13,10 @@
   - **Mobile / Android (`< 1024px`)**: Clean bottom tab bar, persistent global header Quick-Add (`+`) button across all tabs, compact `Filters` bottom sheet on Transactions, custom calendar date picker across forms & filters, unified touch-drag scrubbing across all charts, smart expression amount input (`(...)`, `×`, `÷`, `−`), and guided **Monthly Check-In** cards.
   - **Minimalist Dark-Mode Surface Hierarchy**: 3-tier charcoal surfaces (`#111312` / `#1A1D1B` / `#232724`) with subtle `rgba(255,255,255,0.04)` borders and `0.07` top-edge highlights, `tabular-nums` alignment with muted decimal cents, and a harmonized emerald, desaturated slate-blue (`#6089A8`), and coral chart palette.
 - **Portfolio & Hybrid Trade Ledger**:
-  - Track ETF/stock holdings via monthly snapshots and/or logged buy/sell/split trades with hybrid continuity, prior month-end `0%` range-anchored Modified Dietz TWR % (`3M`, `6M`, `YTD`, `1Y`, `ALL`), and a BG Saxo-inspired `Return %` performance chart.
-- **Insights & FIRE Analytics**:
-  - Interactive touch-scrubbable Net Worth chart (`6M`, `1Y`, `ALL`, `+1Y Runway`), Net Worth Drivers (`Saved vs Grown`), Stacked Wealth breakdown, and Cash & Money Flow (`YYYY-MM`, `YYYY`, `ALL`).
-  - Category-filterable Monthly Pivot Matrix (`Category × Month`), Spending Pace, Categories Watchlist, and live **FIRE Simulator** (Lean / Regular / Fat FIRE + multi-horizon projection with unified active-month savings pace and effective monthly compounding).
+  - Track ETF/stock holdings via monthly snapshots and/or logged buy/sell/split trades with hybrid continuity, prior month-end `0%` range-anchored Modified Dietz TWR % (`3M`, `6M`, `YTD`, `1Y`, `ALL`), a BG Saxo-inspired `Return %` performance chart, and explicit **manual unit prices** (zero external quote API dependencies).
+- **Dashboard & Focused Insights**:
+  - Customizable Dashboard featuring the **Cash Advisor** widget (`€500`-rounded emergency runway vs. investable cash verdict), Spending Pace, Categories Watchlist, Credit Utilization, Balance Trend, Cash Flow, Expenses Structure, and Latest Transactions.
+  - 5 focused **Insights** views: **Net Worth Drivers** (`Saved vs Grown`), **Trends & Monthly Expenses Recap** (stacked category breakdown + monthly recap chart), **Cashflow** (`YYYY-MM`, `YYYY`, `ALL`), **Stacked Net Worth**, and a category-filterable **Monthly Pivot Matrix** (`Category × Month`).
 - **Google Drive Smart Row-Level Sync**:
   - Client-side Google Identity Services (`drive.file` scope) + Google Picker API (see [`GDRIVE_SETUP.md`](./GDRIVE_SETUP.md))
   - In-place `PATCH` updates by `fileId` to preserve Google Drive Version History + `transactions.csv` mirror
@@ -24,7 +24,6 @@
 - **Recursive GFS & Pre-Sync Backups + Portable Export**:
   - Automatic local Grandfather-Father-Son backups (OPFS / metadata-indexed IndexedDB: 30 daily, 24 monthly, unlimited yearly) plus a dedicated rolling 3-slot `pre-sync` tier and Google Drive mirroring
   - Direct `valora.db` load/download (with SQLite integrity check & rollback) and RFC-4180 / formula-injection-safe `transactions.csv` import & export (with column-wide MDY/DMY date inference and accounting-negative parsing)
-- **Live ETF Quotes**: Optional **TwelveData** or **Finnhub** API key stored strictly in `localStorage` (never in `valora.db`), plus manual unit price override anytime.
 - **Local Security**: Optional PBKDF2-SHA256 device PIN lock, verified **WebAuthn** biometric unlock (Android fingerprint / Touch ID / Windows Hello), and **AES-256-GCM** passphrase-encrypted JSON backup export/import (including full trade history).
 
 ---

@@ -46,7 +46,6 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
 }) => {
   const uid = useId();
   const [symbol, setSymbol] = useState('');
-  const [quoteTicker, setQuoteTicker] = useState('');
   const [exchangeLabel, setExchangeLabel] = useState('');
   const [name, setName] = useState('');
   const [assetClass, setAssetClass] = useState<AssetClass>('etf');
@@ -77,7 +76,6 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
     setSymbol('');
-    setQuoteTicker('');
     setExchangeLabel('');
     setName('');
     setAssetClass('etf');
@@ -108,7 +106,7 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
       setSubmitting(true);
       await onSubmit({
         symbol: sym,
-        quote_ticker: quoteTicker.trim() || sym,
+        quote_ticker: '',
         exchange_label: exchangeLabel.trim(),
         name: name.trim() || sym,
         asset_class: assetClass,
@@ -179,41 +177,6 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
           </div>
           <div>
             <label
-              htmlFor={`${uid}-quote-ticker`}
-              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
-            >
-              Quote Ticker
-            </label>
-            <input
-              id={`${uid}-quote-ticker`}
-              type="text"
-              placeholder="e.g. VWCE.AS"
-              value={quoteTicker}
-              onChange={(e) => setQuoteTicker(e.target.value)}
-              className="w-full rounded-xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor={`${uid}-name`}
-              className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
-            >
-              Name
-            </label>
-            <input
-              id={`${uid}-name`}
-              type="text"
-              placeholder="Vanguard FTSE All-World"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
-            />
-          </div>
-          <div>
-            <label
               htmlFor={`${uid}-exchange`}
               className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
             >
@@ -228,6 +191,23 @@ export const AddEtfModal: React.FC<AddEtfModalProps> = ({
               className="w-full rounded-xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
             />
           </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor={`${uid}-name`}
+            className="block text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1"
+          >
+            Name
+          </label>
+          <input
+            id={`${uid}-name`}
+            type="text"
+            placeholder="Vanguard FTSE All-World"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full rounded-xl px-3 py-2 text-sm bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
+          />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
