@@ -3,6 +3,7 @@ import { computeExpensesBreakdown, type PrimaryCategoryBreakdown } from '../../s
 import { normalizeLedger } from '../../src/domain/ledger';
 import {
   buildMoneyFlowSankey,
+  computePeriodEtfFlow,
   computePeriodInvestedAmount,
   computeSankeyLayout,
 } from '../../src/domain/sankey';
@@ -188,5 +189,86 @@ describe('sankey domain engine & layout solver', () => {
       ],
     });
     expect(invested).toBeCloseTo(1002 - 220, 2);
+  });
+
+  it('shows gross ETF buys and ETF sales separately without inflating Savings (even when sells > buys)', () => {
+    const etfFlow = computePeriodEtfFlow({
+      period: '2026-12',
+      holdingTrades: [
+        {
+          id: 'b1',
+          holding_id: 'h1',
+          date: '2026-12-16',
+          type: 'buy',
+          shares: 10,
+          unit_price: 179.956,
+          fees: 0,
+          notes: 'weekly dca',
+          created_at_ms: 1,
+          updated_at_ms: 1,
+          deleted_at_ms: null,
+        },
+        {
+          id: 's1',
+          holding_id: 'h1',
+          date: '2026-12-03',
+          type: 'sell',
+          shares: 98,
+          unit_price: 47.4263265,
+          fees: 0,
+          notes: '',
+          created_at_ms: 2,
+          updated_at_ms: 2,
+          deleted_at_ms: null,
+        },
+      ],
+    });
+    expect(etfFlow.boughtAmount).toBeCloseTo(1799.56, 2);
+    expect(etfFlow.soldAmount).toBeCloseTo(4647.78, 2);
+    expect(etfFlow.netAmount).toBeLessThan(0);
+
+    const cats = [makeCat('Bills', 814.01, 814.01)];
+    const sankey = buildMoneyFlowSankey({
+      income: 3311,
+      expenses: 814.01,
+      investedAmount: etfFlow.boughtAmount,
+      soldAmount: etfFlow.soldAmount,
+      categories: cats,
+    });
+
+    // Savings stays equal to Income - Expenses (not inflated by ETF sales)
+    expect(sankey.netSavings).toBeCloseTo(2496.99, 2);
+    expect(sankey.nodes.find((n) => n.id === 'savings')?.amount).toBeCloseTo(2496.99, 2);
+    expect(sankey.nodes.find((n) => n.id === 'etf_sales')?.amount).toBeCloseTo(4647.78, 2);
+    expect(sankey.nodes.find((n) => n.id === 'savings:invested')?.amount).toBeCloseTo(1799.56, 2);
+    expect(sankey.nodes.find((n) => n.id === 'savings:cash')?.amount).toBeCloseTo(
+      2496.99 - 1799.56 + 4647.78,
+      2,
+    );
+
+    // Exact flow conservation across columns 0 and 2
+    const col0Sum = sankey.nodes
+      .filter((n) => n.column === 0)
+      .reduce((s, n) => s + n.amount, 0);
+    const col2Sum = sankey.nodes
+      .filter((n) => n.column === 2)
+      .reduce((s, n) => s + n.amount, 0);
+    expect(col0Sum).toBeCloseTo(sankey.totalFlow, 2);
+    expect(col2Sum).toBeCloseTo(sankey.totalFlow, 2);
+
+    // Rebalancing case: buys (3000) > netSavings (2000), covered by ETF sales (1500)
+    const rebal = buildMoneyFlowSankey({
+      income: 3000,
+      expenses: 1000,
+      investedAmount: 3000,
+      soldAmount: 1500,
+      categories: [makeCat('Bills', 1000, 1000)],
+    });
+    expect(rebal.investedFromSavings).toBe(2000);
+    expect(rebal.investedFromSales).toBe(1000);
+    expect(rebal.cashFromSales).toBe(500);
+    expect(rebal.investedFromCashBuffer).toBe(0);
+    expect(rebal.links.find((l) => l.id === 'etf_sales->savings:invested')?.amount).toBe(1000);
+    expect(rebal.links.find((l) => l.id === 'etf_sales->savings:cash')?.amount).toBe(500);
   });
 });

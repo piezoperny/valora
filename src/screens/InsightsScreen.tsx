@@ -32,7 +32,7 @@ import {
   type PivotRowMode,
 } from '../domain/pivot';
 import { computePortfolioBreakdown } from '../domain/portfolio';
-import { computePeriodInvestedAmount } from '../domain/sankey';
+import { computePeriodEtfFlow } from '../domain/sankey';
 import { computeWealthSnapshot } from '../domain/wealth';
 import { exportTableToCsv } from '../importers/csvExporter';
 import type {
@@ -639,11 +639,12 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         netSavings: 0,
         savingsRatePct: 0,
         investedAmount: 0,
+        soldAmount: 0,
         categories: [],
       };
     }
     const expensesRes = computeExpensesBreakdown(activeTxs, activeFlowYm, { ledger });
-    const investedAmount = computePeriodInvestedAmount({
+    const etfFlow = computePeriodEtfFlow({
       period: activeFlowYm,
       holdingTrades,
       monthlySnapshots,
@@ -672,7 +673,8 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         expenses,
         netSavings,
         savingsRatePct,
-        investedAmount,
+        investedAmount: etfFlow.boughtAmount,
+        soldAmount: etfFlow.soldAmount,
         categories: expensesRes.categories,
       };
     }
@@ -703,7 +705,8 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         expenses,
         netSavings,
         savingsRatePct,
-        investedAmount,
+        investedAmount: etfFlow.boughtAmount,
+        soldAmount: etfFlow.soldAmount,
         categories: expensesRes.categories,
       };
     }
@@ -719,7 +722,8 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       expenses,
       netSavings,
       savingsRatePct,
-      investedAmount,
+      investedAmount: etfFlow.boughtAmount,
+      soldAmount: etfFlow.soldAmount,
       categories: expensesRes.categories,
     };
   }, [
@@ -1511,6 +1515,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     income={cashFlowBreakdown.income}
                     expenses={cashFlowBreakdown.expenses}
                     investedAmount={cashFlowBreakdown.investedAmount}
+                    soldAmount={cashFlowBreakdown.soldAmount}
                     categories={cashFlowBreakdown.categories}
                     categoryRecords={categories}
                     currency={currency}

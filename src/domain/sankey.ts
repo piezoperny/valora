@@ -31,6 +31,7 @@ export type SankeyFlowMode = 'surplus' | 'balanced' | 'deficit' | 'empty';
 
 export type SankeyNodeKind =
   | 'income'
+  | 'etf_sales'
   | 'from_savings'
   | 'expenses'
   | 'savings'
@@ -62,15 +63,18 @@ export interface SankeyLink {
 
 export interface MoneyFlowSankeyData {
   mode: SankeyFlowMode;
-  totalFlow: number; // max(income, expenses)
+  totalFlow: number; // total inflow/outflow across diagram
   income: number;
   expenses: number;
   netSavings: number;
   savingsRatePct: number | null;
   investedAmount: number;
+  soldAmount: number;
   investedFromSavings: number;
+  investedFromSales: number;
   investedFromCashBuffer: number;
   keptInCash: number;
+  cashFromSales: number;
   nodes: SankeyNode[];
   links: SankeyLink[];
   hasCollapsibleTail: boolean;
@@ -82,8 +86,10 @@ export interface BuildMoneyFlowSankeyInput {
   income: number;
   expenses: number;
   categories: readonly PrimaryCategoryBreakdown[];
-  /** Net ETF/holding contributions during the selected period */
+  /** Gross ETF/holding purchases during the selected period */
   investedAmount?: number;
+  /** Gross ETF/holding sale proceeds during the selected period */
+  soldAmount?: number;
   maxVisibleCategories?: number; // default 10
   minSharePct?: number; // default 1.5 (% of expenses)
   expandOther?: boolean; // default false
@@ -99,6 +105,15 @@ export interface PeriodInvestedInput {
   accountSnapshots?: readonly AccountSnapshot[];
   holdingSnapshots?: readonly HoldingSnapshot[];
   toYearMonth?: string;
+}
+
+export interface PeriodEtfFlow {
+  /** Gross ETF/holding buys during the period (shares * unit_price + fees, or positive snapshot fallback) */
+  boughtAmount: number;
+  /** Gross ETF/holding sale proceeds during the period (shares * unit_price - fees, or negative snapshot fallback) */
+  soldAmount: number;
+  /** Net contributions (boughtAmount - soldAmount; negative when net divested) */
+  netAmount: number;
 }
 
 export interface PositionedSankeyNode extends SankeyNode {
@@ -130,16 +145,17 @@ export interface SankeyLayoutResult {
 const EPSILON = 0.01;
 const PINE_COLOR = '#2D7A59';
 const INVESTED_BLUE_COLOR = '#6089A8';
+const ETF_SALES_COLOR = '#7A99B8';
 const CORAL_COLOR = '#E57373';
 const AMBER_DEFICIT_COLOR = '#E6A23C';
 const OTHER_GRAY_COLOR = '#8C9690';
 
 /**
- * Computes net amount invested into ETFs/holdings for a given period (`'ALL'`, `'YYYY'`, or `'YYYY-MM'`).
- * Uses explicitly logged `holdingTrades` (`buy` minus `sell`) when present for that period;
- * otherwise falls back to snapshot share-delta contributions via `computeNetWorthDrivers`.
+ * Computes gross ETF/holding buys, gross sale proceeds, and net flow for a period
+ * (`'ALL'`, `'YYYY'`, or `'YYYY-MM'`). Uses explicitly logged `holdingTrades` when present
+ * for that period; otherwise falls back to snapshot share-delta contributions via `computeNetWorthDrivers`.
  */
-export function computePeriodInvestedAmount(input: PeriodInvestedInput): number {
+export function computePeriodEtfFlow(input: PeriodInvestedInput): PeriodEtfFlow {
   const {
     period,
     holdingTrades = [],
@@ -163,17 +179,21 @@ export function computePeriodInvestedAmount(input: PeriodInvestedInput): number 
   });
 
   if (matchingTrades.length > 0) {
-    let net = 0;
+    let bought = 0;
+    let sold = 0;
     for (const t of matchingTrades) {
       const gross = Math.max(0, t.shares * t.unit_price);
       const fees = Math.max(0, t.fees || 0);
       if (t.type === 'buy') {
-        net += gross + fees;
+        bought += gross + fees;
       } else if (t.type === 'sell') {
-        net -= Math.max(0, gross - fees);
+        sold += Math.max(0, gross - fees);
       }
     }
-    return Math.max(0, Math.round(net * 100) / 100);
+    const boughtAmount = Math.round(bought * 100) / 100;
+    const soldAmount = Math.round(sold * 100) / 100;
+    const netAmount = Math.round((boughtAmount - soldAmount) * 100) / 100;
+    return { boughtAmount, soldAmount, netAmount };
   }
 
   // Fallback to snapshot-derived contributions when no trades are logged for this period
@@ -181,7 +201,7 @@ export function computePeriodInvestedAmount(input: PeriodInvestedInput): number 
     holdings.length === 0 ||
     (holdingSnapshots.length === 0 && monthlySnapshots.length === 0)
   ) {
-    return 0;
+    return { boughtAmount: 0, soldAmount: 0, netAmount: 0 };
   }
 
   const granularity = /^\d{4}-\d{2}$/.test(period) ? 'monthly' : 'yearly';
@@ -196,13 +216,24 @@ export function computePeriodInvestedAmount(input: PeriodInvestedInput): number 
     toYearMonth,
   });
 
-  if (period === 'ALL') {
-    return Math.max(0, Math.round(drivers.totalContributions * 100) / 100);
-  }
+  const rawContrib =
+    period === 'ALL'
+      ? drivers.totalContributions
+      : (drivers.periods.find((p) => p.period === period)?.totalContributions ?? 0);
 
-  const matched = drivers.periods.find((p) => p.period === period);
-  if (!matched) return 0;
-  return Math.max(0, Math.round(matched.totalContributions * 100) / 100);
+  const rounded = Math.round(rawContrib * 100) / 100;
+  if (rounded >= 0) {
+    return { boughtAmount: rounded, soldAmount: 0, netAmount: rounded };
+  }
+  return { boughtAmount: 0, soldAmount: Math.abs(rounded), netAmount: rounded };
+}
+
+/**
+ * Computes net amount invested into ETFs/holdings for a given period (`'ALL'`, `'YYYY'`, or `'YYYY-MM'`),
+ * clamped to `>= 0`. Prefer `computePeriodEtfFlow` when buys and sells should be shown separately.
+ */
+export function computePeriodInvestedAmount(input: PeriodInvestedInput): number {
+  return Math.max(0, computePeriodEtfFlow(input).netAmount);
 }
 
 /**
@@ -221,6 +252,10 @@ export function buildMoneyFlowSankey(
     0,
     Number.isFinite(input.investedAmount ?? 0) ? (input.investedAmount ?? 0) : 0,
   );
+  const soldAmount = Math.max(
+    0,
+    Number.isFinite(input.soldAmount ?? 0) ? (input.soldAmount ?? 0) : 0,
+  );
   const maxVisible = Math.max(3, input.maxVisibleCategories ?? 10);
   const minSharePct = Math.max(0, input.minSharePct ?? 1.5);
   const expandOther = Boolean(input.expandOther);
@@ -233,7 +268,22 @@ export function buildMoneyFlowSankey(
 
   const catSum = positiveCategories.reduce((acc, c) => acc + c.amount, 0);
   const expenses = rawExpenses > EPSILON ? rawExpenses : catSum;
-  const totalFlow = Math.max(income, expenses);
+
+  const netSavings = income - expenses;
+  const savingsRatePct = income > EPSILON ? (netSavings / income) * 100 : null;
+  let mode: SankeyFlowMode = 'balanced';
+  if (netSavings > EPSILON) mode = 'surplus';
+  else if (netSavings < -EPSILON) mode = 'deficit';
+
+  const deficit = mode === 'deficit' ? expenses - income : 0;
+  const salesToExpenses = mode === 'deficit' ? Math.min(soldAmount, deficit) : 0;
+  const fromSavings = mode === 'deficit' ? Math.max(0, deficit - salesToExpenses) : 0;
+  const salesAvailableForSavings = Math.max(0, soldAmount - salesToExpenses);
+
+  const totalFlow =
+    mode === 'deficit'
+      ? expenses + salesAvailableForSavings
+      : income + soldAmount;
 
   if (totalFlow <= EPSILON) {
     return {
@@ -244,9 +294,12 @@ export function buildMoneyFlowSankey(
       netSavings: 0,
       savingsRatePct: null,
       investedAmount: 0,
+      soldAmount: 0,
       investedFromSavings: 0,
+      investedFromSales: 0,
       investedFromCashBuffer: 0,
       keptInCash: 0,
+      cashFromSales: 0,
       nodes: [],
       links: [],
       hasCollapsibleTail: false,
@@ -255,26 +308,28 @@ export function buildMoneyFlowSankey(
     };
   }
 
-  const netSavings = income - expenses;
-  const savingsRatePct = income > EPSILON ? (netSavings / income) * 100 : null;
-  let mode: SankeyFlowMode = 'balanced';
-  if (netSavings > EPSILON) mode = 'surplus';
-  else if (netSavings < -EPSILON) mode = 'deficit';
-
   const investedFromSavings =
     mode === 'surplus' ? Math.min(netSavings, investedAmount) : 0;
+  const remainingInvestedNeed = Math.max(0, investedAmount - investedFromSavings);
+  const investedFromSales = Math.min(salesAvailableForSavings, remainingInvestedNeed);
   const investedFromCashBuffer =
     investedAmount > EPSILON
-      ? Math.max(0, investedAmount - investedFromSavings)
+      ? Math.max(0, investedAmount - investedFromSavings - investedFromSales)
       : 0;
-  const keptInCash =
+  const cashFromSavings =
     mode === 'surplus' ? Math.max(0, netSavings - investedFromSavings) : 0;
+  const cashFromSales = Math.max(0, salesAvailableForSavings - investedFromSales);
+  const keptInCash = cashFromSavings + cashFromSales;
+
+  const totalInvestedNodeAmount = investedFromSavings + investedFromSales;
+  // Split Savings/Sales into right-column destinations whenever there are ETF buys OR ETF sales
+  const showSavingsDestinations =
+    totalInvestedNodeAmount > EPSILON || cashFromSales > EPSILON;
 
   const nodes: SankeyNode[] = [];
   const links: SankeyLink[] = [];
 
   if (mode === 'deficit') {
-    const deficit = expenses - income;
     if (income > EPSILON) {
       nodes.push({
         id: 'income',
@@ -287,16 +342,31 @@ export function buildMoneyFlowSankey(
         shareOfExpensesPct: null,
       });
     }
-    nodes.push({
-      id: 'from_savings',
-      label: 'From savings',
-      column: 0,
-      kind: 'from_savings',
-      amount: deficit,
-      color: AMBER_DEFICIT_COLOR,
-      shareOfTotalPct: (deficit / totalFlow) * 100,
-      shareOfExpensesPct: null,
-    });
+    if (fromSavings > EPSILON) {
+      nodes.push({
+        id: 'from_savings',
+        label: 'From savings',
+        column: 0,
+        kind: 'from_savings',
+        amount: fromSavings,
+        color: AMBER_DEFICIT_COLOR,
+        shareOfTotalPct: (fromSavings / totalFlow) * 100,
+        shareOfExpensesPct: null,
+      });
+    }
+    if (soldAmount > EPSILON) {
+      nodes.push({
+        id: 'etf_sales',
+        label: 'ETF sales',
+        column: 0,
+        kind: 'etf_sales',
+        amount: soldAmount,
+        color: ETF_SALES_COLOR,
+        shareOfTotalPct: (soldAmount / totalFlow) * 100,
+        shareOfExpensesPct: null,
+      });
+    }
+
     nodes.push({
       id: 'expenses',
       label: 'Expenses',
@@ -304,7 +374,7 @@ export function buildMoneyFlowSankey(
       kind: 'expenses',
       amount: expenses,
       color: CORAL_COLOR,
-      shareOfTotalPct: 100,
+      shareOfTotalPct: (expenses / totalFlow) * 100,
       shareOfExpensesPct: 100,
     });
 
@@ -317,25 +387,50 @@ export function buildMoneyFlowSankey(
         color: PINE_COLOR,
       });
     }
-    links.push({
-      id: 'from_savings->expenses',
-      sourceId: 'from_savings',
-      targetId: 'expenses',
-      amount: deficit,
-      color: AMBER_DEFICIT_COLOR,
-    });
+    if (fromSavings > EPSILON) {
+      links.push({
+        id: 'from_savings->expenses',
+        sourceId: 'from_savings',
+        targetId: 'expenses',
+        amount: fromSavings,
+        color: AMBER_DEFICIT_COLOR,
+      });
+    }
+    if (salesToExpenses > EPSILON) {
+      links.push({
+        id: 'etf_sales->expenses',
+        sourceId: 'etf_sales',
+        targetId: 'expenses',
+        amount: salesToExpenses,
+        color: ETF_SALES_COLOR,
+      });
+    }
   } else {
     // Surplus or Balanced
-    nodes.push({
-      id: 'income',
-      label: 'Income',
-      column: 0,
-      kind: 'income',
-      amount: income,
-      color: PINE_COLOR,
-      shareOfTotalPct: 100,
-      shareOfExpensesPct: null,
-    });
+    if (income > EPSILON) {
+      nodes.push({
+        id: 'income',
+        label: 'Income',
+        column: 0,
+        kind: 'income',
+        amount: income,
+        color: PINE_COLOR,
+        shareOfTotalPct: (income / totalFlow) * 100,
+        shareOfExpensesPct: null,
+      });
+    }
+    if (soldAmount > EPSILON) {
+      nodes.push({
+        id: 'etf_sales',
+        label: 'ETF sales',
+        column: 0,
+        kind: 'etf_sales',
+        amount: soldAmount,
+        color: ETF_SALES_COLOR,
+        shareOfTotalPct: (soldAmount / totalFlow) * 100,
+        shareOfExpensesPct: null,
+      });
+    }
 
     if (expenses > EPSILON) {
       nodes.push({
@@ -451,25 +546,38 @@ export function buildMoneyFlowSankey(
     }
   }
 
-  // Right column (bottom): Savings -> Invested (ETFs) + Kept in cash
-  if (mode === 'surplus' && investedFromSavings > EPSILON) {
-    nodes.push({
-      id: 'savings:invested',
-      label: 'Invested (ETFs)',
-      column: 2,
-      kind: 'invested',
-      amount: investedFromSavings,
-      color: INVESTED_BLUE_COLOR,
-      shareOfTotalPct: (investedFromSavings / totalFlow) * 100,
-      shareOfExpensesPct: null,
-    });
-    links.push({
-      id: 'savings->savings:invested',
-      sourceId: 'savings',
-      targetId: 'savings:invested',
-      amount: investedFromSavings,
-      color: INVESTED_BLUE_COLOR,
-    });
+  // Right column (bottom): Invested (ETFs) & Kept in cash from Savings and/or ETF sales
+  if (showSavingsDestinations) {
+    if (totalInvestedNodeAmount > EPSILON) {
+      nodes.push({
+        id: 'savings:invested',
+        label: 'Invested (ETFs)',
+        column: 2,
+        kind: 'invested',
+        amount: totalInvestedNodeAmount,
+        color: INVESTED_BLUE_COLOR,
+        shareOfTotalPct: (totalInvestedNodeAmount / totalFlow) * 100,
+        shareOfExpensesPct: null,
+      });
+      if (investedFromSavings > EPSILON) {
+        links.push({
+          id: 'savings->savings:invested',
+          sourceId: 'savings',
+          targetId: 'savings:invested',
+          amount: investedFromSavings,
+          color: INVESTED_BLUE_COLOR,
+        });
+      }
+      if (investedFromSales > EPSILON) {
+        links.push({
+          id: 'etf_sales->savings:invested',
+          sourceId: 'etf_sales',
+          targetId: 'savings:invested',
+          amount: investedFromSales,
+          color: ETF_SALES_COLOR,
+        });
+      }
+    }
 
     if (keptInCash > EPSILON) {
       nodes.push({
@@ -482,13 +590,24 @@ export function buildMoneyFlowSankey(
         shareOfTotalPct: (keptInCash / totalFlow) * 100,
         shareOfExpensesPct: null,
       });
-      links.push({
-        id: 'savings->savings:cash',
-        sourceId: 'savings',
-        targetId: 'savings:cash',
-        amount: keptInCash,
-        color: PINE_COLOR,
-      });
+      if (cashFromSavings > EPSILON) {
+        links.push({
+          id: 'savings->savings:cash',
+          sourceId: 'savings',
+          targetId: 'savings:cash',
+          amount: cashFromSavings,
+          color: PINE_COLOR,
+        });
+      }
+      if (cashFromSales > EPSILON) {
+        links.push({
+          id: 'etf_sales->savings:cash',
+          sourceId: 'etf_sales',
+          targetId: 'savings:cash',
+          amount: cashFromSales,
+          color: ETF_SALES_COLOR,
+        });
+      }
     }
   }
 
@@ -500,9 +619,12 @@ export function buildMoneyFlowSankey(
     netSavings,
     savingsRatePct,
     investedAmount,
+    soldAmount,
     investedFromSavings,
+    investedFromSales,
     investedFromCashBuffer,
     keptInCash,
+    cashFromSales,
     nodes,
     links,
     hasCollapsibleTail,
@@ -559,9 +681,7 @@ export function computeSankeyLayout(
   const width = options?.width ?? 760;
   const compact = options?.compact ?? width < 520;
   const nodeWidth = options?.nodeWidth ?? (compact ? 10 : 12);
-  const minLabelGap = options?.minLabelGap ?? (compact ? 22 : 22);
-  const padTop = compact ? 32 : 20;
-  const padBottom = 20;
+  const minLabelGap = options?.minLabelGap ?? 22;
 
   if (data.mode === 'empty' || data.nodes.length === 0) {
     return {
@@ -577,14 +697,22 @@ export function computeSankeyLayout(
   const col1 = data.nodes.filter((n) => n.column === 1);
   const col2 = data.nodes.filter((n) => n.column === 2);
 
+  const hasBottomLeftLabel = compact && col0.length > 1;
+  const padTop = compact ? 32 : 20;
+  const padBottom = hasBottomLeftLabel ? 30 : 20;
+
   const hasCol2 = col2.length > 0;
+  const hasDirectBypass = col0.some((n) => n.kind === 'etf_sales');
   const col0Gap = 18;
   const col1Gap = 18;
   const col2Gap = 10;
 
   const requiredForCol2Labels =
     col2.length > 0 ? col2.length * (minLabelGap + 5) + padTop + padBottom : 0;
-  const height = Math.max(options?.minHeight ?? (compact ? 300 : 320), requiredForCol2Labels);
+  const height = Math.max(
+    options?.minHeight ?? (compact ? 300 : 320),
+    requiredForCol2Labels,
+  );
   const usableHeight = height - padTop - padBottom;
 
   // Compact mobile eliminates the 148px left margin so text renders at 1:1 crisp size
@@ -604,7 +732,7 @@ export function computeSankeyLayout(
 
   const avail0 = Math.max(40, usableHeight - Math.max(0, col0.length - 1) * col0Gap);
   const avail1 = Math.max(40, usableHeight - Math.max(0, col1.length - 1) * col1Gap);
-  const avail2 = Math.max(40, usableHeight - Math.max(0, col2.length - 1) * col2Gap);
+  const avail2 = Math.max(40, usableHeight - Math.max(0, col2.length - 1) * col2Gap - 10);
 
   const scales: number[] = [];
   if (sum0 > 0) scales.push(avail0 / sum0);
@@ -661,8 +789,9 @@ export function computeSankeyLayout(
     return positioned;
   };
 
-  const pos0 = positionColumn(col0, col0X, col0Gap);
-  const pos1 = positionColumn(col1, col1X, col1Gap);
+  // Top-align Col 0 and Col 1 when ETF sales bypasses Col 1 so ribbons sweep cleanly underneath Savings
+  const pos0 = positionColumn(col0, col0X, col0Gap, hasDirectBypass);
+  const pos1 = positionColumn(col1, col1X, col1Gap, hasDirectBypass);
   const pos2 = positionColumn(col2, col2X, col2Gap, true);
 
   const allNodes = [...pos0, ...pos1, ...pos2];

@@ -13,8 +13,10 @@ export interface MoneyFlowSankeyChartProps {
   income: number;
   expenses: number;
   categories: readonly PrimaryCategoryBreakdown[];
-  /** Net ETF/holding contributions during the selected period */
+  /** Gross ETF/holding purchases during the selected period */
   investedAmount?: number;
+  /** Gross ETF/holding sale proceeds during the selected period */
+  soldAmount?: number;
   categoryRecords?: readonly Category[];
   currency?: string;
   privacyMask?: boolean;
@@ -47,6 +49,7 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
   expenses,
   categories,
   investedAmount = 0,
+  soldAmount = 0,
   categoryRecords = [],
   currency = '€',
   privacyMask = false,
@@ -93,11 +96,12 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
         expenses,
         categories,
         investedAmount,
+        soldAmount,
         expandOther,
         getCategoryColor: (primary) =>
           getCategoryColor(primary, colorMap.get(primary)),
       }),
-    [income, expenses, categories, investedAmount, expandOther, colorMap],
+    [income, expenses, categories, investedAmount, soldAmount, expandOther, colorMap],
   );
 
   const layout = useMemo(
@@ -227,7 +231,8 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
                       })`
                     : (activeSelection.kind === 'invested' ||
                         activeSelection.kind === 'kept_cash') &&
-                        data.netSavings > 0
+                        data.netSavings > 0 &&
+                        data.soldAmount <= 0.01
                       ? `(${((activeSelection.amount / data.netSavings) * 100).toFixed(1)}% of savings${
                           data.income > 0
                             ? ` · ${((activeSelection.amount / data.income) * 100).toFixed(1)}% of income`
@@ -360,134 +365,146 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
 
           {/* Nodes & Labels */}
           <g>
-            {layout.nodes.map((node) => {
-              const highlighted = isHighlightedNode(node.id);
-              const opacity =
-                activeNodeId || activeLinkId ? (highlighted ? 1 : 0.35) : 1;
-              const formattedAmt = formatCompactMoney(
-                node.amount,
-                currency,
-                privacyMask,
-              );
-              const isLeft = node.column === 0;
-              const isMid = node.column === 1;
-              const isRight = node.column === 2;
+            {(() => {
+              const col0Nodes = layout.nodes.filter((n) => n.column === 0);
+              return layout.nodes.map((node) => {
+                const highlighted = isHighlightedNode(node.id);
+                const opacity =
+                  activeNodeId || activeLinkId ? (highlighted ? 1 : 0.35) : 1;
+                const formattedAmt = formatCompactMoney(
+                  node.amount,
+                  currency,
+                  privacyMask,
+                );
+                const isLeft = node.column === 0;
+                const isMid = node.column === 1;
+                const isRight = node.column === 2;
 
-              const displayLabel = isCompact
-                ? truncateLabel(node.label, isRight ? 12 : 10)
-                : node.label;
+                const displayLabel = isCompact
+                  ? truncateLabel(node.label, isRight ? 15 : 12)
+                  : node.label;
 
-              // Position labels cleanly for both Compact Mobile (1:1 px) and Wide Desktop
-              let labelX = node.x + node.width + 8;
-              let labelY = node.labelY;
-              let anchor: 'start' | 'end' | 'middle' = 'start';
+                // Position labels cleanly for both Compact Mobile (1:1 px) and Wide Desktop
+                let labelX = node.x + node.width + 8;
+                let labelY = node.labelY;
+                let anchor: 'start' | 'end' | 'middle' = 'start';
 
-              if (isLeft) {
-                if (isCompact) {
-                  labelX = node.x;
-                  labelY = node.id === 'from_savings' ? node.y + node.height + 13 : 14;
-                  anchor = 'start';
-                } else {
-                  labelX = node.x - 10;
+                if (isLeft) {
+                  if (isCompact) {
+                    const col0Idx = col0Nodes.findIndex((n) => n.id === node.id);
+                    labelX = node.x;
+                    if (col0Idx === 0) {
+                      labelY = 14;
+                    } else if (col0Idx === col0Nodes.length - 1) {
+                      labelY = node.y + node.height + 14;
+                    } else {
+                      labelY = node.labelY;
+                    }
+                    anchor = 'start';
+                  } else {
+                    labelX = node.x - 10;
+                    labelY = node.labelY;
+                    anchor = 'end';
+                  }
+                } else if (isMid) {
+                  labelX = node.x - (isCompact ? 6 : 10);
                   labelY = node.labelY;
                   anchor = 'end';
+                } else {
+                  labelX = node.x + node.width + (isCompact ? 7 : 10);
+                  labelY = node.labelY;
+                  anchor = 'start';
                 }
-              } else if (isMid) {
-                labelX = node.x - (isCompact ? 6 : 10);
-                labelY = node.labelY;
-                anchor = 'end';
-              } else {
-                labelX = node.x + node.width + (isCompact ? 7 : 10);
-                labelY = node.labelY;
-                anchor = 'start';
-              }
 
-              const midPillW = isCompact ? 92 : 140;
-              const midPillH = isCompact ? 30 : 22;
+                const midPillW = isCompact ? 92 : 140;
+                const midPillH = isCompact ? 30 : 22;
 
-              return (
-                <g
-                  key={node.id}
-                  data-testid={`sankey-node-${node.id}`}
-                  style={{ opacity }}
-                  className="transition-opacity duration-150 cursor-pointer"
-                  onMouseEnter={() => {
-                    setActiveNodeId(node.id);
-                    setActiveLinkId(null);
-                  }}
-                  onClick={() => {
-                    if (node.isOtherGroup) {
-                      setExpandOther(true);
-                      setActiveNodeId(null);
+                return (
+                  <g
+                    key={node.id}
+                    data-testid={`sankey-node-${node.id}`}
+                    style={{ opacity }}
+                    className="transition-opacity duration-150 cursor-pointer"
+                    onMouseEnter={() => {
+                      setActiveNodeId(node.id);
                       setActiveLinkId(null);
-                      return;
-                    }
-                    setActiveNodeId((curr) => (curr === node.id ? null : node.id));
-                    setActiveLinkId(null);
-                  }}
-                >
-                  <rect
-                    x={node.x}
-                    y={node.y}
-                    width={node.width}
-                    height={node.height}
-                    rx={3}
-                    fill={node.color}
-                  />
-
-                  {/* Soft legibility backing for middle-column labels sitting over ribbons */}
-                  {isMid && (
-                    <rect
-                      x={labelX - midPillW + 4}
-                      y={labelY - midPillH / 2}
-                      width={midPillW}
-                      height={midPillH}
-                      rx={8}
-                      className="fill-surface-light/88 dark:fill-surface-dark/88"
-                    />
-                  )}
-
-                  {isMid && isCompact ? (
-                    <text
-                      x={labelX}
-                      y={labelY - 6}
-                      textAnchor="end"
-                      dominantBaseline="central"
-                      className="fill-ink-light dark:fill-ink-dark text-[11px] font-medium"
-                    >
-                      <tspan className="capitalize">{displayLabel}</tspan>
-                      <tspan
-                        x={labelX}
-                        dy="13"
-                        className="font-semibold tabular-nums fill-ink-light dark:fill-ink-dark"
-                      >
-                        {formattedAmt}
-                      </tspan>
-                    </text>
-                  ) : (
-                    <text
-                      x={labelX}
-                      y={labelY}
-                      textAnchor={anchor}
-                      dominantBaseline="central"
-                      className={
-                        isCompact
-                          ? 'fill-ink-light dark:fill-ink-dark text-[11px] font-medium'
-                          : 'fill-ink-light dark:fill-ink-dark text-[12px] font-medium'
+                    }}
+                    onClick={() => {
+                      if (node.isOtherGroup) {
+                        setExpandOther(true);
+                        setActiveNodeId(null);
+                        setActiveLinkId(null);
+                        return;
                       }
-                    >
-                      <tspan className="capitalize">{displayLabel}</tspan>
-                      <tspan className="fill-ink-muted-light dark:fill-ink-muted-dark font-normal">
-                        {': '}
-                      </tspan>
-                      <tspan className="font-semibold tabular-nums">
-                        {formattedAmt}
-                      </tspan>
-                    </text>
-                  )}
-                </g>
-              );
-            })}
+                      setActiveNodeId((curr) => (curr === node.id ? null : node.id));
+                      setActiveLinkId(null);
+                    }}
+                  >
+                    <rect
+                      x={node.x}
+                      y={node.y}
+                      width={node.width}
+                      height={node.height}
+                      rx={3}
+                      fill={node.color}
+                    />
+
+                    {/* Soft legibility backing for middle-column labels sitting over ribbons */}
+                    {isMid && (
+                      <rect
+                        x={labelX - midPillW + 4}
+                        y={labelY - midPillH / 2}
+                        width={midPillW}
+                        height={midPillH}
+                        rx={8}
+                        className="fill-surface-light/88 dark:fill-surface-dark/88"
+                      />
+                    )}
+
+                    {isMid && isCompact ? (
+                      <text
+                        x={labelX}
+                        y={labelY - 6}
+                        textAnchor="end"
+                        dominantBaseline="central"
+                        className="fill-ink-light dark:fill-ink-dark text-[11px] font-medium"
+                      >
+                        <tspan>{displayLabel}</tspan>
+                        <tspan
+                          x={labelX}
+                          dy="13"
+                          className="font-semibold tabular-nums fill-ink-light dark:fill-ink-dark"
+                        >
+                          {formattedAmt}
+                        </tspan>
+                      </text>
+                    ) : (
+                      <text
+                        x={labelX}
+                        y={labelY}
+                        textAnchor={anchor}
+                        dominantBaseline="central"
+                        className={
+                          isCompact
+                            ? 'fill-ink-light dark:fill-ink-dark text-[11px] font-medium'
+                            : 'fill-ink-light dark:fill-ink-dark text-[12px] font-medium'
+                        }
+                      >
+                        <tspan className={node.kind === 'category' ? 'capitalize' : undefined}>
+                          {displayLabel}
+                        </tspan>
+                        <tspan className="fill-ink-muted-light dark:fill-ink-muted-dark font-normal">
+                          {': '}
+                        </tspan>
+                        <tspan className="font-semibold tabular-nums">
+                          {formattedAmt}
+                        </tspan>
+                      </text>
+                    )}
+                  </g>
+                );
+              });
+            })()}
           </g>
         </svg>
       </div>

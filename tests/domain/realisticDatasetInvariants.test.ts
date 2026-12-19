@@ -22,7 +22,7 @@ import { prepareMonthlyCheckIn } from '../../src/domain/monthlyCheckIn';
 import { computeRecapDigest } from '../../src/domain/recapDigest';
 import {
   buildMoneyFlowSankey,
-  computePeriodInvestedAmount,
+  computePeriodEtfFlow,
   computeSankeyLayout,
 } from '../../src/domain/sankey';
 import { buildRealisticDataset } from '../fixtures/realisticDataset';
@@ -249,7 +249,7 @@ describe('realistic 12-month dataset invariants', () => {
         yearExpenses += cf.expenses;
       }
     }
-    const yearInvested = computePeriodInvestedAmount({
+    const yearEtfFlow = computePeriodEtfFlow({
       period: '2026',
       holdingTrades: data.holdingTrades,
       monthlySnapshots: data.monthlySnapshots,
@@ -259,18 +259,19 @@ describe('realistic 12-month dataset invariants', () => {
       holdingSnapshots: data.holdingSnapshots,
       toYearMonth: '2026-12',
     });
-    expect(yearInvested).toBeGreaterThan(0);
+    expect(yearEtfFlow.boughtAmount).toBeGreaterThan(0);
 
     const yearSankey = buildMoneyFlowSankey({
       income: yearIncome,
       expenses: yearExpenses,
-      investedAmount: yearInvested,
+      investedAmount: yearEtfFlow.boughtAmount,
+      soldAmount: yearEtfFlow.soldAmount,
       categories: yearBreakdown.categories,
     });
     expect(yearSankey.mode).toBe('surplus');
     expect(yearSankey.investedFromSavings).toBeGreaterThan(0);
     expect(yearSankey.investedFromSavings + yearSankey.keptInCash).toBeCloseTo(
-      yearSankey.netSavings,
+      yearSankey.netSavings + yearSankey.cashFromSales,
       2,
     );
     const yearLayout = computeSankeyLayout(yearSankey, { minLabelGap: 22 });

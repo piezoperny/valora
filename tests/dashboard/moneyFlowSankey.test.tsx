@@ -221,4 +221,41 @@ describe('MoneyFlowSankeyChart & InsightsScreen Cash Flow integration', () => {
     expect(screen.queryByTestId('sankey-node-savings:cash')).toBeNull();
     expect(screen.getByTestId('sankey-cash-buffer-pill').textContent).toContain('from cash buffer');
   });
+
+  it('shows ETF sales as a second left-column inflow alongside gross ETF buys while keeping Savings honest', () => {
+    const cats = [makeCat('Bills', 814.01, 814.01)];
+    const { rerender } = render(
+      <MoneyFlowSankeyChart
+        income={3311}
+        expenses={814.01}
+        investedAmount={1799.56}
+        soldAmount={4647.78}
+        categories={cats}
+        currency="€"
+        privacyMask={false}
+      />,
+    );
+
+    expect(screen.getByTestId('sankey-node-income').textContent).toContain('3,311');
+    expect(screen.getByTestId('sankey-node-etf_sales').textContent).toContain('ETF sales');
+    expect(screen.getByTestId('sankey-node-etf_sales').textContent).toContain('4,648');
+    // Savings stays equal to Income - Expenses (2,497), not inflated by ETF sales
+    expect(screen.getByTestId('sankey-node-savings').textContent).toContain('2,497');
+    expect(screen.getByTestId('sankey-node-savings:invested').textContent).toContain('1,800');
+    expect(screen.getByTestId('sankey-node-savings:cash').textContent).toContain('5,345');
+
+    rerender(
+      <MoneyFlowSankeyChart
+        income={3311}
+        expenses={814.01}
+        investedAmount={1799.56}
+        soldAmount={4647.78}
+        categories={cats}
+        currency="€"
+        privacyMask={true}
+      />,
+    );
+    expect(screen.getByTestId('sankey-node-etf_sales').textContent).toContain('€••••');
+    expect(screen.getByTestId('sankey-node-etf_sales').textContent).not.toContain('4,648');
+  });
 });
