@@ -5,17 +5,27 @@
  * - Surplus / Balanced (`income >= expenses`):
  *     Col 0: Total Income
  *     Col 1: Expenses (top) + Savings (bottom)
- *     Col 2: Expense Categories (sorted largest-to-smallest, optional expandable `Other (N)` tail)
+ *     Col 2: Expense Categories (top, sorted largest-to-smallest, expandable `Other (N)` tail)
+ *            + Savings destinations when ETF investments exist: `Invested (ETFs)` & `Kept in cash`
  * - Deficit (`expenses > income`):
  *     Col 0: Income (if > 0) + From savings (`expenses - income`)
  *     Col 1: Expenses
  *     Col 2: Expense Categories
  *
- * Zero external dependencies; computes deterministic SVG coordinates and non-overlapping
- * label positions so thin tail ribbons stay crisp and readable.
+ * Zero external dependencies; computes deterministic SVG coordinates for both Desktop
+ * and 1:1 Compact Mobile widths with collision-free vertical label spacing.
  */
 
+import type {
+  Account,
+  AccountSnapshot,
+  Holding,
+  HoldingSnapshot,
+  HoldingTrade,
+  MonthlySnapshot,
+} from '../types/models';
 import type { PrimaryCategoryBreakdown } from './analytics';
+import { computeNetWorthDrivers } from './drivers';
 
 export type SankeyFlowMode = 'surplus' | 'balanced' | 'deficit' | 'empty';
 
@@ -25,7 +35,9 @@ export type SankeyNodeKind =
   | 'expenses'
   | 'savings'
   | 'category'
-  | 'other_category';
+  | 'other_category'
+  | 'invested'
+  | 'kept_cash';
 
 export interface SankeyNode {
   id: string;
@@ -55,6 +67,10 @@ export interface MoneyFlowSankeyData {
   expenses: number;
   netSavings: number;
   savingsRatePct: number | null;
+  investedAmount: number;
+  investedFromSavings: number;
+  investedFromCashBuffer: number;
+  keptInCash: number;
   nodes: SankeyNode[];
   links: SankeyLink[];
   hasCollapsibleTail: boolean;
@@ -66,10 +82,23 @@ export interface BuildMoneyFlowSankeyInput {
   income: number;
   expenses: number;
   categories: readonly PrimaryCategoryBreakdown[];
+  /** Net ETF/holding contributions during the selected period */
+  investedAmount?: number;
   maxVisibleCategories?: number; // default 10
   minSharePct?: number; // default 1.5 (% of expenses)
   expandOther?: boolean; // default false
   getCategoryColor?: (primaryCategory: string) => string;
+}
+
+export interface PeriodInvestedInput {
+  period: string; // 'ALL' | 'YYYY' | 'YYYY-MM'
+  holdingTrades?: readonly HoldingTrade[];
+  monthlySnapshots?: readonly MonthlySnapshot[];
+  accounts?: readonly Account[];
+  holdings?: readonly Holding[];
+  accountSnapshots?: readonly AccountSnapshot[];
+  holdingSnapshots?: readonly HoldingSnapshot[];
+  toYearMonth?: string;
 }
 
 export interface PositionedSankeyNode extends SankeyNode {
@@ -93,18 +122,92 @@ export interface PositionedSankeyLink extends SankeyLink {
 export interface SankeyLayoutResult {
   width: number;
   height: number;
+  compact: boolean;
   nodes: PositionedSankeyNode[];
   links: PositionedSankeyLink[];
 }
 
 const EPSILON = 0.01;
 const PINE_COLOR = '#2D7A59';
+const INVESTED_BLUE_COLOR = '#6089A8';
 const CORAL_COLOR = '#E57373';
 const AMBER_DEFICIT_COLOR = '#E6A23C';
 const OTHER_GRAY_COLOR = '#8C9690';
 
 /**
- * Builds the 3-column Money Flow Sankey graph from income, expenses, and category breakdown.
+ * Computes net amount invested into ETFs/holdings for a given period (`'ALL'`, `'YYYY'`, or `'YYYY-MM'`).
+ * Uses explicitly logged `holdingTrades` (`buy` minus `sell`) when present for that period;
+ * otherwise falls back to snapshot share-delta contributions via `computeNetWorthDrivers`.
+ */
+export function computePeriodInvestedAmount(input: PeriodInvestedInput): number {
+  const {
+    period,
+    holdingTrades = [],
+    monthlySnapshots = [],
+    accounts = [],
+    holdings = [],
+    accountSnapshots = [],
+    holdingSnapshots = [],
+    toYearMonth,
+  } = input;
+
+  const activeTrades = holdingTrades.filter(
+    (t) => t.deleted_at_ms === null && (t.type === 'buy' || t.type === 'sell'),
+  );
+
+  const matchingTrades = activeTrades.filter((t) => {
+    if (period === 'ALL') return true;
+    if (/^\d{4}$/.test(period)) return t.date.startsWith(`${period}-`);
+    if (/^\d{4}-\d{2}$/.test(period)) return t.date.startsWith(period);
+    return false;
+  });
+
+  if (matchingTrades.length > 0) {
+    let net = 0;
+    for (const t of matchingTrades) {
+      const gross = Math.max(0, t.shares * t.unit_price);
+      const fees = Math.max(0, t.fees || 0);
+      if (t.type === 'buy') {
+        net += gross + fees;
+      } else if (t.type === 'sell') {
+        net -= Math.max(0, gross - fees);
+      }
+    }
+    return Math.max(0, Math.round(net * 100) / 100);
+  }
+
+  // Fallback to snapshot-derived contributions when no trades are logged for this period
+  if (
+    holdings.length === 0 ||
+    (holdingSnapshots.length === 0 && monthlySnapshots.length === 0)
+  ) {
+    return 0;
+  }
+
+  const granularity = /^\d{4}-\d{2}$/.test(period) ? 'monthly' : 'yearly';
+  const drivers = computeNetWorthDrivers({
+    monthlySnapshots,
+    accounts,
+    holdings,
+    accountSnapshots,
+    holdingSnapshots,
+    holdingTrades: activeTrades,
+    granularity,
+    toYearMonth,
+  });
+
+  if (period === 'ALL') {
+    return Math.max(0, Math.round(drivers.totalContributions * 100) / 100);
+  }
+
+  const matched = drivers.periods.find((p) => p.period === period);
+  if (!matched) return 0;
+  return Math.max(0, Math.round(matched.totalContributions * 100) / 100);
+}
+
+/**
+ * Builds the 3-column Money Flow Sankey graph from income, expenses, category breakdown,
+ * and optional period ETF investments.
  */
 export function buildMoneyFlowSankey(
   input: BuildMoneyFlowSankeyInput,
@@ -114,11 +217,14 @@ export function buildMoneyFlowSankey(
     0,
     Number.isFinite(input.expenses) ? input.expenses : 0,
   );
+  const investedAmount = Math.max(
+    0,
+    Number.isFinite(input.investedAmount ?? 0) ? (input.investedAmount ?? 0) : 0,
+  );
   const maxVisible = Math.max(3, input.maxVisibleCategories ?? 10);
   const minSharePct = Math.max(0, input.minSharePct ?? 1.5);
   const expandOther = Boolean(input.expandOther);
-  const resolveColor =
-    input.getCategoryColor ?? (() => '#6089A8');
+  const resolveColor = input.getCategoryColor ?? (() => '#6089A8');
 
   const positiveCategories = input.categories
     .filter((c) => Number.isFinite(c.amount) && c.amount > EPSILON)
@@ -137,6 +243,10 @@ export function buildMoneyFlowSankey(
       expenses: 0,
       netSavings: 0,
       savingsRatePct: null,
+      investedAmount: 0,
+      investedFromSavings: 0,
+      investedFromCashBuffer: 0,
+      keptInCash: 0,
       nodes: [],
       links: [],
       hasCollapsibleTail: false,
@@ -150,6 +260,15 @@ export function buildMoneyFlowSankey(
   let mode: SankeyFlowMode = 'balanced';
   if (netSavings > EPSILON) mode = 'surplus';
   else if (netSavings < -EPSILON) mode = 'deficit';
+
+  const investedFromSavings =
+    mode === 'surplus' ? Math.min(netSavings, investedAmount) : 0;
+  const investedFromCashBuffer =
+    investedAmount > EPSILON
+      ? Math.max(0, investedAmount - investedFromSavings)
+      : 0;
+  const keptInCash =
+    mode === 'surplus' ? Math.max(0, netSavings - investedFromSavings) : 0;
 
   const nodes: SankeyNode[] = [];
   const links: SankeyLink[] = [];
@@ -259,7 +378,7 @@ export function buildMoneyFlowSankey(
     }
   }
 
-  // Right column: expense categories (with optional collapsible tail)
+  // Right column (top): expense categories with optional collapsible tail
   let hasCollapsibleTail = false;
   let collapsedCount = 0;
 
@@ -278,7 +397,6 @@ export function buildMoneyFlowSankey(
       }
     }
 
-    // Only group into "Other" if there are at least 2 tail categories
     if (tail.length >= 2) {
       hasCollapsibleTail = true;
       collapsedCount = tail.length;
@@ -333,6 +451,47 @@ export function buildMoneyFlowSankey(
     }
   }
 
+  // Right column (bottom): Savings -> Invested (ETFs) + Kept in cash
+  if (mode === 'surplus' && investedFromSavings > EPSILON) {
+    nodes.push({
+      id: 'savings:invested',
+      label: 'Invested (ETFs)',
+      column: 2,
+      kind: 'invested',
+      amount: investedFromSavings,
+      color: INVESTED_BLUE_COLOR,
+      shareOfTotalPct: (investedFromSavings / totalFlow) * 100,
+      shareOfExpensesPct: null,
+    });
+    links.push({
+      id: 'savings->savings:invested',
+      sourceId: 'savings',
+      targetId: 'savings:invested',
+      amount: investedFromSavings,
+      color: INVESTED_BLUE_COLOR,
+    });
+
+    if (keptInCash > EPSILON) {
+      nodes.push({
+        id: 'savings:cash',
+        label: 'Kept in cash',
+        column: 2,
+        kind: 'kept_cash',
+        amount: keptInCash,
+        color: PINE_COLOR,
+        shareOfTotalPct: (keptInCash / totalFlow) * 100,
+        shareOfExpensesPct: null,
+      });
+      links.push({
+        id: 'savings->savings:cash',
+        sourceId: 'savings',
+        targetId: 'savings:cash',
+        amount: keptInCash,
+        color: PINE_COLOR,
+      });
+    }
+  }
+
   return {
     mode,
     totalFlow,
@@ -340,6 +499,10 @@ export function buildMoneyFlowSankey(
     expenses,
     netSavings,
     savingsRatePct,
+    investedAmount,
+    investedFromSavings,
+    investedFromCashBuffer,
+    keptInCash,
     nodes,
     links,
     hasCollapsibleTail,
@@ -360,14 +523,12 @@ function resolveLabelPositions(
   if (items.length === 0) return [];
   const ys = items.map((it) => Math.max(minY, Math.min(maxY, it.centerY)));
 
-  // Forward pass: push overlapping labels down
   for (let i = 1; i < ys.length; i++) {
     if (ys[i] < ys[i - 1] + minGap) {
       ys[i] = ys[i - 1] + minGap;
     }
   }
 
-  // Backward pass: if bottom overflows maxY, pull up while preserving minGap
   const last = ys.length - 1;
   if (ys[last] > maxY) {
     ys[last] = maxY;
@@ -382,25 +543,34 @@ function resolveLabelPositions(
 }
 
 /**
- * Pure deterministic SVG layout solver for the 3-column Money Flow Sankey.
+ * Pure deterministic SVG layout solver supporting both wide Desktop (`width = 760`)
+ * and 1:1 Compact Mobile (`compact = true`, `width ~ 340-440`).
  */
 export function computeSankeyLayout(
   data: MoneyFlowSankeyData,
   options?: {
     width?: number;
+    compact?: boolean;
     minHeight?: number;
     nodeWidth?: number;
     minLabelGap?: number;
   },
 ): SankeyLayoutResult {
   const width = options?.width ?? 760;
-  const nodeWidth = options?.nodeWidth ?? 12;
-  const minLabelGap = options?.minLabelGap ?? 22;
-  const padTop = 20;
+  const compact = options?.compact ?? width < 520;
+  const nodeWidth = options?.nodeWidth ?? (compact ? 10 : 12);
+  const minLabelGap = options?.minLabelGap ?? (compact ? 22 : 22);
+  const padTop = compact ? 32 : 20;
   const padBottom = 20;
 
   if (data.mode === 'empty' || data.nodes.length === 0) {
-    return { width, height: options?.minHeight ?? 260, nodes: [], links: [] };
+    return {
+      width,
+      height: options?.minHeight ?? 260,
+      compact,
+      nodes: [],
+      links: [],
+    };
   }
 
   const col0 = data.nodes.filter((n) => n.column === 0);
@@ -410,20 +580,24 @@ export function computeSankeyLayout(
   const hasCol2 = col2.length > 0;
   const col0Gap = 18;
   const col1Gap = 18;
-  const col2Gap = 12;
+  const col2Gap = 10;
 
-  // Dynamic height ensures right-column labels have comfortable room without overlap
   const requiredForCol2Labels =
-    col2.length > 0 ? col2.length * (minLabelGap + 4) + padTop + padBottom : 0;
-  const height = Math.max(options?.minHeight ?? 320, requiredForCol2Labels);
+    col2.length > 0 ? col2.length * (minLabelGap + 5) + padTop + padBottom : 0;
+  const height = Math.max(options?.minHeight ?? (compact ? 300 : 320), requiredForCol2Labels);
   const usableHeight = height - padTop - padBottom;
 
-  // Column X positions leave room on left for Income label and on right for Category labels
-  const col0X = 148;
-  const col1X = hasCol2 ? Math.round(width * 0.44) : Math.round(width * 0.62);
-  const col2X = Math.round(width * 0.72);
+  // Compact mobile eliminates the 148px left margin so text renders at 1:1 crisp size
+  const col0X = compact ? 8 : 148;
+  const col1X = compact
+    ? hasCol2
+      ? Math.round(width * 0.31)
+      : Math.round(width * 0.56)
+    : hasCol2
+      ? Math.round(width * 0.44)
+      : Math.round(width * 0.62);
+  const col2X = compact ? Math.round(width * 0.52) : Math.round(width * 0.72);
 
-  // Scale factor (px per €) chosen so every column fits inside usableHeight
   const sum0 = col0.reduce((s, n) => s + n.amount, 0);
   const sum1 = col1.reduce((s, n) => s + n.amount, 0);
   const sum2 = col2.reduce((s, n) => s + n.amount, 0);
@@ -454,6 +628,15 @@ export function computeSankeyLayout(
 
     const positioned = colNodes.map((n, idx) => {
       const h = heights[idx];
+      // Add subtle extra breathing room between Expense categories and Savings destinations
+      if (
+        idx > 0 &&
+        (n.kind === 'invested' || n.kind === 'kept_cash') &&
+        colNodes[idx - 1].kind !== 'invested' &&
+        colNodes[idx - 1].kind !== 'kept_cash'
+      ) {
+        curY += 10;
+      }
       const node: PositionedSankeyNode = {
         ...n,
         x,
@@ -488,7 +671,6 @@ export function computeSankeyLayout(
     nodeById.set(n.id, n);
   }
 
-  // Track vertical ribbon cursor offsets per source & target node
   const sourceCursor = new Map<string, number>();
   const targetCursor = new Map<string, number>();
   for (const n of allNodes) {
@@ -542,6 +724,7 @@ export function computeSankeyLayout(
   return {
     width,
     height,
+    compact,
     nodes: allNodes,
     links: positionedLinks,
   };

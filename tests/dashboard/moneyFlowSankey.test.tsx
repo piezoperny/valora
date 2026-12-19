@@ -187,4 +187,38 @@ describe('MoneyFlowSankeyChart & InsightsScreen Cash Flow integration', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Sankey' }));
     expect(screen.getByTestId('money-flow-sankey')).toBeTruthy();
   });
+
+  it('splits Savings into Invested (ETFs) and Kept in cash, and shows cash buffer pill when buys exceed savings', () => {
+    const cats = [makeCat('Housing', 1000, 1000)];
+
+    const { rerender } = render(
+      <MoneyFlowSankeyChart
+        income={3000}
+        expenses={1000}
+        investedAmount={1200}
+        categories={cats}
+        currency="€"
+        privacyMask={false}
+      />,
+    );
+
+    expect(screen.getByTestId('sankey-node-savings:invested').textContent).toContain('1,200');
+    expect(screen.getByTestId('sankey-node-savings:cash').textContent).toContain('800');
+    expect(screen.queryByTestId('sankey-cash-buffer-pill')).toBeNull();
+
+    // When invested (2500) > savings (2000), ribbon caps at 2000 and shows €500 from cash buffer pill
+    rerender(
+      <MoneyFlowSankeyChart
+        income={3000}
+        expenses={1000}
+        investedAmount={2500}
+        categories={cats}
+        currency="€"
+        privacyMask={false}
+      />,
+    );
+    expect(screen.getByTestId('sankey-node-savings:invested').textContent).toContain('2,000');
+    expect(screen.queryByTestId('sankey-node-savings:cash')).toBeNull();
+    expect(screen.getByTestId('sankey-cash-buffer-pill').textContent).toContain('from cash buffer');
+  });
 });

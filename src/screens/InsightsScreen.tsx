@@ -32,6 +32,7 @@ import {
   type PivotRowMode,
 } from '../domain/pivot';
 import { computePortfolioBreakdown } from '../domain/portfolio';
+import { computePeriodInvestedAmount } from '../domain/sankey';
 import { computeWealthSnapshot } from '../domain/wealth';
 import { exportTableToCsv } from '../importers/csvExporter';
 import type {
@@ -637,10 +638,21 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         expenses: 0,
         netSavings: 0,
         savingsRatePct: 0,
+        investedAmount: 0,
         categories: [],
       };
     }
     const expensesRes = computeExpensesBreakdown(activeTxs, activeFlowYm, { ledger });
+    const investedAmount = computePeriodInvestedAmount({
+      period: activeFlowYm,
+      holdingTrades,
+      monthlySnapshots,
+      accounts,
+      holdings,
+      accountSnapshots: cappedAccountSnapshots,
+      holdingSnapshots: cappedHoldingSnapshots,
+      toYearMonth: currentYm,
+    });
     if (activeFlowYm === 'ALL') {
       const income =
         timeline.length > 0
@@ -660,6 +672,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         expenses,
         netSavings,
         savingsRatePct,
+        investedAmount,
         categories: expensesRes.categories,
       };
     }
@@ -690,6 +703,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         expenses,
         netSavings,
         savingsRatePct,
+        investedAmount,
         categories: expensesRes.categories,
       };
     }
@@ -705,9 +719,23 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       expenses,
       netSavings,
       savingsRatePct,
+      investedAmount,
       categories: expensesRes.categories,
     };
-  }, [activeView, timeline, activeTxs, activeFlowYm, ledger]);
+  }, [
+    activeView,
+    timeline,
+    activeTxs,
+    activeFlowYm,
+    ledger,
+    holdingTrades,
+    monthlySnapshots,
+    accounts,
+    holdings,
+    cappedAccountSnapshots,
+    cappedHoldingSnapshots,
+    currentYm,
+  ]);
 
   // --------------------------------------------------------------------------
   // View 4: Net Worth History (Stacked wealth series)
@@ -1482,6 +1510,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   <MoneyFlowSankeyChart
                     income={cashFlowBreakdown.income}
                     expenses={cashFlowBreakdown.expenses}
+                    investedAmount={cashFlowBreakdown.investedAmount}
                     categories={cashFlowBreakdown.categories}
                     categoryRecords={categories}
                     currency={currency}

@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { PrimaryCategoryBreakdown } from '../../domain/analytics';
 import {
   buildMoneyFlowSankey,
@@ -13,6 +13,8 @@ export interface MoneyFlowSankeyChartProps {
   income: number;
   expenses: number;
   categories: readonly PrimaryCategoryBreakdown[];
+  /** Net ETF/holding contributions during the selected period */
+  investedAmount?: number;
   categoryRecords?: readonly Category[];
   currency?: string;
   privacyMask?: boolean;
@@ -35,18 +37,43 @@ function formatCompactMoney(
   return `${currency}${rounded}`;
 }
 
+function truncateLabel(label: string, maxChars: number): string {
+  if (label.length <= maxChars) return label;
+  return `${label.slice(0, maxChars - 1)}…`;
+}
+
 export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
   income,
   expenses,
   categories,
+  investedAmount = 0,
   categoryRecords = [],
   currency = '€',
   privacyMask = false,
 }) => {
   const uid = useId().replace(/:/g, '');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(0);
   const [expandOther, setExpandOther] = useState(false);
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
   const [activeLinkId, setActiveLinkId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setContainerWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const isCompact = containerWidth > 0 && containerWidth < 520;
+  const svgWidth = isCompact ? Math.max(320, containerWidth) : 760;
 
   const colorMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -65,22 +92,24 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
         income,
         expenses,
         categories,
+        investedAmount,
         expandOther,
         getCategoryColor: (primary) =>
           getCategoryColor(primary, colorMap.get(primary)),
       }),
-    [income, expenses, categories, expandOther, colorMap],
+    [income, expenses, categories, investedAmount, expandOther, colorMap],
   );
 
   const layout = useMemo(
     () =>
       computeSankeyLayout(data, {
-        width: 760,
-        minHeight: 320,
-        nodeWidth: 12,
+        width: svgWidth,
+        compact: isCompact,
+        minHeight: isCompact ? 300 : 320,
+        nodeWidth: isCompact ? 10 : 12,
         minLabelGap: 22,
       }),
-    [data],
+    [data, svgWidth, isCompact],
   );
 
   const nodeById = useMemo(() => {
@@ -97,11 +126,11 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
       if (node) {
         return {
           label: node.label,
+          kind: node.kind,
           amount: node.amount,
           color: node.color,
           shareOfTotalPct: node.shareOfTotalPct,
           shareOfExpensesPct: node.shareOfExpensesPct,
-          isDeficit: node.kind === 'from_savings',
         };
       }
     }
@@ -113,15 +142,16 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
         if (src && tgt) {
           return {
             label: `${src.label} → ${tgt.label}`,
+            kind: tgt.kind,
             amount: link.amount,
             color: link.color,
             shareOfTotalPct:
               data.totalFlow > 0 ? (link.amount / data.totalFlow) * 100 : 0,
             shareOfExpensesPct:
-              tgt.column === 2 && data.expenses > 0
+              (tgt.kind === 'category' || tgt.kind === 'other_category') &&
+              data.expenses > 0
                 ? (link.amount / data.expenses) * 100
                 : null,
-            isDeficit: src.kind === 'from_savings',
           };
         }
       }
@@ -165,7 +195,7 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
 
   return (
     <div className="space-y-3" data-testid="money-flow-sankey">
-      {/* Top interactive readout & tail-group toggle */}
+      {/* Top interactive readout & badges */}
       <div className="flex flex-wrap items-center justify-between gap-2 min-h-[28px]">
         <div
           data-testid="sankey-readout"
@@ -195,22 +225,43 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
                           ? ` · ${((activeSelection.amount / data.income) * 100).toFixed(1)}% of income`
                           : ''
                       })`
-                    : `(${activeSelection.shareOfTotalPct.toFixed(1)}% of flow)`}
+                    : (activeSelection.kind === 'invested' ||
+                        activeSelection.kind === 'kept_cash') &&
+                        data.netSavings > 0
+                      ? `(${((activeSelection.amount / data.netSavings) * 100).toFixed(1)}% of savings${
+                          data.income > 0
+                            ? ` · ${((activeSelection.amount / data.income) * 100).toFixed(1)}% of income`
+                            : ''
+                        })`
+                      : `(${activeSelection.shareOfTotalPct.toFixed(1)}% of flow)`}
               </span>
             </>
           ) : (
             <span className="text-ink-muted-light dark:text-ink-muted-dark">
               {data.mode === 'deficit'
-                ? 'Expenses exceeded income in this period — hover or tap any flow to inspect'
-                : 'Hover or tap any flow to inspect share of income and expenses'}
+                ? 'Expenses exceeded income in this period — tap any flow to inspect'
+                : 'Hover or tap any flow to inspect share of income and savings'}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {data.mode === 'deficit' && (
             <PillBadge variant="amber" size="sm">
               Deficit period
+            </PillBadge>
+          )}
+          {data.investedFromCashBuffer > 0.01 && (
+            <PillBadge
+              variant="lavender"
+              size="sm"
+              data-testid="sankey-cash-buffer-pill"
+            >
+              <span className="tabular-nums">
+                {privacyMask
+                  ? 'ETF buys used cash buffer'
+                  : `${formatCompactMoney(data.investedAmount, currency, false)} invested (${formatCompactMoney(data.investedFromCashBuffer, currency, false)} from cash buffer)`}
+              </span>
             </PillBadge>
           )}
           {data.hasCollapsibleTail && (
@@ -232,8 +283,8 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
         </div>
       </div>
 
-      {/* Responsive SVG Canvas */}
-      <div className="w-full overflow-hidden">
+      {/* Responsive SVG Canvas (1:1 CSS pixels on Mobile, 760px wide on Desktop) */}
+      <div ref={containerRef} className="w-full overflow-hidden">
         <svg
           role="img"
           aria-label="Money flow Sankey diagram"
@@ -276,9 +327,9 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
               const fillOpacity =
                 activeNodeId || activeLinkId
                   ? highlighted
-                    ? 0.52
+                    ? 0.54
                     : 0.08
-                  : 0.30;
+                  : 0.32;
 
               return (
                 <path
@@ -311,7 +362,8 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
           <g>
             {layout.nodes.map((node) => {
               const highlighted = isHighlightedNode(node.id);
-              const opacity = activeNodeId || activeLinkId ? (highlighted ? 1 : 0.35) : 1;
+              const opacity =
+                activeNodeId || activeLinkId ? (highlighted ? 1 : 0.35) : 1;
               const formattedAmt = formatCompactMoney(
                 node.amount,
                 currency,
@@ -321,12 +373,37 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
               const isMid = node.column === 1;
               const isRight = node.column === 2;
 
-              const labelX = isLeft
-                ? node.x - 10
-                : isMid
-                  ? node.x - 10
-                  : node.x + node.width + 10;
-              const anchor = isRight ? 'start' : 'end';
+              const displayLabel = isCompact
+                ? truncateLabel(node.label, isRight ? 12 : 10)
+                : node.label;
+
+              // Position labels cleanly for both Compact Mobile (1:1 px) and Wide Desktop
+              let labelX = node.x + node.width + 8;
+              let labelY = node.labelY;
+              let anchor: 'start' | 'end' | 'middle' = 'start';
+
+              if (isLeft) {
+                if (isCompact) {
+                  labelX = node.x;
+                  labelY = node.id === 'from_savings' ? node.y + node.height + 13 : 14;
+                  anchor = 'start';
+                } else {
+                  labelX = node.x - 10;
+                  labelY = node.labelY;
+                  anchor = 'end';
+                }
+              } else if (isMid) {
+                labelX = node.x - (isCompact ? 6 : 10);
+                labelY = node.labelY;
+                anchor = 'end';
+              } else {
+                labelX = node.x + node.width + (isCompact ? 7 : 10);
+                labelY = node.labelY;
+                anchor = 'start';
+              }
+
+              const midPillW = isCompact ? 92 : 140;
+              const midPillH = isCompact ? 30 : 22;
 
               return (
                 <g
@@ -361,30 +438,53 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
                   {/* Soft legibility backing for middle-column labels sitting over ribbons */}
                   {isMid && (
                     <rect
-                      x={labelX - 134}
-                      y={node.labelY - 11}
-                      width={140}
-                      height={22}
+                      x={labelX - midPillW + 4}
+                      y={labelY - midPillH / 2}
+                      width={midPillW}
+                      height={midPillH}
                       rx={8}
-                      className="fill-surface-light/85 dark:fill-surface-dark/85"
+                      className="fill-surface-light/88 dark:fill-surface-dark/88"
                     />
                   )}
 
-                  <text
-                    x={labelX}
-                    y={node.labelY}
-                    textAnchor={anchor}
-                    dominantBaseline="central"
-                    className="fill-ink-light dark:fill-ink-dark text-[12px] font-medium"
-                  >
-                    <tspan className="capitalize">{node.label}</tspan>
-                    <tspan className="fill-ink-muted-light dark:fill-ink-muted-dark font-normal">
-                      {': '}
-                    </tspan>
-                    <tspan className="font-semibold tabular-nums">
-                      {formattedAmt}
-                    </tspan>
-                  </text>
+                  {isMid && isCompact ? (
+                    <text
+                      x={labelX}
+                      y={labelY - 6}
+                      textAnchor="end"
+                      dominantBaseline="central"
+                      className="fill-ink-light dark:fill-ink-dark text-[11px] font-medium"
+                    >
+                      <tspan className="capitalize">{displayLabel}</tspan>
+                      <tspan
+                        x={labelX}
+                        dy="13"
+                        className="font-semibold tabular-nums fill-ink-light dark:fill-ink-dark"
+                      >
+                        {formattedAmt}
+                      </tspan>
+                    </text>
+                  ) : (
+                    <text
+                      x={labelX}
+                      y={labelY}
+                      textAnchor={anchor}
+                      dominantBaseline="central"
+                      className={
+                        isCompact
+                          ? 'fill-ink-light dark:fill-ink-dark text-[11px] font-medium'
+                          : 'fill-ink-light dark:fill-ink-dark text-[12px] font-medium'
+                      }
+                    >
+                      <tspan className="capitalize">{displayLabel}</tspan>
+                      <tspan className="fill-ink-muted-light dark:fill-ink-muted-dark font-normal">
+                        {': '}
+                      </tspan>
+                      <tspan className="font-semibold tabular-nums">
+                        {formattedAmt}
+                      </tspan>
+                    </text>
+                  )}
                 </g>
               );
             })}

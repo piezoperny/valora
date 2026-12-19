@@ -3,6 +3,7 @@ import { computeExpensesBreakdown, type PrimaryCategoryBreakdown } from '../../s
 import { normalizeLedger } from '../../src/domain/ledger';
 import {
   buildMoneyFlowSankey,
+  computePeriodInvestedAmount,
   computeSankeyLayout,
 } from '../../src/domain/sankey';
 import { buildRealisticDataset } from '../fixtures/realisticDataset';
@@ -132,5 +133,60 @@ describe('sankey domain engine & layout solver', () => {
       .filter((l) => l.sourceId === 'expenses')
       .reduce((s, l) => s + l.amount, 0);
     expect(catOut).toBeCloseTo(cf.expenses, 2);
+  });
+
+  it('splits Savings into Invested (ETFs) + Kept in cash, caps cash buffer overflow, and computes compact mobile layout cleanly', () => {
+    const cats = [makeCat('Bills', 1000, 1000)];
+    const sankey = buildMoneyFlowSankey({
+      income: 3500,
+      expenses: 1000,
+      investedAmount: 1500,
+      categories: cats,
+    });
+    expect(sankey.investedFromSavings).toBe(1500);
+    expect(sankey.keptInCash).toBe(1000);
+    expect(sankey.investedFromCashBuffer).toBe(0);
+    expect(sankey.links.find((l) => l.id === 'savings->savings:invested')?.amount).toBe(1500);
+    expect(sankey.links.find((l) => l.id === 'savings->savings:cash')?.amount).toBe(1000);
+
+    // Compact mobile layout (< 520px) removes 148px left margin so text renders at 1:1 CSS pixels
+    const compactLayout = computeSankeyLayout(sankey, { width: 360, compact: true });
+    expect(compactLayout.compact).toBe(true);
+    const incomeNode = compactLayout.nodes.find((n) => n.id === 'income')!;
+    expect(incomeNode.x).toBe(8);
+
+    // Trades-based computePeriodInvestedAmount nets buys minus sells
+    const invested = computePeriodInvestedAmount({
+      period: '2026-04',
+      holdingTrades: [
+        {
+          id: 'tr1',
+          holding_id: 'h1',
+          date: '2026-04-05',
+          type: 'buy',
+          shares: 10,
+          unit_price: 100,
+          fees: 2,
+          notes: '',
+          created_at_ms: 1,
+          updated_at_ms: 1,
+          deleted_at_ms: null,
+        },
+        {
+          id: 'tr2',
+          holding_id: 'h1',
+          date: '2026-04-20',
+          type: 'sell',
+          shares: 2,
+          unit_price: 110,
+          fees: 0,
+          notes: '',
+          created_at_ms: 2,
+          updated_at_ms: 2,
+          deleted_at_ms: null,
+        },
+      ],
+    });
+    expect(invested).toBeCloseTo(1002 - 220, 2);
   });
 });
