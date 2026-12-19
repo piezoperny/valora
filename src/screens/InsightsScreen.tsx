@@ -67,6 +67,7 @@ import {
   StackedNetWorthChart,
   type StackedWealthPoint,
 } from '../components/charts/StackedNetWorthChart';
+import { MoneyFlowSankeyChart } from '../components/charts/MoneyFlowSankeyChart';
 import { RecapDigestView } from '../components/insights/RecapDigestView';
 
 export interface InsightsScreenProps {
@@ -608,11 +609,24 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   // --------------------------------------------------------------------------
   const [cashflowMonths, setCashflowMonths] = useState<'12' | '24' | '60'>('12');
   const [flowPeriod, setFlowPeriod] = useState<string>('LATEST');
+  const [flowChartMode, setFlowChartMode] = useState<'sankey' | 'donut'>('sankey');
+
+  const availableFlowYears = useMemo(() => {
+    const years = new Set<string>();
+    for (const m of availableMonths) {
+      if (m.length >= 4) years.add(m.slice(0, 4));
+    }
+    for (const p of timeline) {
+      if (p.yearMonth.length >= 4) years.add(p.yearMonth.slice(0, 4));
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [availableMonths, timeline]);
 
   const activeFlowYm = useMemo(() => {
     if (flowPeriod !== 'LATEST') return flowPeriod;
+    if (availableMonths.length > 0) return availableMonths[availableMonths.length - 1];
     if (timeline.length > 0) return timeline[timeline.length - 1].yearMonth;
-    return availableMonths[availableMonths.length - 1] ?? 'ALL';
+    return 'ALL';
   }, [flowPeriod, timeline, availableMonths]);
 
   const cashFlowBreakdown = useMemo(() => {
@@ -626,7 +640,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         categories: [],
       };
     }
-    const expensesRes = computeExpensesBreakdown(activeTxs, activeFlowYm);
+    const expensesRes = computeExpensesBreakdown(activeTxs, activeFlowYm, { ledger });
     if (activeFlowYm === 'ALL') {
       const income =
         timeline.length > 0
@@ -649,8 +663,39 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         categories: expensesRes.categories,
       };
     }
+    if (/^\d{4}$/.test(activeFlowYm)) {
+      const prefix = `${activeFlowYm}-`;
+      const yearPoints = timeline.filter((p) => p.yearMonth.startsWith(prefix));
+      let income = 0;
+      let expenses = 0;
+      if (yearPoints.length > 0) {
+        income = yearPoints.reduce((sum, p) => sum + p.income, 0);
+        expenses = yearPoints.reduce((sum, p) => sum + p.expenses, 0);
+      } else {
+        for (const [ym, cf] of ledger.monthlyTotals.entries()) {
+          if (ym.startsWith(prefix)) {
+            income += cf.income;
+            expenses += cf.expenses;
+          }
+        }
+      }
+      if (expenses <= 0 && expensesRes.totalExpenses > 0) {
+        expenses = expensesRes.totalExpenses;
+      }
+      const netSavings = income - expenses;
+      const savingsRatePct = income > 0 ? (netSavings / income) * 100 : 0;
+      return {
+        yearMonth: activeFlowYm,
+        income,
+        expenses,
+        netSavings,
+        savingsRatePct,
+        categories: expensesRes.categories,
+      };
+    }
     const point = timeline.find((p) => p.yearMonth === activeFlowYm);
-    const income = point ? point.income : 0;
+    const ledgerMonth = ledger.monthlyTotals.get(activeFlowYm);
+    const income = point ? point.income : (ledgerMonth?.income ?? 0);
     const expenses = point ? point.expenses : expensesRes.totalExpenses;
     const netSavings = income - expenses;
     const savingsRatePct = income > 0 ? (netSavings / income) * 100 : 0;
@@ -662,7 +707,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       savingsRatePct,
       categories: expensesRes.categories,
     };
-  }, [activeView, timeline, activeTxs, activeFlowYm, ledger.leafEntries]);
+  }, [activeView, timeline, activeTxs, activeFlowYm, ledger]);
 
   // --------------------------------------------------------------------------
   // View 4: Net Worth History (Stacked wealth series)
@@ -1331,23 +1376,49 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     How income allocates into expense categories and net savings
                   </p>
                 </div>
-                <select
-                  aria-label="Select month for money flow"
-                  value={flowPeriod}
-                  onChange={(e) => setFlowPeriod(e.target.value)}
-                  className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
-                >
-                  <option value="LATEST">Latest Month</option>
-                  <option value="ALL">All Time</option>
-                  {availableMonths
-                    .slice()
-                    .reverse()
-                    .map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SegmentedControl<'sankey' | 'donut'>
+                    size="sm"
+                    ariaLabel="Money flow chart type"
+                    value={flowChartMode}
+                    onChange={setFlowChartMode}
+                    options={[
+                      { value: 'sankey', label: 'Sankey' },
+                      { value: 'donut', label: 'Donut' },
+                    ]}
+                  />
+                  <select
+                    aria-label="Select period for money flow"
+                    data-testid="money-flow-period-select"
+                    value={flowPeriod}
+                    onChange={(e) => setFlowPeriod(e.target.value)}
+                    className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
+                  >
+                    <option value="LATEST">Latest Month</option>
+                    <option value="ALL">All Time</option>
+                    {availableFlowYears.length > 0 && (
+                      <optgroup label="Years">
+                        {availableFlowYears.map((y) => (
+                          <option key={y} value={y}>
+                            {y}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {availableMonths.length > 0 && (
+                      <optgroup label="Months">
+                        {availableMonths
+                          .slice()
+                          .reverse()
+                          .map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1407,12 +1478,23 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
               </div>
 
               <Card padding="md">
-                <CategoryDonutChart
-                  categories={cashFlowBreakdown.categories}
-                  totalExpenses={cashFlowBreakdown.expenses}
-                  currency={currency}
-                  privacyMask={privacyMask}
-                />
+                {flowChartMode === 'sankey' ? (
+                  <MoneyFlowSankeyChart
+                    income={cashFlowBreakdown.income}
+                    expenses={cashFlowBreakdown.expenses}
+                    categories={cashFlowBreakdown.categories}
+                    categoryRecords={categories}
+                    currency={currency}
+                    privacyMask={privacyMask}
+                  />
+                ) : (
+                  <CategoryDonutChart
+                    categories={cashFlowBreakdown.categories}
+                    totalExpenses={cashFlowBreakdown.expenses}
+                    currency={currency}
+                    privacyMask={privacyMask}
+                  />
+                )}
               </Card>
             </div>
           )}

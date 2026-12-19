@@ -14,6 +14,16 @@ import {
   computeWealthSnapshot,
 } from '../../src/domain/wealth';
 import { computeCashAdvisor } from '../../src/domain/cashAdvisor';
+import {
+  buildQuickAddMemory,
+  rankQuickAddSuggestions,
+} from '../../src/domain/quickAddMemory';
+import { prepareMonthlyCheckIn } from '../../src/domain/monthlyCheckIn';
+import { computeRecapDigest } from '../../src/domain/recapDigest';
+import {
+  buildMoneyFlowSankey,
+  computeSankeyLayout,
+} from '../../src/domain/sankey';
 import { buildRealisticDataset } from '../fixtures/realisticDataset';
 
 describe('realistic 12-month dataset invariants', () => {
@@ -158,5 +168,96 @@ describe('realistic 12-month dataset invariants', () => {
       advisor.availableCash - advisor.totalCashTarget,
       5,
     );
+  });
+
+  it('validates Quick-Add Memory, Monthly Check-In, Recap Digest, and Money Flow Sankey on the 12-month dataset', () => {
+    const data = buildRealisticDataset();
+    const ledger = normalizeLedger(data.transactions);
+
+    // Phase 2: Quick-Add Memory ignores deleted & split_parent rows and ranks frequent payees
+    const memory = buildQuickAddMemory(data.transactions, data.categories);
+    expect(memory.length).toBeGreaterThan(0);
+    expect(memory.some((m) => m.normalizedNote.includes('deleted'))).toBe(false);
+    const topSuggestions = rankQuickAddSuggestions(memory, '', { limit: 5 });
+    expect(topSuggestions.length).toBeLessThanOrEqual(5);
+
+    // Phase 3: Monthly Check-In sees all active entities recorded for 2026-12 and carried for 2027-01
+    const decCheckIn = prepareMonthlyCheckIn({
+      targetYearMonth: '2026-12',
+      accounts: data.accounts,
+      holdings: data.holdings,
+      accountSnapshots: data.accountSnapshots,
+      holdingSnapshots: data.holdingSnapshots,
+      holdingTrades: data.holdingTrades,
+    });
+    expect(decCheckIn.totalCount).toBe(4); // 3 accounts + 1 holding
+    expect(decCheckIn.isComplete).toBe(true);
+
+    const janCheckIn = prepareMonthlyCheckIn({
+      targetYearMonth: '2027-01',
+      accounts: data.accounts,
+      holdings: data.holdings,
+      accountSnapshots: data.accountSnapshots,
+      holdingSnapshots: data.holdingSnapshots,
+      holdingTrades: data.holdingTrades,
+    });
+    expect(janCheckIn.isComplete).toBe(false);
+    expect(janCheckIn.carriedCount).toBe(4);
+
+    // Phase 4: Recap Digest matches ledger expenses (840 in 2026-12) and Saved + Grown === deltaNetWorth
+    const recap = computeRecapDigest({
+      granularity: 'month',
+      period: '2026-12',
+      transactions: data.transactions,
+      monthlySnapshots: data.monthlySnapshots,
+      accounts: data.accounts,
+      holdings: data.holdings,
+      accountSnapshots: data.accountSnapshots,
+      holdingSnapshots: data.holdingSnapshots,
+      holdingTrades: data.holdingTrades,
+      ledger,
+      currentYearMonth: '2026-12',
+    });
+    expect(recap.expenses).toBeCloseTo(840, 5);
+    expect(recap.isInProgress).toBe(true);
+    expect(recap.wealth.hasWealthData).toBe(true);
+    expect(recap.wealth.saved + recap.wealth.grown).toBeCloseTo(
+      recap.wealth.deltaNetWorth,
+      2,
+    );
+
+    // Phase 5: Sankey handles partial deficit month (2026-12: income 600 < expenses 840)
+    // AND full-year 2026 surplus with exact flow conservation & collision-free layout
+    const decBreakdown = computeExpensesBreakdown(data.transactions, '2026-12', { ledger });
+    const decSankey = buildMoneyFlowSankey({
+      income: 600,
+      expenses: 840,
+      categories: decBreakdown.categories,
+    });
+    expect(decSankey.mode).toBe('deficit');
+    expect(
+      decSankey.nodes.find((n) => n.id === 'from_savings')?.amount,
+    ).toBeCloseTo(240, 5);
+
+    const yearBreakdown = computeExpensesBreakdown(data.transactions, '2026', { ledger });
+    let yearIncome = 0;
+    let yearExpenses = 0;
+    for (const [ym, cf] of ledger.monthlyTotals.entries()) {
+      if (ym.startsWith('2026-')) {
+        yearIncome += cf.income;
+        yearExpenses += cf.expenses;
+      }
+    }
+    const yearSankey = buildMoneyFlowSankey({
+      income: yearIncome,
+      expenses: yearExpenses,
+      categories: yearBreakdown.categories,
+    });
+    expect(yearSankey.mode).toBe('surplus');
+    const yearLayout = computeSankeyLayout(yearSankey, { minLabelGap: 22 });
+    const col2 = yearLayout.nodes.filter((n) => n.column === 2);
+    for (let i = 1; i < col2.length; i++) {
+      expect(col2[i].labelY - col2[i - 1].labelY).toBeGreaterThanOrEqual(21.9);
+    }
   });
 });

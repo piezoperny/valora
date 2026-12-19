@@ -49,6 +49,10 @@ export {
   type ExpenseTrendOverlayMode,
 } from './MonthlyExpensesRecapChart';
 export {
+  MoneyFlowSankeyChart,
+  type MoneyFlowSankeyChartProps,
+} from './MoneyFlowSankeyChart';
+export {
   useSvgChartScrub,
   clientToSvgX,
   type UseSvgChartScrubOptions,
