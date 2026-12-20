@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { NetWorthDriversResult } from '../../domain/drivers';
 import { TabularAmount } from '../ui/TabularAmount';
 import { useSvgChartScrub } from './useSvgChartScrub';
@@ -10,10 +10,7 @@ export interface NetWorthDriversChartProps {
   className?: string;
 }
 
-const CHART_W = 640;
-const TOP_H = 214;
-const BOT_H = 204;
-const PAD_X = 20;
+const DEFAULT_CHART_W = 640;
 const PAD_TOP = 18;
 const PAD_BOTTOM = 28;
 
@@ -27,6 +24,10 @@ const PORTFOLIO_PALETTE = [
   '#E57373',
   '#5E8B7E',
 ];
+
+function formatCompactPeriodLabel(period: string): string {
+  return /^\d{4}-\d{2}$/.test(period) ? period.slice(2) : period;
+}
 
 function formatCompactAxis(val: number, currency: string, privacyMask: boolean): string {
   if (privacyMask) return `${currency}••••`;
@@ -47,8 +48,28 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
   const savedGradId = `driversSavedGrad-${uid}`;
   const grownGradId = `driversGrownGrad-${uid}`;
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [chartWidth, setChartWidth] = useState(DEFAULT_CHART_W);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const periods = drivers.periods;
   const groups = drivers.portfolioGroups;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 200) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [periods.length > 0]);
+
+  const isCompact = chartWidth < 460;
+  const topH = isCompact ? 236 : 214;
+  const botH = isCompact ? 236 : 204;
+  const padX = isCompact ? 10 : 20;
 
   const topGeometry = useMemo(() => {
     if (periods.length === 0) {
@@ -59,7 +80,7 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
         savedArea: '',
         grownLine: '',
         grownArea: '',
-        zeroY: TOP_H - PAD_BOTTOM,
+        zeroY: topH - PAD_BOTTOM,
         pts: [] as Array<{ x: number; savedY: number; grownY: number }>,
       };
     }
@@ -78,16 +99,16 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
     const maxY = maxVal + padRange;
     const span = Math.max(1, maxY - minY);
 
-    const innerW = CHART_W - PAD_X * 2;
-    const innerH = TOP_H - PAD_TOP - PAD_BOTTOM;
+    const innerW = chartWidth - padX * 2;
+    const innerH = topH - PAD_TOP - PAD_BOTTOM;
     const toY = (v: number) => PAD_TOP + ((maxY - v) / span) * innerH;
     const zeroY = toY(0);
 
     const pts = periods.map((p, i) => {
       const x =
         periods.length === 1
-          ? PAD_X + innerW / 2
-          : PAD_X + (i / (periods.length - 1)) * innerW;
+          ? padX + innerW / 2
+          : padX + (i / (periods.length - 1)) * innerW;
       return {
         x,
         savedY: toY(p.cumulativeSaved),
@@ -119,12 +140,12 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
       zeroY,
       pts,
     };
-  }, [periods]);
+  }, [periods, chartWidth, topH, padX]);
 
   const botGeometry = useMemo(() => {
     if (periods.length === 0) {
       return {
-        zeroY: BOT_H - PAD_BOTTOM,
+        zeroY: botH - PAD_BOTTOM,
         slotW: 40,
         barW: 12,
         bars: [] as Array<{
@@ -173,17 +194,17 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
 
     if (maxVal === minVal) maxVal += 100;
     const span = Math.max(1, maxVal - minVal);
-    const innerW = CHART_W - PAD_X * 2;
-    const innerH = BOT_H - PAD_TOP - PAD_BOTTOM;
+    const innerW = chartWidth - padX * 2;
+    const innerH = botH - PAD_TOP - PAD_BOTTOM;
     const toY = (v: number) => PAD_TOP + ((maxVal - v) / span) * innerH;
     const zeroY = toY(0);
 
     const slotW = innerW / periods.length;
-    const barW = Math.min(18, Math.max(4, slotW * 0.32));
-    const gap = Math.max(2, barW * 0.22);
+    const barW = Math.min(18, Math.max(4, slotW * (isCompact ? 0.36 : 0.32)));
+    const gap = Math.max(1.5, barW * 0.22);
 
     const bars = periods.map((p, i) => {
-      const centerX = PAD_X + i * slotW + slotW / 2;
+      const centerX = padX + i * slotW + slotW / 2;
       const savedX = centerX - barW - gap / 2;
       const grownX = centerX + gap / 2;
 
@@ -256,7 +277,7 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
     });
 
     return { zeroY, slotW, barW, bars };
-  }, [periods, groups]);
+  }, [periods, groups, chartWidth, botH, padX, isCompact]);
 
   const hasRevaluedAssets = useMemo(
     () =>
@@ -270,16 +291,16 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
   const botPointXs = useMemo(() => botGeometry.bars.map((b) => b.centerX), [botGeometry.bars]);
   const topScrub = useSvgChartScrub({
     pointXs: topPointXs,
-    viewBoxWidth: CHART_W,
-    viewBoxHeight: TOP_H,
-    resetKey: periods.length,
+    viewBoxWidth: chartWidth,
+    viewBoxHeight: topH,
+    resetKey: `${periods.length}:${chartWidth}`,
     onChangeIndex: setHoverIdx,
   });
   const botScrub = useSvgChartScrub({
     pointXs: botPointXs,
-    viewBoxWidth: CHART_W,
-    viewBoxHeight: BOT_H,
-    resetKey: periods.length,
+    viewBoxWidth: chartWidth,
+    viewBoxHeight: botH,
+    resetKey: `${periods.length}:${chartWidth}`,
     onChangeIndex: setHoverIdx,
   });
 
@@ -290,8 +311,9 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
         ? periods[periods.length - 1]
         : null;
 
+  const maxLabels = isCompact ? 5 : 12;
   const labelStep =
-    periods.length <= 12 ? 1 : periods.length <= 24 ? 2 : Math.ceil(periods.length / 10);
+    periods.length <= maxLabels ? 1 : Math.ceil(periods.length / maxLabels);
 
   if (periods.length === 0) {
     return (
@@ -302,7 +324,10 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
   }
 
   return (
-    <div className={['w-full select-none space-y-4', className].filter(Boolean).join(' ')}>
+    <div
+      ref={containerRef}
+      className={['w-full select-none space-y-4', className].filter(Boolean).join(' ')}
+    >
       {/* Interactive Legend / Scrub Readout */}
       {activePeriod && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 px-3.5 py-2.5 text-xs">
@@ -376,7 +401,7 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
         </div>
         <svg
           ref={topScrub.svgRef}
-          viewBox={`0 0 ${CHART_W} ${TOP_H}`}
+          viewBox={`0 0 ${chartWidth} ${topH}`}
           className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
           role="img"
           aria-label="Cumulative saved vs grown net worth chart"
@@ -395,9 +420,9 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
 
           {/* Zero baseline */}
           <line
-            x1={PAD_X}
+            x1={padX}
             y1={topGeometry.zeroY}
-            x2={CHART_W - PAD_X}
+            x2={chartWidth - padX}
             y2={topGeometry.zeroY}
             stroke="currentColor"
             strokeOpacity="0.14"
@@ -439,7 +464,7 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
                 x1={topGeometry.pts[hoverIdx].x}
                 y1={PAD_TOP}
                 x2={topGeometry.pts[hoverIdx].x}
-                y2={TOP_H - PAD_BOTTOM}
+                y2={topH - PAD_BOTTOM}
                 stroke="currentColor"
                 strokeOpacity="0.22"
                 strokeDasharray="2 2"
@@ -469,24 +494,26 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
               i === periods.length - 1 ||
               (i % labelStep === 0 &&
                 (labelStep === 1 || periods.length - 1 - i > labelStep / 2));
-            const hitW = (CHART_W - PAD_X * 2) / Math.max(1, periods.length);
+            const hitW = (chartWidth - padX * 2) / Math.max(1, periods.length);
             return (
               <g key={periods[i].period}>
                 {showLabel && (
                   <text
                     x={pt.x}
-                    y={TOP_H - 6}
+                    y={topH - 6}
                     textAnchor="middle"
-                    className="fill-ink-muted-light dark:fill-ink-muted-dark text-[10px] tabular-nums"
+                    className="fill-ink-muted-light dark:fill-ink-muted-dark text-[10px] sm:text-[11px] tabular-nums"
                   >
-                    {periods[i].period}
+                    {isCompact
+                      ? formatCompactPeriodLabel(periods[i].period)
+                      : periods[i].period}
                   </text>
                 )}
                 <rect
                   x={pt.x - hitW / 2}
                   y={0}
                   width={hitW}
-                  height={TOP_H}
+                  height={topH}
                   fill="transparent"
                   className="cursor-pointer"
                   onMouseEnter={() => setHoverIdx(i)}
@@ -529,16 +556,16 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
 
         <svg
           ref={botScrub.svgRef}
-          viewBox={`0 0 ${CHART_W} ${BOT_H}`}
+          viewBox={`0 0 ${chartWidth} ${botH}`}
           className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
           role="img"
           aria-label="Per-period net worth drivers breakdown chart"
           {...botScrub.svgHandlers}
         >
           <line
-            x1={PAD_X}
+            x1={padX}
             y1={botGeometry.zeroY}
-            x2={CHART_W - PAD_X}
+            x2={chartWidth - padX}
             y2={botGeometry.zeroY}
             stroke="currentColor"
             strokeOpacity="0.16"
@@ -580,18 +607,20 @@ export const NetWorthDriversChart: React.FC<NetWorthDriversChartProps> = ({
                 {showLabel && (
                   <text
                     x={bar.centerX}
-                    y={BOT_H - 6}
+                    y={botH - 6}
                     textAnchor="middle"
-                    className="fill-ink-muted-light dark:fill-ink-muted-dark text-[10px] tabular-nums"
+                    className="fill-ink-muted-light dark:fill-ink-muted-dark text-[10px] sm:text-[11px] tabular-nums"
                   >
-                    {periods[i].period}
+                    {isCompact
+                      ? formatCompactPeriodLabel(periods[i].period)
+                      : periods[i].period}
                   </text>
                 )}
                 <rect
                   x={bar.centerX - botGeometry.slotW / 2}
                   y={0}
                   width={botGeometry.slotW}
-                  height={BOT_H}
+                  height={botH}
                   fill="transparent"
                 />
               </g>

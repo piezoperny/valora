@@ -213,14 +213,14 @@ export const NetWorthBreakdownSheet: React.FC<NetWorthBreakdownSheetProps> = ({
         </div>
 
         {activeTab === 'asset_class' && portfolio && (
-          <div className="space-y-4" data-testid="net-worth-sheet-asset-class">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <Card padding="md">
-                <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+          <div className="space-y-3 sm:space-y-4" data-testid="net-worth-sheet-asset-class">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+              <Card padding="sm" className="rounded-2xl">
+                <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                   Net Worth
                 </span>
                 {privacyMask ? (
-                  <span className="block text-xl font-semibold mt-1 tabular-nums">
+                  <span className="block text-base sm:text-xl font-semibold mt-0.5 tabular-nums">
                     {maskText(currency)}
                   </span>
                 ) : (
@@ -228,16 +228,16 @@ export const NetWorthBreakdownSheet: React.FC<NetWorthBreakdownSheetProps> = ({
                     amount={portfolio.totalNetWorth}
                     currency={currency}
                     decimals={0}
-                    className="block text-xl font-semibold mt-1"
+                    className="block text-base sm:text-xl font-semibold mt-0.5"
                   />
                 )}
               </Card>
-              <Card padding="md">
-                <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+              <Card padding="sm" className="rounded-2xl">
+                <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                   Portfolios
                 </span>
                 {privacyMask ? (
-                  <span className="block text-xl font-semibold text-sage-mint dark:text-pine-text mt-1 tabular-nums">
+                  <span className="block text-base sm:text-xl font-semibold text-sage-mint dark:text-pine-text mt-0.5 tabular-nums">
                     {maskText(currency)}
                   </span>
                 ) : (
@@ -245,16 +245,16 @@ export const NetWorthBreakdownSheet: React.FC<NetWorthBreakdownSheetProps> = ({
                     amount={portfolio.totalEtfs}
                     currency={currency}
                     decimals={0}
-                    className="block text-xl font-semibold text-sage-mint dark:text-pine-text mt-1"
+                    className="block text-base sm:text-xl font-semibold text-sage-mint dark:text-pine-text mt-0.5"
                   />
                 )}
               </Card>
-              <Card padding="md">
-                <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+              <Card padding="sm" className="rounded-2xl">
+                <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                   Cash &amp; Savings
                 </span>
                 {privacyMask ? (
-                  <span className="block text-xl font-semibold text-lavender mt-1 tabular-nums">
+                  <span className="block text-base sm:text-xl font-semibold text-lavender mt-0.5 tabular-nums">
                     {maskText(currency)}
                   </span>
                 ) : (
@@ -262,16 +262,16 @@ export const NetWorthBreakdownSheet: React.FC<NetWorthBreakdownSheetProps> = ({
                     amount={portfolio.totalCash}
                     currency={currency}
                     decimals={0}
-                    className="block text-xl font-semibold text-lavender mt-1"
+                    className="block text-base sm:text-xl font-semibold text-lavender mt-0.5"
                   />
                 )}
               </Card>
-              <Card padding="md">
-                <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+              <Card padding="sm" className="rounded-2xl">
+                <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                   Liabilities
                 </span>
                 {privacyMask ? (
-                  <span className="block text-xl font-semibold text-coral mt-1 tabular-nums">
+                  <span className="block text-base sm:text-xl font-semibold text-coral mt-0.5 tabular-nums">
                     {maskText(currency)}
                   </span>
                 ) : (
@@ -279,16 +279,16 @@ export const NetWorthBreakdownSheet: React.FC<NetWorthBreakdownSheetProps> = ({
                     amount={-portfolio.totalLiabilities}
                     currency={currency}
                     decimals={0}
-                    className="block text-xl font-semibold text-coral mt-1"
+                    className="block text-base sm:text-xl font-semibold text-coral mt-0.5"
                   />
                 )}
               </Card>
             </div>
 
-            <Card padding="md" className="space-y-3">
+            <Card padding="none" className="p-3 sm:p-5 space-y-3">
               <div className="flex items-center gap-2">
                 <Landmark className="w-4 h-4 text-sage-mint dark:text-pine-text" />
-                <h3 className="text-base font-semibold tracking-tight">
+                <h3 className="text-sm sm:text-base font-semibold tracking-tight">
                   Net Worth History by Asset Class
                 </h3>
               </div>
@@ -424,7 +424,7 @@ export const NetWorthBreakdownSheet: React.FC<NetWorthBreakdownSheetProps> = ({
               </Card>
             </div>
 
-            <Card padding="md">
+            <Card padding="none" className="p-3 sm:p-5">
               <NetWorthDriversChart
                 drivers={drivers}
                 currency={currency}

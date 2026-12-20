@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { NetWorthTimelinePoint } from '../../domain/analytics';
 import { TabularAmount } from '../ui/TabularAmount';
 import { useSvgChartScrub } from './useSvgChartScrub';
@@ -22,10 +22,13 @@ export interface StackedNetWorthChartProps {
   className?: string;
 }
 
-const CHART_W = 640;
-const PAD_X = 20;
+const DEFAULT_CHART_W = 640;
 const PAD_TOP = 18;
 const PAD_BOTTOM = 28;
+
+function formatCompactPeriodLabel(yearMonth: string): string {
+  return /^\d{4}-\d{2}$/.test(yearMonth) ? yearMonth.slice(2) : yearMonth;
+}
 
 function topRoundedRectPath(x: number, y: number, w: number, h: number, radius: number): string {
   const r = Math.min(radius, w / 2, h);
@@ -72,6 +75,8 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
   className = '',
 }) => {
   const [range, setRange] = useState<'12M' | '24M' | 'All'>('12M');
+  const [chartWidth, setChartWidth] = useState(DEFAULT_CHART_W);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const normalizedSeries: StackedWealthPoint[] = useMemo(() => {
     const base: StackedWealthPoint[] = wealthSeries
@@ -90,10 +95,27 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
     return base;
   }, [timeline, wealthSeries, range]);
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 200) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [normalizedSeries.length > 0]);
+
+  const isCompact = chartWidth < 460;
+  const effectiveHeight = isCompact ? Math.max(height, 276) : height;
+  const padX = isCompact ? 8 : 20;
+
   const geometry = useMemo(() => {
     if (normalizedSeries.length === 0) {
       return {
-        zeroY: height - PAD_BOTTOM,
+        zeroY: effectiveHeight - PAD_BOTTOM,
         slotW: 40,
         barW: 16,
         nwPath: '',
@@ -118,16 +140,16 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
     const minVal = -maxNeg;
     const maxVal = maxPos * 1.08;
     const span = Math.max(1, maxVal - minVal);
-    const innerW = CHART_W - PAD_X * 2;
-    const innerH = height - PAD_TOP - PAD_BOTTOM;
+    const innerW = chartWidth - padX * 2;
+    const innerH = effectiveHeight - PAD_TOP - PAD_BOTTOM;
     const toY = (v: number) => PAD_TOP + ((maxVal - v) / span) * innerH;
     const zeroY = toY(0);
 
     const slotW = innerW / normalizedSeries.length;
-    const barW = Math.min(28, Math.max(6, slotW * 0.56));
+    const barW = Math.min(28, Math.max(5, slotW * (isCompact ? 0.66 : 0.56)));
 
     const cols = normalizedSeries.map((p, i) => {
-      const centerX = PAD_X + i * slotW + slotW / 2;
+      const centerX = padX + i * slotW + slotW / 2;
       let cursor = zeroY;
       const posRects: Array<{ label: string; color: string; y: number; h: number }> = [];
 
@@ -161,15 +183,15 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
       .join(' ');
 
     return { zeroY, slotW, barW, nwPath, cols };
-  }, [normalizedSeries, height]);
+  }, [normalizedSeries, chartWidth, effectiveHeight, padX, isCompact]);
 
   const pointXs = useMemo(() => geometry.cols.map((c) => c.centerX), [geometry.cols]);
   const { svgRef, activeIndex: hoverIdx, setActiveIndex: setHoverIdx, svgHandlers } =
     useSvgChartScrub({
       pointXs,
-      viewBoxWidth: CHART_W,
-      viewBoxHeight: height,
-      resetKey: `${range}:${normalizedSeries.length}`,
+      viewBoxWidth: chartWidth,
+      viewBoxHeight: effectiveHeight,
+      resetKey: `${range}:${normalizedSeries.length}:${chartWidth}`,
     });
 
   const activePoint =
@@ -179,12 +201,11 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
         ? normalizedSeries[normalizedSeries.length - 1]
         : null;
 
+  const maxLabels = isCompact ? 5 : 12;
   const labelStep =
-    normalizedSeries.length <= 12
+    normalizedSeries.length <= maxLabels
       ? 1
-      : normalizedSeries.length <= 24
-        ? 2
-        : Math.ceil(normalizedSeries.length / 10);
+      : Math.ceil(normalizedSeries.length / maxLabels);
 
   if (normalizedSeries.length === 0) {
     return (
@@ -195,7 +216,10 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
   }
 
   return (
-    <div className={['w-full select-none space-y-3', className].filter(Boolean).join(' ')}>
+    <div
+      ref={containerRef}
+      className={['w-full select-none space-y-3', className].filter(Boolean).join(' ')}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
           {SERIES_META.map((s) => (
@@ -290,16 +314,16 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
 
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${CHART_W} ${height}`}
+        viewBox={`0 0 ${chartWidth} ${effectiveHeight}`}
         className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
         role="img"
         aria-label="Stacked net worth composition chart"
         {...svgHandlers}
       >
         <line
-          x1={PAD_X}
+          x1={padX}
           y1={geometry.zeroY}
-          x2={CHART_W - PAD_X}
+          x2={chartWidth - padX}
           y2={geometry.zeroY}
           stroke="currentColor"
           strokeOpacity="0.18"
@@ -355,18 +379,20 @@ export const StackedNetWorthChart: React.FC<StackedNetWorthChartProps> = ({
               {showLabel && (
                 <text
                   x={col.centerX}
-                  y={height - 8}
+                  y={effectiveHeight - 8}
                   textAnchor="middle"
-                  className="fill-ink-muted-light dark:fill-ink-muted-dark text-[10px] tabular-nums"
+                  className="fill-ink-muted-light dark:fill-ink-muted-dark text-[10px] sm:text-[11px] tabular-nums"
                 >
-                  {normalizedSeries[i].yearMonth}
+                  {isCompact
+                    ? formatCompactPeriodLabel(normalizedSeries[i].yearMonth)
+                    : normalizedSeries[i].yearMonth}
                 </text>
               )}
               <rect
                 x={col.centerX - geometry.slotW / 2}
                 y={0}
                 width={geometry.slotW}
-                height={height}
+                height={effectiveHeight}
                 fill="transparent"
               />
             </g>

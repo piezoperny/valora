@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { Layers, TrendingDown, TrendingUp } from 'lucide-react';
+import { ChartColumnStacked, TrendingDown, TrendingUp } from 'lucide-react';
 import type { NetWorthTimelinePoint, RunwayProjectionPoint } from '../../domain/analytics';
 import { computeWealthSnapshot } from '../../domain/wealth';
 import type {
@@ -309,10 +309,10 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
   const labelStep = coords.length <= 6 ? 1 : Math.ceil(coords.length / 6);
 
   return (
-    <Card padding="lg" data-testid="widget-balance-trend">
-      <div className="flex items-start justify-between gap-2.5 mb-2.5">
+    <Card padding="none" className="p-4 sm:p-6" data-testid="widget-balance-trend">
+      <div className="flex items-start justify-between gap-2 mb-2.5">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <select
               value={filter}
               onChange={(e) => setFilter(e.target.value as BalanceTrendFilter)}
@@ -331,14 +331,19 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                 </option>
               ))}
             </select>
-            <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+            <span className="hidden sm:inline text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
               {activePoint
                 ? `${activePoint.yearMonth}${activePoint.isProjection ? ' · Projected' : ''}`
                 : filterLabel}
             </span>
           </div>
+          <span className="block sm:hidden mt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+            {activePoint
+              ? `${activePoint.yearMonth}${activePoint.isProjection ? ' · Projected' : ''}`
+              : filterLabel}
+          </span>
 
-          <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
+          <div className="mt-1 sm:mt-1.5 flex flex-wrap items-baseline gap-2.5">
             {onOpenBreakdown ? (
               <button
                 type="button"
@@ -424,9 +429,10 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               data-testid="balance-trend-breakdown-btn"
               aria-label="Open Net Worth breakdown"
               title="View asset class breakdown & Saved vs. Grown"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-sage-mint dark:text-pine-text hover:bg-pine/10 dark:hover:bg-pine-text/15 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-pine/12 dark:bg-pine-text/15 border border-pine/25 dark:border-pine-text/30 text-pine dark:text-pine-text text-xs font-semibold hover:bg-pine/20 dark:hover:bg-pine-text/22 active:scale-[0.98] transition-all cursor-pointer shadow-2xs"
             >
-              <Layers className="w-4 h-4" />
+              <ChartColumnStacked className="w-3.5 h-3.5 shrink-0" />
+              <span>Breakdown</span>
             </button>
           ) : null}
         </div>
