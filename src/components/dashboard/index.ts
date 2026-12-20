@@ -4,6 +4,11 @@ export {
   type BalanceTrendFilter,
 } from './BalanceTrendWidget';
 export {
+  NetWorthBreakdownSheet,
+  type NetWorthBreakdownSheetProps,
+  type NetWorthBreakdownTab,
+} from './NetWorthBreakdownSheet';
+export {
   LatestTransactionsWidget,
   type LatestTransactionsWidgetProps,
 } from './LatestTransactionsWidget';

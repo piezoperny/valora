@@ -4,11 +4,8 @@ import {
   ArrowDownUp,
   Bookmark,
   Download,
-  Landmark,
-  Layers,
   PieChart,
   Sparkles,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import {
@@ -19,11 +16,6 @@ import {
   getCurrentYearMonth,
   parseAnalyticsSettings,
 } from '../domain/analytics';
-import {
-  computeNetWorthDrivers,
-  type DriversGranularity,
-  type NetWorthDriversResult,
-} from '../domain/drivers';
 import { normalizeLedger } from '../domain/ledger';
 import {
   buildPivotTable,
@@ -31,9 +23,7 @@ import {
   type PivotMetric,
   type PivotRowMode,
 } from '../domain/pivot';
-import { computePortfolioBreakdown } from '../domain/portfolio';
 import { computePeriodEtfFlow } from '../domain/sankey';
-import { computeWealthSnapshot } from '../domain/wealth';
 import { exportTableToCsv } from '../importers/csvExporter';
 import type {
   Account,
@@ -63,11 +53,6 @@ import {
   type MonthlyExpenseRecapPoint,
   type MonthlyExpenseSeriesMeta,
 } from '../components/charts/MonthlyExpensesRecapChart';
-import { NetWorthDriversChart } from '../components/charts/NetWorthDriversChart';
-import {
-  StackedNetWorthChart,
-  type StackedWealthPoint,
-} from '../components/charts/StackedNetWorthChart';
 import { MoneyFlowSankeyChart } from '../components/charts/MoneyFlowSankeyChart';
 import { RecapDigestView } from '../components/insights/RecapDigestView';
 
@@ -89,10 +74,8 @@ export interface InsightsScreenProps {
 
 type AnalyticsViewId =
   | 'recap'
-  | 'drivers'
   | 'trends'
   | 'cashflow'
-  | 'net_worth'
   | 'pivot';
 
 interface SavedPivotView {
@@ -124,10 +107,8 @@ const NAV_VIEWS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'recap', label: 'Recap Digest', shortLabel: 'Recap', icon: Sparkles },
-  { id: 'drivers', label: 'Net Worth Drivers', shortLabel: 'Drivers', icon: TrendingUp },
   { id: 'trends', label: 'Trends Comparison', shortLabel: 'Trends', icon: Activity },
   { id: 'cashflow', label: 'Cash & Money Flow', shortLabel: 'Cash Flow', icon: ArrowDownUp },
-  { id: 'net_worth', label: 'Net Worth History', shortLabel: 'Net Worth', icon: Layers },
   { id: 'pivot', label: 'Pivot Table', shortLabel: 'Pivot', icon: PieChart },
 ];
 
@@ -236,18 +217,6 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
     ],
   );
 
-  const portfolio = useMemo(
-    () =>
-      computePortfolioBreakdown({
-        accounts,
-        holdings,
-        accountSnapshots: cappedAccountSnapshots,
-        holdingSnapshots: cappedHoldingSnapshots,
-        activeAtYearMonth: currentYm,
-      }),
-    [accounts, holdings, cappedAccountSnapshots, cappedHoldingSnapshots, currentYm],
-  );
-
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
     for (const ms of monthlySnapshots) {
@@ -274,70 +243,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   }, [activeTxs, categories]);
 
   // --------------------------------------------------------------------------
-  // View 1: Net Worth Drivers state
-  // --------------------------------------------------------------------------
-  const [driversRange, setDriversRange] = useState<'6M' | '1Y' | '2Y' | 'ALL'>('1Y');
-  const [driversGranularity, setDriversGranularity] =
-    useState<DriversGranularity>('monthly');
-  const [driversPortfolio, setDriversPortfolio] = useState<string>('ALL');
-
-  const driversFromYm = useMemo(() => {
-    if (driversRange === 'ALL' || availableMonths.length === 0) return undefined;
-    const count = driversRange === '6M' ? 6 : driversRange === '1Y' ? 12 : 24;
-    const idx = Math.max(0, availableMonths.length - count);
-    return availableMonths[idx];
-  }, [driversRange, availableMonths]);
-
-  const drivers: NetWorthDriversResult = useMemo(() => {
-    if (activeView !== 'drivers') {
-      return {
-        granularity: driversGranularity,
-        portfolioGroupFilter: driversPortfolio === 'ALL' ? null : driversPortfolio,
-        portfolioGroups: [],
-        periods: [],
-        totalSaved: 0,
-        totalGrown: 0,
-        totalNetWorthChange: 0,
-        totalContributions: 0,
-        investmentShareShift: {
-          startPeriod: null,
-          endPeriod: null,
-          startInvestedPct: 0,
-          currentInvestedPct: 0,
-          shiftPct: 0,
-        },
-        contributionsByHolding: [],
-        contributionsByPortfolioGroup: [],
-      };
-    }
-    return computeNetWorthDrivers({
-      monthlySnapshots,
-      accounts,
-      holdings,
-      accountSnapshots: cappedAccountSnapshots,
-      holdingSnapshots: cappedHoldingSnapshots,
-      holdingTrades,
-      portfolioGroup: driversPortfolio === 'ALL' ? undefined : driversPortfolio,
-      granularity: driversGranularity,
-      fromYearMonth: driversFromYm,
-      toYearMonth: currentYm,
-    });
-  }, [
-    activeView,
-    monthlySnapshots,
-    accounts,
-    holdings,
-    cappedAccountSnapshots,
-    cappedHoldingSnapshots,
-    holdingTrades,
-    driversPortfolio,
-    driversGranularity,
-    currentYm,
-    driversFromYm,
-  ]);
-
-  // --------------------------------------------------------------------------
-  // View 2: Trends Comparison state
+  // View 1: Trends Comparison state
   // --------------------------------------------------------------------------
   const [trendsCategory, setTrendsCategory] = useState<string>('ALL');
   const [trendsMonths, setTrendsMonths] = useState<'6' | '12' | '24' | 'ALL'>('12');
@@ -742,45 +648,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   ]);
 
   // --------------------------------------------------------------------------
-  // View 4: Net Worth History (Stacked wealth series)
-  // --------------------------------------------------------------------------
-  const stackedWealthSeries: StackedWealthPoint[] = useMemo(() => {
-    if (activeView !== 'net_worth') return [];
-    const currentYm = getCurrentYearMonth();
-    const sortedSnapshots = monthlySnapshots
-      .filter((m) => m.deleted_at_ms === null && m.year_month <= currentYm)
-      .slice()
-      .sort((a, b) => a.year_month.localeCompare(b.year_month));
-
-    return sortedSnapshots.map((ms) => {
-      const w = computeWealthSnapshot({
-        accounts,
-        holdings,
-        accountSnapshots,
-        holdingSnapshots: resolvedHoldingSnapshots,
-        yearMonth: ms.year_month,
-      });
-      return {
-        yearMonth: ms.year_month,
-        cash: w.totalLiquidity,
-        portfolios: w.totalHoldings,
-        realEstateAndVehicles: w.realEstate + w.vehicles + w.pension,
-        ventures: w.ventures,
-        liabilities: w.totalLiabilities,
-        netWorth: w.totalNetWorth,
-      };
-    });
-  }, [
-    activeView,
-    monthlySnapshots,
-    accounts,
-    holdings,
-    accountSnapshots,
-    resolvedHoldingSnapshots,
-  ]);
-
-  // --------------------------------------------------------------------------
-  // View 5: Pivot Table state
+  // View 3: Pivot Table state
   // --------------------------------------------------------------------------
   const [pivotRows, setPivotRows] = useState<PivotRowMode>('primary');
   const [pivotCols, setPivotCols] = useState<PivotColumnMode>('month');
@@ -919,7 +787,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
       <div>
         <h1 className="text-lg font-semibold tracking-tight">Analytics</h1>
         <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-          Net worth drivers, cashflow trends, net worth history &amp; pivot explorer
+          Recap digest, spending trends, cash flow &amp; pivot explorer
         </p>
       </div>
 
@@ -993,147 +861,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
           )}
 
           {/* =============================================================== */}
-          {/* VIEW 1: Net Worth Drivers (Saved vs. Grown)                     */}
-          {/* =============================================================== */}
-          {activeView === 'drivers' && (
-            <div className="space-y-4" data-testid="insights-view-drivers">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-semibold tracking-tight">
-                    Net Worth Drivers (Saved vs. Grown)
-                  </h2>
-                  <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                    Decomposes wealth change into cash saved vs. market &amp; asset growth
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <SegmentedControl<'6M' | '1Y' | '2Y' | 'ALL'>
-                    size="sm"
-                    value={driversRange}
-                    onChange={setDriversRange}
-                    options={[
-                      { value: '6M', label: '6M' },
-                      { value: '1Y', label: '1Y' },
-                      { value: '2Y', label: '2Y' },
-                      { value: 'ALL', label: 'All' },
-                    ]}
-                  />
-
-                  <SegmentedControl<DriversGranularity>
-                    size="sm"
-                    value={driversGranularity}
-                    onChange={setDriversGranularity}
-                    options={[
-                      { value: 'monthly', label: 'Monthly' },
-                      { value: 'quarterly', label: 'Quarterly' },
-                      { value: 'yearly', label: 'Yearly' },
-                    ]}
-                  />
-
-                  <select
-                    aria-label="Filter by portfolio group"
-                    value={driversPortfolio}
-                    onChange={(e) => setDriversPortfolio(e.target.value)}
-                    className="rounded-full px-3 py-1.5 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
-                  >
-                    <option value="ALL">All Portfolios</option>
-                    {drivers.portfolioGroups.map((pg) => (
-                      <option key={pg} value={pg}>
-                        {pg}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* KPI Row + Allocation Callout (flat on canvas) */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <Card padding="sm" className="rounded-2xl">
-                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                    Total Saved
-                  </span>
-                  {privacyMask ? (
-                    <span className="block text-base font-semibold text-sage-mint dark:text-pine-text mt-0.5 tabular-nums">
-                      {maskText(currency)}
-                    </span>
-                  ) : (
-                    <TabularAmount
-                      amount={drivers.totalSaved}
-                      currency={currency}
-                      showSign
-                      decimals={0}
-                      className="block text-base font-semibold text-sage-mint dark:text-pine-text mt-0.5"
-                    />
-                  )}
-                </Card>
-
-                <Card padding="sm" className="rounded-2xl">
-                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                    Total Grown
-                  </span>
-                  {privacyMask ? (
-                    <span className="block text-base font-semibold text-lavender mt-0.5 tabular-nums">
-                      {maskText(currency)}
-                    </span>
-                  ) : (
-                    <TabularAmount
-                      amount={drivers.totalGrown}
-                      currency={currency}
-                      showSign
-                      decimals={0}
-                      className="block text-base font-semibold text-lavender mt-0.5"
-                    />
-                  )}
-                </Card>
-
-                <Card padding="sm" className="rounded-2xl">
-                  <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                    Net Worth Change
-                  </span>
-                  {privacyMask ? (
-                    <span className="block text-base font-semibold mt-0.5 tabular-nums">
-                      {maskText(currency)}
-                    </span>
-                  ) : (
-                    <TabularAmount
-                      amount={drivers.totalNetWorthChange}
-                      currency={currency}
-                      showSign
-                      colorize
-                      decimals={0}
-                      className="block text-base font-semibold mt-0.5"
-                    />
-                  )}
-                </Card>
-
-                <Card padding="sm" tone="mint" className="rounded-2xl">
-                  <span className="text-[11px] text-sage-mint dark:text-pine-text font-medium">
-                    Invested Allocation Shift
-                  </span>
-                  <p className="text-sm font-semibold tabular-nums mt-0.5">
-                    {drivers.investmentShareShift.startInvestedPct.toFixed(0)}% →{' '}
-                    {drivers.investmentShareShift.currentInvestedPct.toFixed(0)}%
-                  </p>
-                  <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-                    {drivers.investmentShareShift.shiftPct >= 0 ? '+' : ''}
-                    {drivers.investmentShareShift.shiftPct.toFixed(1)} pp
-                  </p>
-                </Card>
-              </div>
-
-              <Card padding="md">
-                <NetWorthDriversChart
-                  drivers={drivers}
-                  currency={currency}
-                  privacyMask={privacyMask}
-                />
-              </Card>
-            </div>
-          )}
-
-          {/* =============================================================== */}
-          {/* VIEW 2: Trends Comparison                                       */}
+          {/* VIEW 1: Trends Comparison                                       */}
           {/* =============================================================== */}
           {activeView === 'trends' && (
             <div className="space-y-4" data-testid="insights-view-trends">
@@ -1534,100 +1262,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
           )}
 
           {/* =============================================================== */}
-          {/* VIEW 4: Net Worth History                                       */}
-          {/* =============================================================== */}
-          {activeView === 'net_worth' && (
-            <div className="space-y-4" data-testid="insights-view-net-worth">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <Card padding="md">
-                  <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                    Net Worth
-                  </span>
-                  {privacyMask ? (
-                    <span className="block text-xl font-semibold mt-1 tabular-nums">
-                      {maskText(currency)}
-                    </span>
-                  ) : (
-                    <TabularAmount
-                      amount={portfolio.totalNetWorth}
-                      currency={currency}
-                      decimals={0}
-                      className="block text-xl font-semibold mt-1"
-                    />
-                  )}
-                </Card>
-                <Card padding="md">
-                  <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                    Portfolios
-                  </span>
-                  {privacyMask ? (
-                    <span className="block text-xl font-semibold text-sage-mint mt-1 tabular-nums">
-                      {maskText(currency)}
-                    </span>
-                  ) : (
-                    <TabularAmount
-                      amount={portfolio.totalEtfs}
-                      currency={currency}
-                      decimals={0}
-                      className="block text-xl font-semibold text-sage-mint mt-1"
-                    />
-                  )}
-                </Card>
-                <Card padding="md">
-                  <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                    Cash &amp; Savings
-                  </span>
-                  {privacyMask ? (
-                    <span className="block text-xl font-semibold text-lavender mt-1 tabular-nums">
-                      {maskText(currency)}
-                    </span>
-                  ) : (
-                    <TabularAmount
-                      amount={portfolio.totalCash}
-                      currency={currency}
-                      decimals={0}
-                      className="block text-xl font-semibold text-lavender mt-1"
-                    />
-                  )}
-                </Card>
-                <Card padding="md">
-                  <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                    Liabilities
-                  </span>
-                  {privacyMask ? (
-                    <span className="block text-xl font-semibold text-coral mt-1 tabular-nums">
-                      {maskText(currency)}
-                    </span>
-                  ) : (
-                    <TabularAmount
-                      amount={-portfolio.totalLiabilities}
-                      currency={currency}
-                      decimals={0}
-                      className="block text-xl font-semibold text-coral mt-1"
-                    />
-                  )}
-                </Card>
-              </div>
-
-              <Card padding="md" className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <Landmark className="w-4 h-4 text-sage-mint" />
-                  <h2 className="text-base font-semibold tracking-tight">
-                    Net Worth History by Asset Class
-                  </h2>
-                </div>
-                <StackedNetWorthChart
-                  timeline={timeline}
-                  wealthSeries={stackedWealthSeries}
-                  currency={currency}
-                  privacyMask={privacyMask}
-                />
-              </Card>
-            </div>
-          )}
-
-          {/* =============================================================== */}
-          {/* VIEW 5: Configurable Pivot Table                                */}
+          {/* VIEW 3: Configurable Pivot Table                                */}
           {/* =============================================================== */}
           {activeView === 'pivot' && (
             <div className="space-y-4" data-testid="insights-view-pivot">

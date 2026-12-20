@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { TrendingDown, TrendingUp } from 'lucide-react';
+import { Layers, TrendingDown, TrendingUp } from 'lucide-react';
 import type { NetWorthTimelinePoint, RunwayProjectionPoint } from '../../domain/analytics';
 import { computeWealthSnapshot } from '../../domain/wealth';
 import type {
@@ -32,6 +32,7 @@ export interface BalanceTrendWidgetProps {
   currency?: string;
   privacyMask?: boolean;
   onAddSnapshot?: () => void;
+  onOpenBreakdown?: () => void;
 }
 
 interface SeriesPoint {
@@ -57,6 +58,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
   currency = '€',
   privacyMask = false,
   onAddSnapshot,
+  onOpenBreakdown,
 }) => {
   const uid = useId().replace(/:/g, '');
   const gradId = `balanceTrendGrad-${uid}`;
@@ -308,8 +310,8 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
 
   return (
     <Card padding="lg" data-testid="widget-balance-trend">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 mb-2.5">
-        <div>
+      <div className="flex items-start justify-between gap-2.5 mb-2.5">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={filter}
@@ -337,7 +339,29 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
           </div>
 
           <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
-            {privacyMask ? (
+            {onOpenBreakdown ? (
+              <button
+                type="button"
+                onClick={onOpenBreakdown}
+                data-testid="balance-trend-hero-trigger"
+                aria-label="Open Net Worth breakdown"
+                title="Open Net Worth breakdown"
+                className="text-left rounded-xl -mx-1 px-1 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+              >
+                {privacyMask ? (
+                  <span className="text-3xl font-bold tracking-[-0.02em] tabular-nums">
+                    {currency}••••
+                  </span>
+                ) : (
+                  <TabularAmount
+                    amount={activePoint?.value ?? 0}
+                    currency={currency}
+                    mutedDecimals
+                    className="text-3xl font-bold tracking-[-0.02em]"
+                  />
+                )}
+              </button>
+            ) : privacyMask ? (
               <span className="text-3xl font-bold tracking-[-0.02em] tabular-nums">
                 {currency}••••
               </span>
@@ -377,14 +401,14 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {!isHistoricalPeriod && filter === 'net_worth' && projection12m.length > 0 ? (
             <button
               type="button"
               onClick={() => setShowProjection((v) => !v)}
               title="12-month projected Net Worth (trailing savings + 5% real return)"
               className={[
-                'text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer',
+                'text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer hidden sm:inline-flex',
                 showProjection
                   ? 'bg-surface-muted-light dark:bg-surface-muted-dark border-black/[0.1] dark:border-white/[0.1] text-ink-light dark:text-white'
                   : 'border-black/[0.08] dark:border-white/[0.06] text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
@@ -393,8 +417,38 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               12M projection
             </button>
           ) : null}
+          {onOpenBreakdown ? (
+            <button
+              type="button"
+              onClick={onOpenBreakdown}
+              data-testid="balance-trend-breakdown-btn"
+              aria-label="Open Net Worth breakdown"
+              title="View asset class breakdown & Saved vs. Grown"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] text-sage-mint dark:text-pine-text hover:bg-pine/10 dark:hover:bg-pine-text/15 transition-colors cursor-pointer"
+            >
+              <Layers className="w-4 h-4" />
+            </button>
+          ) : null}
         </div>
       </div>
+
+      {!isHistoricalPeriod && filter === 'net_worth' && projection12m.length > 0 ? (
+        <div className="mb-2 sm:hidden">
+          <button
+            type="button"
+            onClick={() => setShowProjection((v) => !v)}
+            title="12-month projected Net Worth (trailing savings + 5% real return)"
+            className={[
+              'text-xs font-medium px-3 py-1 rounded-full border transition-colors cursor-pointer',
+              showProjection
+                ? 'bg-surface-muted-light dark:bg-surface-muted-dark border-black/[0.1] dark:border-white/[0.1] text-ink-light dark:text-white'
+                : 'border-black/[0.08] dark:border-white/[0.06] text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+            ].join(' ')}
+          >
+            12M projection
+          </button>
+        </div>
+      ) : null}
 
       {series.length === 0 ? (
         <div className="h-44 flex flex-col items-center justify-center text-center gap-2 rounded-2xl bg-surface-muted-light/50 dark:bg-surface-muted-dark/40 p-4">

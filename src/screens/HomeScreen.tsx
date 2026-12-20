@@ -34,6 +34,7 @@ import {
   CustomizeDashboardDrawer,
   ExpensesStructureWidget,
   LatestTransactionsWidget,
+  NetWorthBreakdownSheet,
   parseDashboardLayout,
   serializeDashboardLayout,
   SpendingPaceWidget,
@@ -121,6 +122,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setLayout(parseDashboardLayout(settings.dashboard_layout_json));
   }, [settings.dashboard_layout_json]);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
 
   const handleLayoutChange = (next: DashboardWidgetConfig[]) => {
     setLayout(next);
@@ -197,6 +199,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             currency={currency}
             privacyMask={privacyMask}
             onAddSnapshot={onNavigate ? () => onNavigate('snapshots') : undefined}
+            onOpenBreakdown={() => setBreakdownOpen(true)}
           />
         );
       case 'latest_transactions':
@@ -405,6 +408,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         onClose={() => setCustomizeOpen(false)}
         layout={layout}
         onChangeLayout={handleLayoutChange}
+      />
+
+      <NetWorthBreakdownSheet
+        open={breakdownOpen}
+        onClose={() => setBreakdownOpen(false)}
+        timeline={timeline}
+        monthlySnapshots={monthlySnapshots}
+        accounts={accounts}
+        holdings={holdings}
+        accountSnapshots={accountSnapshots}
+        holdingSnapshots={holdingSnapshots}
+        holdingTrades={holdingTrades}
+        currency={currency}
+        privacyMask={privacyMask}
       />
     </div>
   );
