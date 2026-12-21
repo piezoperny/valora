@@ -271,4 +271,45 @@ describe('sankey domain engine & layout solver', () => {
     expect(rebal.links.find((l) => l.id === 'etf_sales->savings:invested')?.amount).toBe(1000);
     expect(rebal.links.find((l) => l.id === 'etf_sales->savings:cash')?.amount).toBe(500);
   });
+
+  it('keeps every right-column label aligned with its own bar even with tiny expense categories and ETF flows', () => {
+    const expenses = 572.57 + 94.01 + 68.38 + 46.3 + 44.97 + 10.8 + 0.98;
+    const cats = [
+      makeCat('Bills', 572.57, expenses),
+      makeCat('Dining Out', 94.01, expenses),
+      makeCat('Food', 68.38, expenses),
+      makeCat('Leisure', 46.3, expenses),
+      makeCat('Sport', 44.97, expenses),
+      makeCat('Transport', 10.8, expenses),
+      makeCat('Homeneeds', 0.98, expenses),
+    ];
+
+    const sankey = buildMoneyFlowSankey({
+      income: 3311,
+      expenses,
+      investedAmount: 1800,
+      soldAmount: 4648,
+      categories: cats,
+      expandOther: true,
+    });
+
+    for (const opts of [
+      { width: 760, compact: false, minLabelGap: 22 },
+      { width: 360, compact: true, minLabelGap: 22 },
+    ]) {
+      const layout = computeSankeyLayout(sankey, opts);
+      const col2 = layout.nodes.filter((n) => n.column === 2);
+      expect(col2).toHaveLength(9);
+
+      for (let i = 0; i < col2.length; i++) {
+        const node = col2[i];
+        const barCenter = node.y + node.height / 2;
+        expect(Math.abs(node.labelY - barCenter)).toBeLessThan(0.01);
+        expect(node.y + node.height).toBeLessThanOrEqual(layout.height);
+        if (i > 0) {
+          expect(node.labelY - col2[i - 1].labelY).toBeGreaterThanOrEqual(21.9);
+        }
+      }
+    }
+  });
 });

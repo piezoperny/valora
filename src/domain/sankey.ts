@@ -665,6 +665,40 @@ function resolveLabelPositions(
 }
 
 /**
+ * Computes a proportional px-per-unit scale such that after clamping tiny nodes up to
+ * `minNodeHeight`, the total bar height fits exactly within `availableSpace`.
+ */
+function computeClampedScale(
+  amounts: number[],
+  availableSpace: number,
+  minNodeHeight: number,
+): number {
+  if (amounts.length === 0 || availableSpace <= 0) return 0;
+  let remainingSpace = availableSpace;
+  let remaining = amounts.slice();
+
+  for (let i = 0; i < amounts.length; i++) {
+    const remSum = remaining.reduce((a, b) => a + b, 0);
+    if (remSum <= 0 || remainingSpace <= 0) return 0;
+    const scale = remainingSpace / remSum;
+    const nextRemaining: number[] = [];
+    let clampedAny = false;
+    for (const amt of remaining) {
+      if (amt * scale < minNodeHeight) {
+        remainingSpace -= minNodeHeight;
+        clampedAny = true;
+      } else {
+        nextRemaining.push(amt);
+      }
+    }
+    if (!clampedAny) return scale;
+    remaining = nextRemaining;
+  }
+
+  return 0;
+}
+
+/**
  * Pure deterministic SVG layout solver supporting both wide Desktop (`width = 760`)
  * and 1:1 Compact Mobile (`compact = true`, `width ~ 340-440`).
  */
@@ -703,15 +737,26 @@ export function computeSankeyLayout(
 
   const hasCol2 = col2.length > 0;
   const hasDirectBypass = col0.some((n) => n.kind === 'etf_sales');
+  const minNodeHeight = 3;
   const col0Gap = 18;
   const col1Gap = 18;
-  const col2Gap = 10;
+  // Space column 2 bars by at least `minLabelGap` center-to-center so labels never drift off their bars
+  const col2Gap = Math.max(10, minLabelGap - minNodeHeight);
+  const hasCol2SavingsSection =
+    col2.some((n) => n.kind === 'invested' || n.kind === 'kept_cash') &&
+    col2.some((n) => n.kind !== 'invested' && n.kind !== 'kept_cash');
+  const col2SectionGap = hasCol2SavingsSection ? 10 : 0;
+  const col2GapsTotal =
+    Math.max(0, col2.length - 1) * col2Gap + col2SectionGap;
 
-  const requiredForCol2Labels =
-    col2.length > 0 ? col2.length * (minLabelGap + 5) + padTop + padBottom : 0;
+  const minRibbonSpace = compact ? 130 : 180;
+  const requiredForCol2 =
+    col2.length > 0
+      ? col2GapsTotal + Math.max(col2.length * minNodeHeight + 40, minRibbonSpace) + padTop + padBottom
+      : 0;
   const height = Math.max(
     options?.minHeight ?? (compact ? 300 : 320),
-    requiredForCol2Labels,
+    requiredForCol2,
   );
   const usableHeight = height - padTop - padBottom;
 
@@ -726,18 +771,20 @@ export function computeSankeyLayout(
       : Math.round(width * 0.62);
   const col2X = compact ? Math.round(width * 0.52) : Math.round(width * 0.72);
 
-  const sum0 = col0.reduce((s, n) => s + n.amount, 0);
-  const sum1 = col1.reduce((s, n) => s + n.amount, 0);
-  const sum2 = col2.reduce((s, n) => s + n.amount, 0);
-
   const avail0 = Math.max(40, usableHeight - Math.max(0, col0.length - 1) * col0Gap);
   const avail1 = Math.max(40, usableHeight - Math.max(0, col1.length - 1) * col1Gap);
-  const avail2 = Math.max(40, usableHeight - Math.max(0, col2.length - 1) * col2Gap - 10);
+  const avail2 = Math.max(40, usableHeight - col2GapsTotal);
 
   const scales: number[] = [];
-  if (sum0 > 0) scales.push(avail0 / sum0);
-  if (sum1 > 0) scales.push(avail1 / sum1);
-  if (sum2 > 0) scales.push(avail2 / sum2);
+  if (col0.length > 0) {
+    scales.push(computeClampedScale(col0.map((n) => n.amount), avail0, minNodeHeight));
+  }
+  if (col1.length > 0) {
+    scales.push(computeClampedScale(col1.map((n) => n.amount), avail1, minNodeHeight));
+  }
+  if (col2.length > 0) {
+    scales.push(computeClampedScale(col2.map((n) => n.amount), avail2, minNodeHeight));
+  }
   const pxPerUnit = scales.length > 0 ? Math.min(...scales) : 1;
 
   const positionColumn = (
@@ -747,9 +794,14 @@ export function computeSankeyLayout(
     alignTop = false,
   ): PositionedSankeyNode[] => {
     if (colNodes.length === 0) return [];
-    const heights = colNodes.map((n) => Math.max(3, n.amount * pxPerUnit));
+    const heights = colNodes.map((n) => Math.max(minNodeHeight, n.amount * pxPerUnit));
+    const hasSectionGap =
+      colNodes.some((n) => n.kind === 'invested' || n.kind === 'kept_cash') &&
+      colNodes.some((n) => n.kind !== 'invested' && n.kind !== 'kept_cash');
     const totalH =
-      heights.reduce((a, b) => a + b, 0) + Math.max(0, colNodes.length - 1) * gap;
+      heights.reduce((a, b) => a + b, 0) +
+      Math.max(0, colNodes.length - 1) * gap +
+      (hasSectionGap ? col2SectionGap : 0);
     let curY = alignTop
       ? padTop
       : padTop + Math.max(0, (usableHeight - totalH) / 2);
@@ -763,7 +815,7 @@ export function computeSankeyLayout(
         colNodes[idx - 1].kind !== 'invested' &&
         colNodes[idx - 1].kind !== 'kept_cash'
       ) {
-        curY += 10;
+        curY += col2SectionGap;
       }
       const node: PositionedSankeyNode = {
         ...n,
@@ -777,11 +829,15 @@ export function computeSankeyLayout(
       return node;
     });
 
+    const firstCenter = positioned[0].y + positioned[0].height / 2;
+    const lastCenter =
+      positioned[positioned.length - 1].y +
+      positioned[positioned.length - 1].height / 2;
     const labelYs = resolveLabelPositions(
       positioned.map((p) => ({ centerY: p.y + p.height / 2 })),
       minLabelGap,
-      padTop + 6,
-      height - padBottom - 6,
+      Math.max(8, Math.min(padTop + 6, firstCenter)),
+      Math.min(height - 8, Math.max(height - padBottom - 6, lastCenter)),
     );
     for (let i = 0; i < positioned.length; i++) {
       positioned[i].labelY = labelYs[i];

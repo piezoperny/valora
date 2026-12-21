@@ -449,6 +449,19 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
                       fill={node.color}
                     />
 
+                    {/* Subtle leader line if a right-column label ever shifts from its bar center */}
+                    {isRight && Math.abs(labelY - (node.y + node.height / 2)) > 4 && (
+                      <line
+                        x1={node.x + node.width + 1}
+                        y1={node.y + node.height / 2}
+                        x2={labelX - 2}
+                        y2={labelY}
+                        stroke={node.color}
+                        strokeWidth={1}
+                        strokeOpacity={0.55}
+                      />
+                    )}
+
                     {/* Soft legibility backing for middle-column labels sitting over ribbons */}
                     {isMid && (
                       <rect
