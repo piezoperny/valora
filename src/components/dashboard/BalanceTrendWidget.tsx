@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChartColumnStacked, TrendingDown, TrendingUp } from 'lucide-react';
 import type { NetWorthTimelinePoint, RunwayProjectionPoint } from '../../domain/analytics';
 import { computeWealthSnapshot } from '../../domain/wealth';
@@ -41,7 +41,7 @@ interface SeriesPoint {
   isProjection: boolean;
 }
 
-const CHART_WIDTH = 680;
+const DEFAULT_CHART_WIDTH = 680;
 const CHART_HEIGHT = 204;
 const PAD_X = 20;
 const PAD_TOP = 18;
@@ -64,6 +64,25 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
   const gradId = `balanceTrendGrad-${uid}`;
   const [filter, setFilter] = useState<BalanceTrendFilter>('net_worth');
   const [showProjection, setShowProjection] = useState(false);
+  const [chartWidth, setChartWidth] = useState(DEFAULT_CHART_WIDTH);
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = chartContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 200) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const isCompact = chartWidth < 460;
+  const effectiveHeight = isCompact ? 176 : CHART_HEIGHT;
+  const padX = isCompact ? 12 : PAD_X;
 
   const portfolioGroups = useMemo(() => {
     const groups = new Set<string>();
@@ -211,14 +230,14 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
     const hi = maxV + padRange;
     const span = Math.max(1, hi - lo);
 
-    const innerW = CHART_WIDTH - PAD_X * 2;
-    const innerH = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
+    const innerW = chartWidth - padX * 2;
+    const innerH = effectiveHeight - PAD_TOP - PAD_BOTTOM;
 
     const mapped = series.map((pt, i) => {
       const x =
         series.length === 1
-          ? PAD_X + innerW / 2
-          : PAD_X + (i / (series.length - 1)) * innerW;
+          ? padX + innerW / 2
+          : padX + (i / (series.length - 1)) * innerW;
       const y = PAD_TOP + innerH - ((pt.value - lo) / span) * innerH;
       return { pt, x, y };
     });
@@ -247,7 +266,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       minIdx: minI,
       maxIdx: maxI,
     };
-  }, [series]);
+  }, [series, chartWidth, effectiveHeight, padX]);
 
   const periodKey =
     period.mode === 'month'
@@ -263,9 +282,9 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
     svgHandlers,
   } = useSvgChartScrub({
     pointXs,
-    viewBoxWidth: CHART_WIDTH,
-    viewBoxHeight: CHART_HEIGHT,
-    resetKey: `${periodKey}:${filter}:${showProjection ? '1' : '0'}`,
+    viewBoxWidth: chartWidth,
+    viewBoxHeight: effectiveHeight,
+    resetKey: `${periodKey}:${filter}:${showProjection ? '1' : '0'}:${chartWidth}`,
   });
 
   const latestPoint =
@@ -306,7 +325,8 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       ? (deltaValue ?? 0) <= 0
       : (deltaValue ?? 0) >= 0;
 
-  const labelStep = coords.length <= 6 ? 1 : Math.ceil(coords.length / 6);
+  const maxLabels = isCompact ? 4 : 6;
+  const labelStep = coords.length <= maxLabels ? 1 : Math.ceil(coords.length / maxLabels);
 
   return (
     <Card padding="none" className="p-4 sm:p-6" data-testid="widget-balance-trend">
@@ -456,6 +476,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
         </div>
       ) : null}
 
+      <div ref={chartContainerRef} className="w-full">
       {series.length === 0 ? (
         <div className="h-44 flex flex-col items-center justify-center text-center gap-2 rounded-2xl bg-surface-muted-light/50 dark:bg-surface-muted-dark/40 p-4">
           <p className="text-sm font-medium text-ink-light dark:text-ink-dark">
@@ -477,7 +498,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       ) : (
         <svg
           ref={svgRef}
-          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+          viewBox={`0 0 ${chartWidth} ${effectiveHeight}`}
           className="w-full h-auto overflow-visible select-none touch-pan-y cursor-crosshair"
           role="img"
           aria-label={`${filterLabel} balance trend chart`}
@@ -565,7 +586,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                 x1={coords[hoveredIdx].x}
                 y1={PAD_TOP}
                 x2={coords[hoveredIdx].x}
-                y2={CHART_HEIGHT - PAD_BOTTOM}
+                y2={effectiveHeight - PAD_BOTTOM}
                 stroke="currentColor"
                 strokeOpacity={0.18}
                 strokeDasharray="2 3"
@@ -588,11 +609,19 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
           ) : null}
 
           {coords.map((c, idx) => {
-            const slotW = (CHART_WIDTH - PAD_X * 2) / Math.max(1, coords.length);
+            const slotW = (chartWidth - padX * 2) / Math.max(1, coords.length);
             const showLabel =
               idx === coords.length - 1 ||
               (idx % labelStep === 0 &&
                 (labelStep === 1 || coords.length - 1 - idx > labelStep / 2));
+            const textAnchor =
+              coords.length === 1
+                ? 'middle'
+                : idx === 0
+                  ? 'start'
+                  : idx === coords.length - 1
+                    ? 'end'
+                    : 'middle';
             return (
               <g
                 key={`${c.pt.yearMonth}-${idx}`}
@@ -604,18 +633,16 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                   x={c.x - slotW / 2}
                   y={PAD_TOP}
                   width={slotW}
-                  height={CHART_HEIGHT - PAD_TOP - PAD_BOTTOM}
+                  height={effectiveHeight - PAD_TOP - PAD_BOTTOM}
                   fill="transparent"
                 />
                 {showLabel ? (
                   <text
                     x={c.x}
-                    y={CHART_HEIGHT - 6}
-                    textAnchor="middle"
-                    fontSize="10"
-                    fill="currentColor"
-                    opacity={0.5}
-                    className="tabular-nums"
+                    y={effectiveHeight - 8}
+                    textAnchor={textAnchor}
+                    fontSize="11"
+                    className="fill-ink-muted-light dark:fill-ink-muted-dark tabular-nums"
                   >
                     {c.pt.yearMonth.slice(2)}
                   </text>
@@ -625,6 +652,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
           })}
         </svg>
       )}
+      </div>
     </Card>
   );
 };

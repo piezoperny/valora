@@ -1,4 +1,4 @@
-import React, { useId, useMemo } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SpendingPaceResult } from '../../domain/paceAndWatchlist';
 import { TabularAmount } from '../ui/TabularAmount';
 import { useSvgChartScrub } from './useSvgChartScrub';
@@ -11,8 +11,7 @@ export interface SpendingPaceChartProps {
   className?: string;
 }
 
-const CHART_WIDTH = 560;
-const PAD_X = 20;
+const DEFAULT_CHART_WIDTH = 560;
 const PAD_TOP = 16;
 const PAD_BOTTOM = 28;
 
@@ -25,6 +24,25 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
 }) => {
   const rawId = useId();
   const gradId = `spendingPaceGrad-${rawId.replace(/:/g, '')}`;
+  const [chartWidth, setChartWidth] = useState(DEFAULT_CHART_WIDTH);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 200) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const isCompact = chartWidth < 460;
+  const effectiveHeight = isCompact ? Math.min(height, 168) : height;
+  const padX = isCompact ? 12 : 20;
 
   const { coords, currentPath, avgPath, areaPath, lastCurrent } = useMemo(() => {
     const days = pace.curve.slice(0, pace.daysInMonth);
@@ -48,14 +66,14 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
     }
     if (maxVal <= 0) maxVal = 100;
 
-    const innerW = CHART_WIDTH - PAD_X * 2;
-    const innerH = height - PAD_TOP - PAD_BOTTOM;
+    const innerW = chartWidth - padX * 2;
+    const innerH = effectiveHeight - PAD_TOP - PAD_BOTTOM;
 
     const mapped = days.map((d, i) => {
       const x =
         days.length === 1
-          ? PAD_X + innerW / 2
-          : PAD_X + (i / (days.length - 1)) * innerW;
+          ? padX + innerW / 2
+          : padX + (i / (days.length - 1)) * innerW;
       const avg = Number.isFinite(d.threeMonthAvgCumulative)
         ? Math.max(0, d.threeMonthAvgCumulative)
         : 0;
@@ -100,7 +118,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
       areaPath: areaP,
       lastCurrent: curPoints.length > 0 ? curPoints[curPoints.length - 1] : null,
     };
-  }, [pace, height]);
+  }, [pace, chartWidth, effectiveHeight, padX]);
 
   const pointXs = useMemo(() => coords.map((c) => c.x), [coords]);
   const {
@@ -110,9 +128,9 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
     svgHandlers,
   } = useSvgChartScrub({
     pointXs,
-    viewBoxWidth: CHART_WIDTH,
-    viewBoxHeight: height,
-    resetKey: `${pace.activeYearMonth}:${pace.daysInMonth}`,
+    viewBoxWidth: chartWidth,
+    viewBoxHeight: effectiveHeight,
+    resetKey: `${pace.activeYearMonth}:${pace.daysInMonth}:${chartWidth}`,
   });
 
   const activeCoord = useMemo(() => {
@@ -127,7 +145,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
   const strokeColor = isAboveAvg ? '#E57373' : '#2D7A59';
 
   return (
-    <div className={['w-full select-none', className].filter(Boolean).join(' ')}>
+    <div ref={containerRef} className={['w-full select-none', className].filter(Boolean).join(' ')}>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
         <div className="flex items-center gap-3 text-ink-muted-light dark:text-ink-muted-dark">
           <span className="inline-flex items-center gap-1.5">
@@ -180,7 +198,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
 
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${CHART_WIDTH} ${height}`}
+        viewBox={`0 0 ${chartWidth} ${effectiveHeight}`}
         className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
         role="img"
         aria-label="Spending pace cumulative curve versus 3-month average"
@@ -194,10 +212,10 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
         </defs>
 
         <line
-          x1={PAD_X}
-          y1={height - PAD_BOTTOM}
-          x2={CHART_WIDTH - PAD_X}
-          y2={height - PAD_BOTTOM}
+          x1={padX}
+          y1={effectiveHeight - PAD_BOTTOM}
+          x2={chartWidth - padX}
+          y2={effectiveHeight - PAD_BOTTOM}
           stroke="currentColor"
           strokeOpacity={0.1}
           strokeWidth={1}
@@ -243,7 +261,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
               x1={activeCoord.x}
               y1={PAD_TOP}
               x2={activeCoord.x}
-              y2={height - PAD_BOTTOM}
+              y2={effectiveHeight - PAD_BOTTOM}
               stroke="currentColor"
               strokeOpacity={0.15}
               strokeDasharray="2 3"
@@ -264,7 +282,15 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
 
         {/* Invisible hover columns for each day */}
         {coords.map((c, idx) => {
-          const slotW = (CHART_WIDTH - PAD_X * 2) / Math.max(1, coords.length);
+          const slotW = (chartWidth - padX * 2) / Math.max(1, coords.length);
+          const textAnchor =
+            coords.length === 1
+              ? 'middle'
+              : idx === 0
+                ? 'start'
+                : idx === coords.length - 1
+                  ? 'end'
+                  : 'middle';
           return (
             <g
               key={c.point.day}
@@ -276,7 +302,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
                 x={c.x - slotW / 2}
                 y={PAD_TOP}
                 width={slotW}
-                height={height - PAD_TOP - PAD_BOTTOM}
+                height={effectiveHeight - PAD_TOP - PAD_BOTTOM}
                 fill="transparent"
               />
               {idx === 0 ||
@@ -285,12 +311,10 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
               idx === coords.length - 1 ? (
                 <text
                   x={c.x}
-                  y={height - 6}
-                  textAnchor="middle"
-                  fontSize="10"
-                  fill="currentColor"
-                  opacity={0.5}
-                  className="tabular-nums"
+                  y={effectiveHeight - 8}
+                  textAnchor={textAnchor}
+                  fontSize="11"
+                  className="fill-ink-muted-light dark:fill-ink-muted-dark tabular-nums"
                 >
                   {c.point.day}
                 </text>

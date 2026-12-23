@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { TabularAmount } from '../ui/TabularAmount';
 import { useSvgChartScrub } from './useSvgChartScrub';
 
@@ -17,8 +17,7 @@ export interface CashflowTrendChartProps {
   className?: string;
 }
 
-const CHART_WIDTH = 560;
-const PAD_X = 20;
+const DEFAULT_CHART_WIDTH = 560;
 const PAD_TOP = 16;
 const PAD_BOTTOM = 28;
 
@@ -29,6 +28,26 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
   height = 164,
   className = '',
 }) => {
+  const [chartWidth, setChartWidth] = useState(DEFAULT_CHART_WIDTH);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w >= 200) setChartWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [points.length > 0]);
+
+  const isCompact = chartWidth < 460;
+  const effectiveHeight = isCompact ? Math.max(height, 172) : height;
+  const padX = isCompact ? 8 : 20;
+
   const { bars, ratePath, rateDots } = useMemo(() => {
     if (points.length === 0) {
       return { bars: [], ratePath: '', rateDots: [] };
@@ -43,8 +62,8 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
     }
     if (maxAmount <= 0) maxAmount = 100;
 
-    const innerW = CHART_WIDTH - PAD_X * 2;
-    const innerH = height - PAD_TOP - PAD_BOTTOM;
+    const innerW = chartWidth - padX * 2;
+    const innerH = effectiveHeight - PAD_TOP - PAD_BOTTOM;
     const slotW = innerW / points.length;
     const barW = Math.min(14, Math.max(4, slotW * 0.28));
     const gap = Math.max(2, barW * 0.25);
@@ -53,7 +72,7 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
       const inc = Number.isFinite(p.income) ? Math.max(0, p.income) : 0;
       const exp = Number.isFinite(p.expenses) ? Math.max(0, p.expenses) : 0;
       const rawRate = Number.isFinite(p.savingsRatePct) ? p.savingsRatePct : 0;
-      const centerX = PAD_X + i * slotW + slotW / 2;
+      const centerX = padX + i * slotW + slotW / 2;
       const incomeH = (inc / maxAmount) * innerH;
       const expenseH = (exp / maxAmount) * innerH;
       const clampedRate = Math.max(-25, Math.min(100, rawRate));
@@ -90,7 +109,7 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
         rate: Number.isFinite(b.point.savingsRatePct) ? b.point.savingsRatePct : 0,
       })),
     };
-  }, [points, height]);
+  }, [points, chartWidth, effectiveHeight, padX]);
 
   const pointXs = useMemo(() => bars.map((b) => b.centerX), [bars]);
   const {
@@ -100,9 +119,9 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
     svgHandlers,
   } = useSvgChartScrub({
     pointXs,
-    viewBoxWidth: CHART_WIDTH,
-    viewBoxHeight: height,
-    resetKey: points.length,
+    viewBoxWidth: chartWidth,
+    viewBoxHeight: effectiveHeight,
+    resetKey: `${points.length}:${chartWidth}`,
   });
 
   const activePoint =
@@ -112,7 +131,8 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
         ? points[points.length - 1]
         : null;
 
-  const labelStep = bars.length <= 6 ? 1 : Math.ceil(bars.length / 6);
+  const maxLabels = isCompact ? (bars.length <= 6 ? 6 : 4) : 6;
+  const labelStep = bars.length <= maxLabels ? 1 : Math.ceil(bars.length / maxLabels);
 
   if (points.length === 0) {
     return (
@@ -123,7 +143,7 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
   }
 
   return (
-    <div className={['w-full select-none', className].filter(Boolean).join(' ')}>
+    <div ref={containerRef} className={['w-full select-none', className].filter(Boolean).join(' ')}>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
         <div className="flex items-center gap-3 text-ink-muted-light dark:text-ink-muted-dark">
           <span className="inline-flex items-center gap-1.5">
@@ -179,17 +199,17 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
 
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${CHART_WIDTH} ${height}`}
+        viewBox={`0 0 ${chartWidth} ${effectiveHeight}`}
         className="w-full h-auto overflow-visible touch-pan-y cursor-crosshair"
         role="img"
         aria-label="Previous periods cashflow trend and savings rate"
         {...svgHandlers}
       >
         <line
-          x1={PAD_X}
-          y1={height - PAD_BOTTOM}
-          x2={CHART_WIDTH - PAD_X}
-          y2={height - PAD_BOTTOM}
+          x1={padX}
+          y1={effectiveHeight - PAD_BOTTOM}
+          x2={chartWidth - padX}
+          y2={effectiveHeight - PAD_BOTTOM}
           stroke="currentColor"
           strokeOpacity={0.1}
           strokeWidth={1}
@@ -209,10 +229,10 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
               className="cursor-pointer"
             >
               <rect
-                x={b.centerX - (CHART_WIDTH - PAD_X * 2) / (bars.length * 2)}
+                x={b.centerX - (chartWidth - padX * 2) / (bars.length * 2)}
                 y={PAD_TOP}
-                width={(CHART_WIDTH - PAD_X * 2) / bars.length}
-                height={height - PAD_TOP - PAD_BOTTOM}
+                width={(chartWidth - padX * 2) / bars.length}
+                height={effectiveHeight - PAD_TOP - PAD_BOTTOM}
                 fill="currentColor"
                 fillOpacity={isHovered ? 0.04 : 0}
                 rx={4}
@@ -238,12 +258,10 @@ export const CashflowTrendChart: React.FC<CashflowTrendChartProps> = ({
               {showLabel ? (
                 <text
                   x={b.centerX}
-                  y={height - 6}
+                  y={effectiveHeight - 8}
                   textAnchor="middle"
-                  fontSize="10"
-                  fill="currentColor"
-                  opacity={0.55}
-                  className="tabular-nums"
+                  fontSize="11"
+                  className="fill-ink-muted-light dark:fill-ink-muted-dark tabular-nums"
                 >
                   {b.point.yearMonth.slice(2)}
                 </text>
