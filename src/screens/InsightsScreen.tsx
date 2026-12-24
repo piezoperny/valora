@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDownUp,
+  ArrowRight,
   Bookmark,
   Download,
   PieChart,
@@ -55,6 +56,10 @@ import {
 } from '../components/charts/MonthlyExpensesRecapChart';
 import { MoneyFlowSankeyChart } from '../components/charts/MoneyFlowSankeyChart';
 import { RecapDigestView } from '../components/insights/RecapDigestView';
+import type {
+  InsightsSubTab,
+  LedgerDrilldownTriggerInput,
+} from '../types/navigation';
 
 export interface InsightsScreenProps {
   transactions: readonly Transaction[];
@@ -70,13 +75,12 @@ export interface InsightsScreenProps {
   /** Backward-compatible alias for `holdingSnapshots` until M4 wires App.tsx */
   etfSnapshots?: readonly HoldingSnapshot[];
   privacyMask?: boolean;
+  activeView?: InsightsSubTab;
+  onActiveViewChange?: (view: InsightsSubTab) => void;
+  onDrillDownToLedger?: (input: LedgerDrilldownTriggerInput) => void;
 }
 
-type AnalyticsViewId =
-  | 'recap'
-  | 'trends'
-  | 'cashflow'
-  | 'pivot';
+type AnalyticsViewId = InsightsSubTab;
 
 interface SavedPivotView {
   id: string;
@@ -167,6 +171,9 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   holdingTrades = [],
   etfSnapshots = [],
   privacyMask = false,
+  activeView: controlledActiveView,
+  onActiveViewChange,
+  onDrillDownToLedger,
 }) => {
   const resolvedHoldingSnapshots = holdingSnapshots ?? etfSnapshots;
   const parsedSettings = useMemo(
@@ -175,7 +182,38 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   );
   const currency = parsedSettings.currencySymbol;
 
-  const [activeView, setActiveView] = useState<AnalyticsViewId>('recap');
+  const [internalActiveView, setInternalActiveView] =
+    useState<AnalyticsViewId>('recap');
+  const activeView = controlledActiveView ?? internalActiveView;
+  const setActiveView = (next: AnalyticsViewId) => {
+    setInternalActiveView(next);
+    onActiveViewChange?.(next);
+  };
+
+  const buildPivotColPeriod = (
+    col: string,
+  ): { yearMonth?: string; year?: string; dateFrom?: string; dateTo?: string } => {
+    if (/^\d{4}-\d{2}$/.test(col)) {
+      return { yearMonth: col };
+    }
+    if (/^\d{4}$/.test(col)) {
+      return { year: col };
+    }
+    const qMatch = /^(\d{4})-Q([1-4])$/.exec(col);
+    if (qMatch) {
+      const y = Number(qMatch[1]);
+      const q = Number(qMatch[2]);
+      const startMonth = String((q - 1) * 3 + 1).padStart(2, '0');
+      const endMonthNum = q * 3;
+      const endMonth = String(endMonthNum).padStart(2, '0');
+      const lastDay = new Date(y, endMonthNum, 0).getDate();
+      return {
+        dateFrom: `${y}-${startMonth}-01`,
+        dateTo: `${y}-${endMonth}-${String(lastDay).padStart(2, '0')}`,
+      };
+    }
+    return {};
+  };
 
   const activeTxs = useMemo(
     () => transactions.filter((t) => t.deleted_at_ms === null),
@@ -857,6 +895,19 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
               ledger={ledger}
               currency={currency}
               privacyMask={privacyMask}
+              onDrillDownCategory={
+                onDrillDownToLedger
+                  ? (category, { granularity, period }) =>
+                      onDrillDownToLedger({
+                        category,
+                        ...(granularity === 'month'
+                          ? { yearMonth: period }
+                          : { year: period }),
+                        sourceLabel: `Recap · ${category} (${period})`,
+                        returnInsightsTab: 'recap',
+                      })
+                  : undefined
+              }
             />
           )}
 
@@ -901,6 +952,29 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                       { value: 'ALL', label: 'All' },
                     ]}
                   />
+
+                  {onDrillDownToLedger && (
+                    <button
+                      type="button"
+                      data-testid="trends-drilldown-btn"
+                      onClick={() =>
+                        onDrillDownToLedger({
+                          category:
+                            trendsCategory === 'ALL' ? null : trendsCategory,
+                          year: 'ALL',
+                          sourceLabel:
+                            trendsCategory === 'ALL'
+                              ? 'Trends · All categories'
+                              : `Trends · ${trendsCategory}`,
+                          returnInsightsTab: 'trends',
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer"
+                    >
+                      <span>View transactions</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1248,6 +1322,23 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     categoryRecords={categories}
                     currency={currency}
                     privacyMask={privacyMask}
+                    onDrillDownCategory={
+                      onDrillDownToLedger
+                        ? (category) =>
+                            onDrillDownToLedger({
+                              category,
+                              ...(/^\d{4}-\d{2}$/.test(activeFlowYm)
+                                ? { yearMonth: activeFlowYm }
+                                : /^\d{4}$/.test(activeFlowYm)
+                                  ? { year: activeFlowYm }
+                                  : { year: 'ALL' }),
+                              sourceLabel: `Cash Flow · ${category} (${
+                                activeFlowYm === 'ALL' ? 'All Time' : activeFlowYm
+                              })`,
+                              returnInsightsTab: 'cashflow',
+                            })
+                        : undefined
+                    }
                   />
                 ) : (
                   <CategoryDonutChart
@@ -1255,6 +1346,23 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     totalExpenses={cashFlowBreakdown.expenses}
                     currency={currency}
                     privacyMask={privacyMask}
+                    onDrillDownCategory={
+                      onDrillDownToLedger
+                        ? (category) =>
+                            onDrillDownToLedger({
+                              category,
+                              ...(/^\d{4}-\d{2}$/.test(activeFlowYm)
+                                ? { yearMonth: activeFlowYm }
+                                : /^\d{4}$/.test(activeFlowYm)
+                                  ? { year: activeFlowYm }
+                                  : { year: 'ALL' }),
+                              sourceLabel: `Cash Flow · ${category} (${
+                                activeFlowYm === 'ALL' ? 'All Time' : activeFlowYm
+                              })`,
+                              returnInsightsTab: 'cashflow',
+                            })
+                        : undefined
+                    }
                   />
                 )}
               </Card>
@@ -1523,10 +1631,50 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                                 maxPivotCell > 0
                                   ? Math.min(0.28, (Math.abs(val) / maxPivotCell) * 0.28)
                                   : 0;
+                              const canDrill = Boolean(onDrillDownToLedger && val !== 0);
                               return (
                                 <td
                                   key={col}
-                                  className="py-2 px-2.5 text-right whitespace-nowrap tabular-nums"
+                                  data-testid={`pivot-cell-${row.primaryCategory}-${col}`}
+                                  role={canDrill ? 'button' : undefined}
+                                  tabIndex={canDrill ? 0 : undefined}
+                                  title={
+                                    canDrill
+                                      ? `View ${row.primaryCategory} transactions in ${col}`
+                                      : undefined
+                                  }
+                                  onClick={
+                                    canDrill
+                                      ? () =>
+                                          onDrillDownToLedger?.({
+                                            category: row.primaryCategory,
+                                            ...buildPivotColPeriod(col),
+                                            sourceLabel: `Pivot · ${row.primaryCategory} (${col})`,
+                                            returnInsightsTab: 'pivot',
+                                          })
+                                      : undefined
+                                  }
+                                  onKeyDown={
+                                    canDrill
+                                      ? (e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            onDrillDownToLedger?.({
+                                              category: row.primaryCategory,
+                                              ...buildPivotColPeriod(col),
+                                              sourceLabel: `Pivot · ${row.primaryCategory} (${col})`,
+                                              returnInsightsTab: 'pivot',
+                                            });
+                                          }
+                                        }
+                                      : undefined
+                                  }
+                                  className={[
+                                    'py-2 px-2.5 text-right whitespace-nowrap tabular-nums',
+                                    canDrill
+                                      ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-sage-mint/60 transition-shadow'
+                                      : '',
+                                  ].join(' ')}
                                   style={
                                     !privacyMask && val !== 0
                                       ? {
@@ -1560,7 +1708,34 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                                 </td>
                               );
                             })}
-                            <td className="py-2 pl-3 text-right font-semibold whitespace-nowrap">
+                            <td
+                              data-testid={`pivot-row-total-${row.primaryCategory}`}
+                              role={onDrillDownToLedger && row.total !== 0 ? 'button' : undefined}
+                              tabIndex={onDrillDownToLedger && row.total !== 0 ? 0 : undefined}
+                              title={
+                                onDrillDownToLedger && row.total !== 0
+                                  ? `View all ${row.primaryCategory} transactions`
+                                  : undefined
+                              }
+                              onClick={
+                                onDrillDownToLedger && row.total !== 0
+                                  ? () =>
+                                      onDrillDownToLedger({
+                                        category: row.primaryCategory,
+                                        dateFrom: pivotFrom || undefined,
+                                        dateTo: pivotTo || undefined,
+                                        sourceLabel: `Pivot · ${row.primaryCategory} (Total)`,
+                                        returnInsightsTab: 'pivot',
+                                      })
+                                  : undefined
+                              }
+                              className={[
+                                'py-2 pl-3 text-right font-semibold whitespace-nowrap',
+                                onDrillDownToLedger && row.total !== 0
+                                  ? 'cursor-pointer hover:text-sage-mint transition-colors'
+                                  : '',
+                              ].join(' ')}
+                            >
                               {privacyMask ? (
                                 <span className="tabular-nums">{maskText(currency)}</span>
                               ) : (
@@ -1579,19 +1754,50 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                           <td className="py-2.5 pr-3 sticky left-0 bg-surface-light dark:bg-surface-dark">
                             Total
                           </td>
-                          {pivotResult.columns.map((col) => (
-                            <td key={col} className="py-2.5 px-2.5 text-right whitespace-nowrap">
-                              {privacyMask ? (
-                                <span className="tabular-nums">{maskText(currency)}</span>
-                              ) : (
-                                <TabularAmount
-                                  amount={pivotResult.columnTotals[col] ?? 0}
-                                  currency={currency}
-                                  decimals={0}
-                                />
-                              )}
-                            </td>
-                          ))}
+                          {pivotResult.columns.map((col) => {
+                            const colTotal = pivotResult.columnTotals[col] ?? 0;
+                            const canDrillCol = Boolean(onDrillDownToLedger && colTotal !== 0);
+                            return (
+                              <td
+                                key={col}
+                                data-testid={`pivot-col-total-${col}`}
+                                role={canDrillCol ? 'button' : undefined}
+                                tabIndex={canDrillCol ? 0 : undefined}
+                                title={
+                                  canDrillCol
+                                    ? `View all transactions in ${col}`
+                                    : undefined
+                                }
+                                onClick={
+                                  canDrillCol
+                                    ? () =>
+                                        onDrillDownToLedger?.({
+                                          category: null,
+                                          ...buildPivotColPeriod(col),
+                                          sourceLabel: `Pivot · All categories (${col})`,
+                                          returnInsightsTab: 'pivot',
+                                        })
+                                    : undefined
+                                }
+                                className={[
+                                  'py-2.5 px-2.5 text-right whitespace-nowrap',
+                                  canDrillCol
+                                    ? 'cursor-pointer hover:text-sage-mint transition-colors'
+                                    : '',
+                                ].join(' ')}
+                              >
+                                {privacyMask ? (
+                                  <span className="tabular-nums">{maskText(currency)}</span>
+                                ) : (
+                                  <TabularAmount
+                                    amount={colTotal}
+                                    currency={currency}
+                                    decimals={0}
+                                  />
+                                )}
+                              </td>
+                            );
+                          })}
                           <td className="py-2.5 pl-3 text-right whitespace-nowrap">
                             {privacyMask ? (
                               <span className="tabular-nums">{maskText(currency)}</span>

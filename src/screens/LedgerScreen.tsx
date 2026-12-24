@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bookmark,
   Check,
   ChevronDown,
@@ -26,6 +27,7 @@ import {
   upsertQuickAddTemplate,
 } from '../domain/quickAddMemory';
 import type { Category, Transaction } from '../types/models';
+import type { LedgerDrilldownRequest } from '../types/navigation';
 import {
   BottomSheetOrModal,
   Card,
@@ -71,6 +73,9 @@ export interface LedgerScreenProps {
   settings?: Record<string, string>;
   onSaveSetting?: (key: string, value: string) => Promise<void> | void;
   onNotify?: (message: string) => void;
+  drilldown?: LedgerDrilldownRequest | null;
+  onReturnFromDrilldown?: () => void;
+  onDismissDrilldown?: () => void;
 }
 
 type ViewMode = 'list' | 'table';
@@ -169,6 +174,9 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   settings,
   onSaveSetting,
   onNotify,
+  drilldown = null,
+  onReturnFromDrilldown,
+  onDismissDrilldown,
 }) => {
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [search, setSearch] = useState('');
@@ -179,6 +187,38 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const [dateTo, setDateTo] = useState<string>('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [visibleCount, setVisibleCount] = useState<number>(LEDGER_PAGE_STEP);
+
+  const appliedDrilldownNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!drilldown || appliedDrilldownNonceRef.current === drilldown.nonce) {
+      return;
+    }
+    appliedDrilldownNonceRef.current = drilldown.nonce;
+    setSearch('');
+    setTypeFilter('all');
+    if (drilldown.yearMonth) {
+      setSelectedYear(drilldown.yearMonth.slice(0, 4));
+      setSelectedMonth(drilldown.yearMonth);
+      setDateFrom('');
+      setDateTo('');
+    } else if (drilldown.dateFrom || drilldown.dateTo) {
+      setSelectedYear('ALL');
+      setSelectedMonth('ALL');
+      setDateFrom(drilldown.dateFrom ?? '');
+      setDateTo(drilldown.dateTo ?? '');
+    } else if (drilldown.year && drilldown.year !== 'ALL') {
+      setSelectedYear(drilldown.year);
+      setSelectedMonth('ALL');
+      setDateFrom('');
+      setDateTo('');
+    } else {
+      setSelectedYear('ALL');
+      setSelectedMonth('ALL');
+      setDateFrom('');
+      setDateTo('');
+    }
+    setSelectedCategories(drilldown.category ? [drilldown.category] : []);
+  }, [drilldown]);
 
   // Dropdowns & Drawers
   const [catDropdownOpen, setCatDropdownOpen] = useState(false);
@@ -754,6 +794,41 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
 
   return (
     <div className="space-y-4 pb-16" data-testid="ledger-screen">
+      {drilldown && (
+        <div
+          data-testid="ledger-drilldown-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2 bg-sage-mint/[0.09] dark:bg-sage-mint/[0.12] border border-sage-mint/25 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {onReturnFromDrilldown && (
+              <button
+                type="button"
+                data-testid="ledger-drilldown-back"
+                onClick={onReturnFromDrilldown}
+                className="inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold bg-sage-mint text-white hover:opacity-95 active:scale-95 transition-all cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Insights</span>
+              </button>
+            )}
+            <span className="text-ink-light dark:text-ink-dark font-medium truncate">
+              {drilldown.sourceLabel}
+            </span>
+          </div>
+          {onDismissDrilldown && (
+            <button
+              type="button"
+              data-testid="ledger-drilldown-dismiss"
+              aria-label="Dismiss return banner"
+              onClick={onDismissDrilldown}
+              className="p-1 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Header (flat on canvas) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

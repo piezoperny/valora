@@ -60,8 +60,8 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 | **Phase 5** | Interactive Money Flow Sankey Diagram | `DONE` | 3-column Income -> Expenses + Savings -> Categories SVG flow | `src/components/charts/MoneyFlowSankeyChart.tsx` |
 | **Phase 6** | Daily Logging, Undo & Ledger Ergonomics | `DONE` | Actionable Undo toasts, faster Quick-Add, calmer mobile rows, inline category edit | `ToastHost.tsx`, `LedgerScreen.tsx`, `LedgerRowActions.tsx` |
 | **Phase 7** | Vault Overhaul, Sync Clarity & Data Health | `DONE` | Tabbed Vault IA, clearer Sync status & conflict UX, Data-Health & Cleanup tools | Split `VaultScreen.tsx` into `< 450`-line tab modules + `src/domain/dataHealth.ts` |
-| **Phase 8** | Interactive Cross-App Drill-Downs | `NEXT` | 1-click drill-down from Insights (Pivot, Recap, Sankey, Trends) to filtered Ledger + Back pill | `App.tsx` filter handoff, `LedgerScreen.tsx`, `InsightsScreen.tsx` |
-| **Phase 9** | Cross-App Craft, Privacy Audit & Ergonomics | `PLANNED` | Focus traps & stacked-`Escape` fix, privacy leak sweep, unified scrubbing, shortcuts & skeletons | `BottomSheetOrModal.tsx`, `App.tsx`, `PortfolioScreen.tsx`, `SnapshotsMatrixScreen.tsx` |
+| **Phase 8** | Interactive Cross-App Drill-Downs | `DONE` | 1-click drill-down from Insights (Pivot, Recap, Sankey, Trends) to filtered Ledger + Back pill | `App.tsx` filter handoff, `LedgerScreen.tsx`, `InsightsScreen.tsx` |
+| **Phase 9** | Cross-App Craft, Privacy Audit & Ergonomics | `NEXT` | Focus traps & stacked-`Escape` fix, privacy leak sweep, unified scrubbing, shortcuts & skeletons | `BottomSheetOrModal.tsx`, `App.tsx`, `PortfolioScreen.tsx`, `SnapshotsMatrixScreen.tsx` |
 
 *(Ongoing whenever touched: modularize remaining monoliths into focused `< 500`-line sub-modules.)*
 
@@ -219,19 +219,19 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ---
 
 ### Phase 8 — Interactive Cross-App Drill-Downs
-**Status:** `NEXT`
+**Status:** `DONE`
 
 **Why:** Insights charts and tables surface anomalies and category totals, but investigating the underlying transactions currently requires manually switching to Ledger and re-entering category + date filters.
 
 #### Tasks
-- [ ] **Filter Handoff & Return Pill (`App.tsx`, `LedgerScreen.tsx`)**:
-  - Add a lightweight `ledgerDrilldown` handoff (`category`, `yearMonth` or `year`, `sourceLabel`) that opens `Ledger` pre-filtered and displays a calm 1-tap **"Back to Insights"** return pill.
-- [ ] **Connected Insights Surfaces**:
-  - **Pivot Matrix** (`InsightsScreen.tsx`): Click any `Category × Month` cell to inspect its transactions.
-  - **Recap Digest** (`RecapDigestView.tsx`): Click any anomaly card or Top 3 expense category.
-  - **Money Flow Sankey & Trends** (`MoneyFlowSankeyChart.tsx`, `InsightsScreen.tsx`): Click any expense category node, donut slice, or bar.
-- [ ] **Tests**:
-  - Component tests verifying drill-down navigation, exact Ledger filter prefill, and 1-tap return to the originating Insights view.
+- [x] **Filter Handoff & Return Pill (`src/types/navigation.ts`, `App.tsx`, `LedgerScreen.tsx`)**:
+  - Added `LedgerDrilldownRequest` handoff (`category`, `yearMonth`/`year`/custom range, `sourceLabel`, `returnInsightsTab`) that opens `Ledger` pre-filtered (`typeFilter = 'all'` so expenses and linked refunds appear together) and displays a calm 1-tap **"Back to Insights"** return pill restoring the originating Insights sub-tab.
+- [x] **Connected Insights Surfaces**:
+  - **Pivot Matrix** (`InsightsScreen.tsx`): Click any non-zero `Category × Period` cell, Category Row Total, or Period Column Total.
+  - **Recap Digest** (`RecapDigestView.tsx`): Click any anomaly card or Top 3 expense category row.
+  - **Money Flow Sankey & Trends** (`MoneyFlowSankeyChart.tsx`, `CategoryDonutChart.tsx`, `InsightsScreen.tsx`): Pinned selection readout with **`View transactions →`** pill on Sankey/Donut + **`View transactions →`** action in Trends.
+- [x] **Tests**:
+  - Component tests in `tests/dashboard/drilldownPhase8.test.tsx` verifying drill-down navigation, exact Ledger filter prefill (including linked refunds), and 1-tap return.
 
 #### Acceptance Criteria
 - Clicking a category/period in Pivot, Recap, Sankey, or Trends opens the exact matching transactions in Ledger and returns cleanly in 1 tap.
@@ -239,7 +239,7 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ---
 
 ### Phase 9 — Cross-App Craft, Privacy Audit & Ergonomics
-**Status:** `PLANNED`
+**Status:** `NEXT`
 
 **Why:** Closing the remaining subtle privacy leaks, modal focus/stacking bugs, chart scrubbing inconsistencies, and desktop keyboard gaps elevates the entire app to a cohesive, rock-solid finish.
 
@@ -287,3 +287,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 - **Home Net Worth Breakdown Sheet & Insights Consolidation** — Extracted `src/components/dashboard/NetWorthBreakdownSheet.tsx` combining **Asset Class** (`StackedNetWorthChart` + 4 KPIs) and **Saved vs. Grown** (`NetWorthDriversChart` + 4 KPIs, `12M / 24M / All`, `Monthly / Quarterly / Yearly`, conditional portfolio filter when 2+ groups exist), triggered from `BalanceTrendWidget` via a subtle `Layers` icon pill or tapping the hero net worth amount; removed redundant `Drivers` and `Net Worth` tabs from `InsightsScreen.tsx` (shrinking it by ~368 lines) so the remaining 4 tabs (**Recap | Trends | Cash Flow | Pivot**) fit on one mobile row with zero scrolling.
 - **Phase 6 — Daily Logging, Undo & Ledger Ergonomics** — Added global safe-area-aware `ToastHost.tsx` with 1-tap `Undo` for single/bulk Trash, bulk/inline category edits, and bulk exclude toggles plus save/import/pin confirmations; added Quick-Add **Save & another** multi-receipt logging; collapsed mobile Ledger row actions into a `•••` overflow menu; added `LedgerActiveFilterBar.tsx`, empty-state **Reset filters**, sticky day/`<thead>` headers, inline quick-category popover (`LedgerInlineCategoryPopover.tsx`), and extracted `LedgerTrashModal.tsx` (`LedgerScreen.tsx`: `1,948 -> 1,906` lines) with 6 new UI tests in `tests/dashboard/ledgerPhase6.test.tsx`.
 - **Phase 7 — Vault Overhaul, Sync Clarity & Data Health** — Reorganized `VaultScreen.tsx` (`2,540 -> 2,015` lines) into 4 segmented tabs (**Sync & Backups | Data & Health | Preferences | Entities**) with a compact `VaultSyncStatusStrip.tsx`, extracted `VaultPreferencesTab.tsx`, `VaultEntitiesTab.tsx` (strict `privacyMask` + 1-click *Reveal to edit* on manual ETF prices), `VaultDataHealthCard.tsx`, and `SyncConflictModal.tsx` (human-readable titles, `privacyMask`, and `All This Device` / `All Google Drive` quick selectors); replaced the misleading `CheckCircle2` Pending icon in `AppSidebar.tsx` with `CloudUpload`; added pure `src/domain/dataHealth.ts` diagnostics (6 checks + inline Edit/Trash + Snapshots jump) and Guided Cleanup tools (**Purge Old Trash `> 30d`** and same-type **Merge Categories** with automatic local safety backups) with 6 new tests across `tests/domain/dataHealth.test.ts` and `tests/dashboard/vaultPhase7.test.tsx`.
+- **Phase 8 — Interactive Cross-App Drill-Downs** — Added shared `LedgerDrilldownRequest` handoff (`src/types/navigation.ts`, `App.tsx`, `LedgerScreen.tsx`) with pre-filtered Ledger views (`typeFilter = 'all'` so expenses & linked refunds appear together) and a calm 1-tap **Back to Insights** return banner restoring the originating Insights sub-tab; connected 1-tap drill-downs on Pivot Matrix (`Category × Period` cells, Category Row Totals, and Period Column Totals) and Recap Digest (anomaly cards & Top 3 expense categories), plus pinned selection **`View transactions →`** pills on `MoneyFlowSankeyChart.tsx`, `CategoryDonutChart.tsx`, and Trends, verified by `tests/dashboard/drilldownPhase8.test.tsx`.

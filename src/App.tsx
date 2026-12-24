@@ -20,6 +20,11 @@ import type {
   RowConflict,
   Transaction,
 } from './types/models';
+import type {
+  InsightsSubTab,
+  LedgerDrilldownRequest,
+  LedgerDrilldownTriggerInput,
+} from './types/navigation';
 import {
   BottomSheetOrModal,
   Card,
@@ -134,6 +139,24 @@ function createUuid(): string {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [insightsSubTab, setInsightsSubTab] = useState<InsightsSubTab>('recap');
+  const [ledgerDrilldown, setLedgerDrilldown] =
+    useState<LedgerDrilldownRequest | null>(null);
+  const drilldownNonceRef = useRef(0);
+
+  const handleDrillDownToLedger = useCallback(
+    (input: LedgerDrilldownTriggerInput) => {
+      drilldownNonceRef.current += 1;
+      setInsightsSubTab(input.returnInsightsTab);
+      setLedgerDrilldown({
+        ...input,
+        nonce: drilldownNonceRef.current,
+      });
+      setActiveTab('ledger');
+    },
+    [],
+  );
+
   const [pendingCheckInYm, setPendingCheckInYm] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(readStoredTheme);
   const [privacyMask, setPrivacyMask] = useState<boolean>(readStoredPrivacyMask);
@@ -1839,6 +1862,15 @@ export function App() {
                   onRestoreTransaction={handleRestoreTransaction}
                   onHardDeleteTransaction={handleHardDeleteTransaction}
                   onNotify={(message) => showToast({ message, tone: 'success' })}
+                  drilldown={ledgerDrilldown}
+                  onReturnFromDrilldown={() => {
+                    if (ledgerDrilldown) {
+                      setInsightsSubTab(ledgerDrilldown.returnInsightsTab);
+                    }
+                    setLedgerDrilldown(null);
+                    setActiveTab('insights');
+                  }}
+                  onDismissDrilldown={() => setLedgerDrilldown(null)}
                 />
               )}
 
@@ -1902,6 +1934,9 @@ export function App() {
                   holdingSnapshots={holdingSnapshots}
                   holdingTrades={holdingTrades}
                   privacyMask={privacyMask}
+                  activeView={insightsSubTab}
+                  onActiveViewChange={setInsightsSubTab}
+                  onDrillDownToLedger={handleDrillDownToLedger}
                 />
               )}
 

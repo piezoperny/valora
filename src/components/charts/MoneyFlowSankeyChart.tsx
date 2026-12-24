@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import type { PrimaryCategoryBreakdown } from '../../domain/analytics';
 import {
   buildMoneyFlowSankey,
@@ -20,6 +21,7 @@ export interface MoneyFlowSankeyChartProps {
   categoryRecords?: readonly Category[];
   currency?: string;
   privacyMask?: boolean;
+  onDrillDownCategory?: (category: string) => void;
 }
 
 function formatCompactMoney(
@@ -53,12 +55,14 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
   categoryRecords = [],
   currency = '€',
   privacyMask = false,
+  onDrillDownCategory,
 }) => {
   const uid = useId().replace(/:/g, '');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(0);
   const [expandOther, setExpandOther] = useState(false);
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
+  const [pinnedNodeId, setPinnedNodeId] = useState<string | null>(null);
   const [activeLinkId, setActiveLinkId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -124,13 +128,16 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
     return map;
   }, [layout.nodes]);
 
+  const effectiveNodeId = activeNodeId ?? pinnedNodeId;
+
   const activeSelection = useMemo(() => {
-    if (activeNodeId) {
-      const node = nodeById.get(activeNodeId);
+    if (effectiveNodeId) {
+      const node = nodeById.get(effectiveNodeId);
       if (node) {
         return {
           label: node.label,
           kind: node.kind,
+          categoryName: node.kind === 'category' ? node.label : null,
           amount: node.amount,
           color: node.color,
           shareOfTotalPct: node.shareOfTotalPct,
@@ -147,6 +154,7 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
           return {
             label: `${src.label} → ${tgt.label}`,
             kind: tgt.kind,
+            categoryName: tgt.kind === 'category' ? tgt.label : null,
             amount: link.amount,
             color: link.color,
             shareOfTotalPct:
@@ -161,22 +169,22 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
       }
     }
     return null;
-  }, [activeNodeId, activeLinkId, nodeById, layout.links, data.totalFlow, data.expenses]);
+  }, [effectiveNodeId, activeLinkId, nodeById, layout.links, data.totalFlow, data.expenses]);
 
   const isHighlightedLink = (linkId: string, sourceId: string, targetId: string) => {
-    if (!activeNodeId && !activeLinkId) return true;
+    if (!effectiveNodeId && !activeLinkId) return true;
     if (activeLinkId) return linkId === activeLinkId;
-    return sourceId === activeNodeId || targetId === activeNodeId;
+    return sourceId === effectiveNodeId || targetId === effectiveNodeId;
   };
 
   const isHighlightedNode = (nodeId: string) => {
-    if (!activeNodeId && !activeLinkId) return true;
-    if (activeNodeId) {
-      if (nodeId === activeNodeId) return true;
+    if (!effectiveNodeId && !activeLinkId) return true;
+    if (effectiveNodeId) {
+      if (nodeId === effectiveNodeId) return true;
       return layout.links.some(
         (l) =>
-          (l.sourceId === activeNodeId && l.targetId === nodeId) ||
-          (l.targetId === activeNodeId && l.sourceId === nodeId),
+          (l.sourceId === effectiveNodeId && l.targetId === nodeId) ||
+          (l.targetId === effectiveNodeId && l.sourceId === nodeId),
       );
     }
     if (activeLinkId) {
@@ -240,6 +248,19 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
                         })`
                       : `(${activeSelection.shareOfTotalPct.toFixed(1)}% of flow)`}
               </span>
+              {onDrillDownCategory && activeSelection.categoryName && (
+                <button
+                  type="button"
+                  data-testid="sankey-drilldown-btn"
+                  onClick={() =>
+                    onDrillDownCategory(activeSelection.categoryName!)
+                  }
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer"
+                >
+                  <span>View transactions</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
+              )}
             </>
           ) : (
             <span className="text-ink-muted-light dark:text-ink-muted-dark">
@@ -433,10 +454,12 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
                       if (node.isOtherGroup) {
                         setExpandOther(true);
                         setActiveNodeId(null);
+                        setPinnedNodeId(null);
                         setActiveLinkId(null);
                         return;
                       }
-                      setActiveNodeId((curr) => (curr === node.id ? null : node.id));
+                      setPinnedNodeId((curr) => (curr === node.id ? null : node.id));
+                      setActiveNodeId(null);
                       setActiveLinkId(null);
                     }}
                   >

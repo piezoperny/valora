@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import type { PrimaryCategoryBreakdown } from '../../domain/analytics';
 import { TabularAmount } from '../ui/TabularAmount';
 
@@ -7,6 +8,7 @@ export interface CategoryDonutChartProps {
   totalExpenses: number;
   selectedCategory?: string | null;
   onSelectCategory?: (category: string | null) => void;
+  onDrillDownCategory?: (category: string) => void;
   currency?: string;
   privacyMask?: boolean;
   size?: number;
@@ -33,6 +35,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
   totalExpenses,
   selectedCategory: controlledSelected,
   onSelectCategory,
+  onDrillDownCategory,
   currency = '€',
   privacyMask = false,
   size = 210,
@@ -155,6 +158,18 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
           ) : null}
         </div>
       </div>
+
+      {activeItem && onDrillDownCategory && (
+        <button
+          type="button"
+          data-testid="donut-drilldown-btn"
+          onClick={() => onDrillDownCategory(activeItem.primaryCategory)}
+          className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer"
+        >
+          <span>View {activeItem.primaryCategory} transactions</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      )}
 
       {/* Interactive Legend Pills */}
       {segments.length > 0 ? (

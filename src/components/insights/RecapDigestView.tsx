@@ -38,6 +38,10 @@ export interface RecapDigestViewProps {
   ledger: NormalizedLedger;
   currency: string;
   privacyMask?: boolean;
+  onDrillDownCategory?: (
+    category: string,
+    period: { granularity: RecapGranularity; period: string },
+  ) => void;
 }
 
 function formatPct(value: number, withSign = false): string {
@@ -63,6 +67,7 @@ export const RecapDigestView: React.FC<RecapDigestViewProps> = ({
   ledger,
   currency,
   privacyMask = false,
+  onDrillDownCategory,
 }) => {
   const currentYm = useMemo(() => getCurrentYearMonth(), []);
   const available = useMemo(
@@ -327,11 +332,41 @@ export const RecapDigestView: React.FC<RecapDigestViewProps> = ({
             <div className="space-y-2.5">
               {digest.anomalies.map((item) => {
                 const isSpike = item.direction === 'spike';
+                const interactive = Boolean(onDrillDownCategory);
                 return (
                   <div
                     key={item.primaryCategory}
                     data-testid={`recap-anomaly-${item.primaryCategory}`}
-                    className="flex items-center justify-between gap-2 text-xs"
+                    role={interactive ? 'button' : undefined}
+                    tabIndex={interactive ? 0 : undefined}
+                    onClick={
+                      interactive
+                        ? () =>
+                            onDrillDownCategory?.(item.primaryCategory, {
+                              granularity,
+                              period: activePeriod,
+                            })
+                        : undefined
+                    }
+                    onKeyDown={
+                      interactive
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onDrillDownCategory?.(item.primaryCategory, {
+                                granularity,
+                                period: activePeriod,
+                              });
+                            }
+                          }
+                        : undefined
+                    }
+                    className={[
+                      'flex items-center justify-between gap-2 text-xs',
+                      interactive
+                        ? 'rounded-xl -mx-2 px-2 py-1.5 hover:bg-surface-muted-light/70 dark:hover:bg-surface-muted-dark/70 transition-colors cursor-pointer'
+                        : '',
+                    ].join(' ')}
                   >
                     <div className="min-w-0 flex items-center gap-2">
                       <span
@@ -378,6 +413,9 @@ export const RecapDigestView: React.FC<RecapDigestViewProps> = ({
                             {formatPct(item.deltaPct, true)}
                           </span>
                         </PillBadge>
+                      )}
+                      {interactive && (
+                        <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark" />
                       )}
                     </div>
                   </div>
@@ -457,8 +495,42 @@ export const RecapDigestView: React.FC<RecapDigestViewProps> = ({
                 const meta = categoryMetaMap.get(cat.primaryCategory);
                 const color = getCategoryColor(cat.primaryCategory, meta?.colorHex);
                 const Icon = getCategoryIcon(cat.primaryCategory, meta?.iconKey);
+                const interactive = Boolean(onDrillDownCategory);
                 return (
-                  <div key={cat.primaryCategory} className="space-y-1">
+                  <div
+                    key={cat.primaryCategory}
+                    data-testid={`recap-top-cat-${cat.primaryCategory}`}
+                    role={interactive ? 'button' : undefined}
+                    tabIndex={interactive ? 0 : undefined}
+                    onClick={
+                      interactive
+                        ? () =>
+                            onDrillDownCategory?.(cat.primaryCategory, {
+                              granularity,
+                              period: activePeriod,
+                            })
+                        : undefined
+                    }
+                    onKeyDown={
+                      interactive
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onDrillDownCategory?.(cat.primaryCategory, {
+                                granularity,
+                                period: activePeriod,
+                              });
+                            }
+                          }
+                        : undefined
+                    }
+                    className={[
+                      'space-y-1',
+                      interactive
+                        ? 'rounded-xl -mx-2 px-2 py-1.5 hover:bg-surface-muted-light/70 dark:hover:bg-surface-muted-dark/70 transition-colors cursor-pointer'
+                        : '',
+                    ].join(' ')}
+                  >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
@@ -474,13 +546,18 @@ export const RecapDigestView: React.FC<RecapDigestViewProps> = ({
                           {privacyMask ? '••%' : `${cat.sharePct.toFixed(0)}%`}
                         </span>
                       </div>
-                      <TabularAmount
-                        amount={cat.amount}
-                        currency={currency}
-                        decimals={0}
-                        privacyMask={privacyMask}
-                        className="font-semibold shrink-0"
-                      />
+                      <div className="flex items-center gap-1 shrink-0">
+                        <TabularAmount
+                          amount={cat.amount}
+                          currency={currency}
+                          decimals={0}
+                          privacyMask={privacyMask}
+                          className="font-semibold shrink-0"
+                        />
+                        {interactive && (
+                          <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark" />
+                        )}
+                      </div>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden">
                       <div
