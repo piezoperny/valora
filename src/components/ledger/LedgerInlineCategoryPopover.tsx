@@ -147,7 +147,7 @@ export const LedgerInlineCategoryPopover: React.FC<
           role="listbox"
           data-testid={`ledger-inline-cat-popover-${tx.id}`}
           onClick={(e) => e.stopPropagation()}
-          className="absolute left-0 top-full mt-1.5 w-60 rounded-2xl bg-surface-light dark:bg-surface-elevated-dark border border-black/[0.08] dark:border-white/[0.1] shadow-xl p-2 z-40 space-y-1.5 text-xs"
+          className="absolute left-0 top-full mt-1.5 w-60 rounded-2xl bg-surface-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.1] shadow-xl p-2 z-40 space-y-1.5 text-xs"
         >
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -158,7 +158,7 @@ export const LedgerInlineCategoryPopover: React.FC<
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Find category…"
               aria-label="Filter categories"
-              className="w-full rounded-xl pl-8 pr-2.5 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.06] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
+              className="w-full rounded-xl pl-8 pr-2.5 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-dark text-ink-light dark:text-ink-dark border border-black/[0.06] dark:border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
             />
           </div>
 
@@ -185,8 +185,8 @@ export const LedgerInlineCategoryPopover: React.FC<
                     className={[
                       'w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl text-left transition-colors cursor-pointer disabled:opacity-50',
                       isCurrent
-                        ? 'bg-sage-mint/12 text-ink-light dark:text-ink-dark font-semibold'
-                        : 'hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark text-ink-light dark:text-ink-dark',
+                        ? 'bg-sage-mint/15 text-ink-light dark:text-ink-dark font-semibold'
+                        : 'hover:bg-surface-muted-light dark:hover:bg-white/[0.08] text-ink-light dark:text-ink-dark',
                     ].join(' ')}
                   >
                     <span className="flex items-center gap-2 min-w-0">

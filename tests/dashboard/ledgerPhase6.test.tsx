@@ -216,7 +216,8 @@ describe('Phase 6 — ToastHost, QuickAdd Save & Another, and Ledger Ergonomics'
     expect(screen.getByText('Mercadona')).toBeTruthy();
   });
 
-  it('LedgerScreen mobile overflow menu triggers Duplicate, Pin (with onNotify), and Delete', () => {
+  it('LedgerScreen mobile actions expose 1-tap Duplicate & Edit inline and Pin/Delete in overflow menu', () => {
+    const onEdit = vi.fn();
     const onDuplicate = vi.fn();
     const onDelete = vi.fn();
     const onSaveSetting = vi.fn();
@@ -227,13 +228,19 @@ describe('Phase 6 — ToastHost, QuickAdd Save & Another, and Ledger Ergonomics'
         transactions={TRANSACTIONS}
         categories={CATEGORIES}
         onAddTransaction={vi.fn()}
-        onEditTransaction={vi.fn()}
+        onEditTransaction={onEdit}
         onDuplicateTransaction={onDuplicate}
         onDeleteTransaction={onDelete}
         onSaveSetting={onSaveSetting}
         onNotify={onNotify}
       />,
     );
+
+    fireEvent.click(screen.getByTestId('ledger-row-duplicate-mobile-tx-1'));
+    expect(onDuplicate).toHaveBeenCalledWith(TRANSACTIONS[0]);
+
+    fireEvent.click(screen.getByTestId('ledger-row-edit-mobile-tx-1'));
+    expect(onEdit).toHaveBeenCalledWith(TRANSACTIONS[0]);
 
     fireEvent.click(screen.getByTestId('ledger-row-more-tx-1'));
     const menu = screen.getByTestId('ledger-row-menu-tx-1');
@@ -242,10 +249,6 @@ describe('Phase 6 — ToastHost, QuickAdd Save & Another, and Ledger Ergonomics'
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin as template' }));
     expect(onSaveSetting).toHaveBeenCalledTimes(1);
     expect(onNotify).toHaveBeenCalledWith('Pinned as template');
-
-    fireEvent.click(screen.getByTestId('ledger-row-more-tx-1'));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicate' }));
-    expect(onDuplicate).toHaveBeenCalledWith(TRANSACTIONS[0]);
 
     fireEvent.click(screen.getByTestId('ledger-row-more-tx-1'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));

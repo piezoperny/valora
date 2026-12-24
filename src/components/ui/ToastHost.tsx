@@ -71,7 +71,7 @@ export const ToastHost: React.FC<ToastHostProps> = ({ toast, onDismiss }) => {
       onBlur={() => setPaused(false)}
       className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 left-1/2 -translate-x-1/2 z-[60] w-max max-w-[calc(100vw-2rem)] sm:max-w-md pointer-events-auto"
     >
-      <div className="flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 bg-ink-light text-surface-light dark:bg-surface-elevated-dark dark:text-ink-dark border border-black/15 dark:border-white/10 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.35)]">
+      <div className="flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 bg-ink-light text-surface-light dark:bg-surface-muted-dark dark:text-ink-dark border border-black/15 dark:border-white/10 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.35)]">
         {iconNode}
         <span
           data-testid="toast-message"
