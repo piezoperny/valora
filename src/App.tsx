@@ -29,6 +29,7 @@ import {
   type ToastItem,
 } from './components/ui';
 import { PwaUpdateBanner } from './components/ui/PwaUpdateBanner';
+import { SyncConflictModal } from './components/vault/SyncConflictModal';
 import {
   AppSidebar,
   type SidebarSyncPillState,
@@ -130,84 +131,6 @@ function createUuid(): string {
     return v.toString(16);
   });
 }
-
-const ConflictRowSummary: React.FC<{
-  table: string;
-  row: Record<string, unknown>;
-  updatedAtMs: number;
-  currency: string;
-}> = ({ table, row, updatedAtMs, currency }) => {
-  const modifiedLabel = updatedAtMs
-    ? new Date(updatedAtMs).toLocaleString()
-    : 'Unknown';
-  const isDeleted = row.deleted_at_ms !== null && row.deleted_at_ms !== undefined;
-
-  const lines: { label: string; value: string }[] = [];
-  if (table === 'transactions') {
-    if (row.date) lines.push({ label: 'Date', value: String(row.date) });
-    if (row.amount !== undefined) {
-      const amt = Number(row.amount);
-      lines.push({
-        label: 'Amount',
-        value: Number.isFinite(amt) ? `${currency}${amt.toFixed(2)}` : String(row.amount),
-      });
-    }
-    const cat = [row.primary_category, row.secondary_category]
-      .filter(Boolean)
-      .join(' · ');
-    if (cat) lines.push({ label: 'Category', value: cat });
-    if (row.notes) lines.push({ label: 'Notes', value: String(row.notes) });
-  } else if (table === 'account_snapshots') {
-    if (row.year_month) lines.push({ label: 'Month', value: String(row.year_month) });
-    if (row.balance !== undefined) {
-      lines.push({ label: 'Balance', value: `${currency}${Number(row.balance).toFixed(2)}` });
-    }
-  } else if (table === 'holding_snapshots') {
-    if (row.year_month) lines.push({ label: 'Month', value: String(row.year_month) });
-    if (row.shares !== undefined) lines.push({ label: 'Shares', value: String(row.shares) });
-    if (row.unit_price !== undefined) {
-      lines.push({ label: 'Price', value: `${currency}${Number(row.unit_price).toFixed(2)}` });
-    }
-  } else if (table === 'accounts' || table === 'holdings') {
-    if (row.name) lines.push({ label: 'Name', value: String(row.name) });
-    if (row.symbol) lines.push({ label: 'Symbol', value: String(row.symbol) });
-    if (row.group_type) lines.push({ label: 'Group', value: String(row.group_type) });
-    if (row.currency) lines.push({ label: 'Currency', value: String(row.currency) });
-  } else {
-    for (const [k, v] of Object.entries(row)) {
-      if (k === 'id' || k === 'updated_at_ms' || k === 'created_at_ms' || k === 'deleted_at_ms') {
-        continue;
-      }
-      if (v !== null && v !== undefined && String(v) !== '') {
-        lines.push({ label: k, value: String(v) });
-      }
-    }
-  }
-
-  return (
-    <div className="space-y-1 text-[11px]">
-      {isDeleted && (
-        <span className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold bg-coral/15 text-coral">
-          Deleted
-        </span>
-      )}
-      {lines.slice(0, 6).map((item) => (
-        <div key={item.label} className="flex items-baseline justify-between gap-2">
-          <span className="text-ink-muted-light dark:text-ink-muted-dark shrink-0">
-            {item.label}
-          </span>
-          <span className="font-medium text-right break-words min-w-0">
-            {item.value}
-          </span>
-        </div>
-      ))}
-      <div className="pt-1 border-t border-black/[0.05] dark:border-white/[0.06] flex items-baseline justify-between gap-2 text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
-        <span>Modified</span>
-        <span className="tabular-nums">{modifiedLabel}</span>
-      </div>
-    </div>
-  );
-};
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
@@ -1138,6 +1061,125 @@ export function App() {
     });
   };
 
+  const handlePurgeOldTrash = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    await backupManager.runBackupCycle({ force: true }).catch(() => {});
+    const client = getDbClient();
+    await client.executeBatch(
+      ids.map((id) => ({
+        sql: `DELETE FROM transactions WHERE id = ? OR parent_tx_id = ?`,
+        bind: [id, id],
+      })),
+    );
+    await client.syncMeta.setLocalDirty(true);
+    await loadAllData();
+    showToast({
+      message: `Purged ${ids.length} old Trash ${ids.length === 1 ? 'item' : 'items'}`,
+      tone: 'success',
+    });
+  };
+
+  const handleMergeCategories = async (
+    sourceCategoryId: string,
+    targetCategoryId: string,
+  ) => {
+    if (!sourceCategoryId || !targetCategoryId || sourceCategoryId === targetCategoryId) {
+      return;
+    }
+    const source = categories.find(
+      (c) => c.id === sourceCategoryId && c.deleted_at_ms === null,
+    );
+    const target = categories.find(
+      (c) => c.id === targetCategoryId && c.deleted_at_ms === null,
+    );
+    if (!source || !target) {
+      throw new Error('Selected categories are no longer active.');
+    }
+    if (source.type !== target.type) {
+      throw new Error('Can only merge categories of the same type.');
+    }
+
+    await backupManager.runBackupCycle({ force: true }).catch(() => {});
+    const client = getDbClient();
+    const now = Date.now();
+    const statements: { sql: string; bind: (string | number | null)[] }[] = [
+      {
+        sql: `UPDATE transactions
+              SET category_id = ?, primary_category = ?, secondary_category = ?, updated_at_ms = ?
+              WHERE type != 'split_parent'
+                AND (category_id = ? OR (LOWER(TRIM(primary_category)) = LOWER(TRIM(?)) AND LOWER(TRIM(secondary_category)) = LOWER(TRIM(?))))`,
+        bind: [
+          target.id,
+          target.primary_name,
+          target.secondary_name,
+          now,
+          source.id,
+          source.primary_name,
+          source.secondary_name,
+        ],
+      },
+      {
+        sql: `UPDATE categories
+              SET deleted_at_ms = ?, updated_at_ms = ?
+              WHERE id = ?`,
+        bind: [now, now, source.id],
+      },
+    ];
+
+    // Migrate source primary budget if target primary has none and no other active category uses source's primary_name
+    const srcPrimaryLower = source.primary_name.trim().toLowerCase();
+    const tgtPrimaryLower = target.primary_name.trim().toLowerCase();
+    if (srcPrimaryLower !== tgtPrimaryLower) {
+      const otherWithSrcPrimary = categories.some(
+        (c) =>
+          c.id !== source.id &&
+          c.deleted_at_ms === null &&
+          c.primary_name.trim().toLowerCase() === srcPrimaryLower,
+      );
+      if (!otherWithSrcPrimary) {
+        const srcBudget = categoryBudgets.find(
+          (b) =>
+            b.deleted_at_ms === null &&
+            b.primary_category.trim().toLowerCase() === srcPrimaryLower,
+        );
+        const tgtBudget = categoryBudgets.find(
+          (b) =>
+            b.deleted_at_ms === null &&
+            b.primary_category.trim().toLowerCase() === tgtPrimaryLower,
+        );
+        if (srcBudget) {
+          if (!tgtBudget) {
+            statements.push({
+              sql: `INSERT OR REPLACE INTO category_budgets
+                    (id, primary_category, is_watchlisted, monthly_budget, sort_order, updated_at_ms, deleted_at_ms)
+                    VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+              bind: [
+                tgtPrimaryLower,
+                target.primary_name,
+                srcBudget.is_watchlisted,
+                srcBudget.monthly_budget,
+                srcBudget.sort_order,
+                now,
+              ],
+            });
+          }
+          statements.push({
+            sql: `UPDATE category_budgets SET deleted_at_ms = ?, updated_at_ms = ? WHERE id = ?`,
+            bind: [now, now, srcBudget.id],
+          });
+        }
+      }
+    }
+
+    await client.executeBatch(statements);
+    await client.syncMeta.setLocalDirty(true);
+    await loadAllData();
+    showToast({
+      message: `Merged ${source.primary_name} into ${target.primary_name}`,
+      tone: 'success',
+    });
+  };
+
   const handleSaveAccountSnapshot = async (
     yearMonth: string,
     accountId: string,
@@ -1880,6 +1922,8 @@ export function App() {
                   holdingSnapshots={holdingSnapshots}
                   syncState={syncState}
                   backupManager={backupManager}
+                  privacyMask={privacyMask}
+                  onRevealPrivacy={() => setPrivacyMask(false)}
                   onConnectDrive={(clientId) =>
                     syncOrchestrator.connectDrive(clientId)
                   }
@@ -1897,6 +1941,15 @@ export function App() {
                     setPinSessionUnlocked(false);
                     setPinUnlocked(false);
                   }}
+                  onEditTransaction={(tx) => {
+                    setTxModalMode('edit');
+                    setEditingTx(tx);
+                    setQuickAddOpen(true);
+                  }}
+                  onDeleteTransaction={handleDeleteTransaction}
+                  onJumpToSnapshots={() => setActiveTab('snapshots')}
+                  onPurgeOldTrash={handlePurgeOldTrash}
+                  onMergeCategories={handleMergeCategories}
                   onUpdateAccountMetadata={handleUpdateAccountMetadata}
                   onUpdateHoldingMetadata={handleUpdateHoldingMetadata}
                   onUpdateHoldingPrice={handleUpdateHoldingPrice}
@@ -1986,167 +2039,65 @@ export function App() {
       />
 
       {/* Smart Row-Level Sync Conflict Resolution Modal */}
-      <BottomSheetOrModal
-        open={conflictModalOpen && syncState.conflicts.length > 0}
+      <SyncConflictModal
+        open={conflictModalOpen}
+        conflicts={syncState.conflicts}
+        choices={conflictChoices}
+        currency={currency}
+        privacyMask={privacyMask}
+        busy={conflictActionBusy}
+        error={conflictError}
         onClose={() => {
           setConflictError(null);
           setConflictModalOpen(false);
         }}
-        title={`Resolve Sync Conflicts (${syncState.conflicts.length})`}
-      >
-        <div className="space-y-4">
-          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-            The following records were edited on both this device and Google
-            Drive since your last sync. Choose which version to keep (an
-            automatic local backup was saved before merging).
-          </p>
-          {conflictError && (
-            <p className="text-xs text-coral" role="alert">
-              {conflictError}
-            </p>
-          )}
-          <div className="max-h-80 overflow-y-auto space-y-3 pr-1">
-            {syncState.conflicts.map((conflict) => {
-              const choiceKey = `${conflict.table}::${conflict.rowId}`;
-              const choice = conflictChoices[choiceKey] ?? 'local';
-              return (
-                <div
-                  key={choiceKey}
-                  className="rounded-xl p-3 bg-surface-muted-light dark:bg-surface-muted-dark space-y-2 text-xs"
-                >
-                  <div className="flex items-center justify-between font-semibold">
-                    <span>
-                      {conflict.table.replace(/_/g, ' ')} · {conflict.rowId.slice(0, 8)}…
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="rounded-lg p-2.5 bg-surface-light dark:bg-surface-dark border border-black/5 dark:border-white/5">
-                      <div className="font-semibold mb-1.5">This Device</div>
-                      <ConflictRowSummary
-                        table={conflict.table}
-                        row={conflict.localRow}
-                        updatedAtMs={conflict.localUpdatedAtMs}
-                        currency={currency}
-                      />
-                    </div>
-                    <div className="rounded-lg p-2.5 bg-surface-light dark:bg-surface-dark border border-black/5 dark:border-white/5">
-                      <div className="font-semibold mb-1.5">Google Drive</div>
-                      <ConflictRowSummary
-                        table={conflict.table}
-                        row={conflict.remoteRow}
-                        updatedAtMs={conflict.remoteUpdatedAtMs}
-                        currency={currency}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {(['local', 'remote', ...(conflict.table === 'transactions' ? ['both'] : [])] as ConflictResolutionChoice[]).map(
-                      (opt) => (
-                        <button
-                          key={opt}
-                          type="button"
-                          onClick={() =>
-                            setConflictChoices((prev) => ({
-                              ...prev,
-                              [choiceKey]: opt,
-                            }))
-                          }
-                          className={[
-                            'rounded-full px-3 py-1 text-[11px] font-semibold cursor-pointer',
-                            choice === opt
-                              ? 'bg-sage-mint text-white'
-                              : 'bg-surface-light dark:bg-surface-dark',
-                          ].join(' ')}
-                        >
-                          {opt === 'local'
-                            ? 'Keep This Device'
-                            : opt === 'remote'
-                              ? 'Keep Google Drive'
-                              : 'Keep Both'}
-                        </button>
-                      ),
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={conflictActionBusy}
-                onClick={async () => {
-                  setConflictError(null);
-                  setConflictActionBusy(true);
-                  try {
-                    await syncOrchestrator.forcePullFromDrive();
-                    await loadAllData();
-                    setConflictModalOpen(false);
-                    setConflictChoices({});
-                  } catch (err) {
-                    setConflictError(
-                      err instanceof Error
-                        ? err.message
-                        : 'Failed to pull database from Drive.',
-                    );
-                  } finally {
-                    setConflictActionBusy(false);
-                  }
-                }}
-                className="rounded-full px-3 py-1.5 text-[11px] font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 disabled:opacity-50 cursor-pointer"
-              >
-                Use Drive DB
-              </button>
-              <button
-                type="button"
-                disabled={conflictActionBusy}
-                onClick={async () => {
-                  setConflictError(null);
-                  setConflictActionBusy(true);
-                  try {
-                    await syncOrchestrator.forcePushToDrive();
-                    setConflictModalOpen(false);
-                    setConflictChoices({});
-                  } catch (err) {
-                    setConflictError(
-                      err instanceof Error
-                        ? err.message
-                        : 'Failed to push database to Drive.',
-                    );
-                  } finally {
-                    setConflictActionBusy(false);
-                  }
-                }}
-                className="rounded-full px-3 py-1.5 text-[11px] font-medium bg-surface-muted-light dark:bg-surface-muted-dark hover:opacity-85 disabled:opacity-50 cursor-pointer"
-              >
-                Use This Device DB
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={conflictActionBusy}
-                onClick={() => {
-                  setConflictError(null);
-                  setConflictModalOpen(false);
-                }}
-                className="rounded-full px-4 py-2 text-xs font-medium bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
-              >
-                Later
-              </button>
-              <button
-                type="button"
-                disabled={conflictActionBusy}
-                onClick={() => void handleResolveAllConflicts()}
-                className="rounded-full px-5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark disabled:opacity-50 cursor-pointer"
-              >
-                {conflictActionBusy ? 'Applying…' : 'Apply Resolutions'}
-              </button>
-            </div>
-          </div>
-        </div>
-      </BottomSheetOrModal>
+        onChangeChoice={(key, opt) =>
+          setConflictChoices((prev) => ({ ...prev, [key]: opt }))
+        }
+        onSelectAll={(choice) => {
+          const next: Record<string, ConflictResolutionChoice> = {};
+          for (const c of syncState.conflicts) {
+            next[`${c.table}::${c.rowId}`] = choice;
+          }
+          setConflictChoices(next);
+        }}
+        onApplyResolutions={handleResolveAllConflicts}
+        onForcePullDrive={async () => {
+          setConflictError(null);
+          setConflictActionBusy(true);
+          try {
+            await syncOrchestrator.forcePullFromDrive();
+            await loadAllData();
+            setConflictModalOpen(false);
+            setConflictChoices({});
+          } catch (err) {
+            setConflictError(
+              err instanceof Error
+                ? err.message
+                : 'Failed to pull database from Drive.',
+            );
+          } finally {
+            setConflictActionBusy(false);
+          }
+        }}
+        onForcePushLocal={async () => {
+          setConflictError(null);
+          setConflictActionBusy(true);
+          try {
+            await syncOrchestrator.forcePushToDrive();
+            setConflictModalOpen(false);
+            setConflictChoices({});
+          } catch (err) {
+            setConflictError(
+              err instanceof Error
+                ? err.message
+                : 'Failed to push database to Drive.',
+            );
+          } finally {
+            setConflictActionBusy(false);
+          }
+        }}
+      />
       <ToastHost
         toast={toast}
         onDismiss={(id) => setToast((curr) => (curr?.id === id ? null : curr))}

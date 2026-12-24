@@ -21,7 +21,8 @@
   - Client-side Google Identity Services (`drive.file` scope) + Google Picker API (see [`GDRIVE_SETUP.md`](./GDRIVE_SETUP.md))
   - In-place `PATCH` updates by `fileId` to preserve Google Drive Version History + `transactions.csv` mirror
   - Automatic row-by-row `ATTACH DATABASE` merge with topological FK ordering, offline multi-device edit reconciliation, concurrent-edit pull protection, secondary-key conflict handling, side-by-side Conflict Resolution modal, and automatic sync pause with a **Push to Drive / Unlink / Resume** banner after backup restore or `.db` import
-- **Recursive GFS & Pre-Sync Backups + Portable Export**:
+- **Recursive GFS & Pre-Sync Backups, Data Health & Portable Export**:
+  - Tabbed **Vault** (**Sync & Backups | Data & Health | Preferences | Entities**) with a compact Sync & Health status strip, pure **Data-Health Diagnostics** (uncategorized/orphan categories, mismatched splits, orphan refunds, potential duplicates, missing current-month snapshots, old Trash `> 30d`), and guided cleanup tools (**Purge Old Trash**, same-type **Merge Categories**) backed by automatic local safety backups
   - Automatic local Grandfather-Father-Son backups (OPFS / metadata-indexed IndexedDB: 30 daily, 24 monthly, unlimited yearly) plus a dedicated rolling 3-slot `pre-sync` tier and Google Drive mirroring
   - Direct `valora.db` load/download (with SQLite integrity check & rollback) and RFC-4180 / formula-injection-safe `transactions.csv` import & export (with column-wide MDY/DMY date inference and accounting-negative parsing)
 - **Local Security**: Optional PBKDF2-SHA256 device PIN lock, verified **WebAuthn** biometric unlock (Android fingerprint / Touch ID / Windows Hello), and **AES-256-GCM** passphrase-encrypted JSON backup export/import (including full trade history).

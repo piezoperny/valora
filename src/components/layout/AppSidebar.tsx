@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Cloud,
   CloudOff,
+  CloudUpload,
   CreditCard,
   Eye,
   EyeOff,
@@ -193,7 +194,7 @@ const SidebarSyncPill: React.FC<{
       data-testid="sync-status-pill"
     >
       {dirtyCount > 0 ? (
-        <PillBadge variant="amber" icon={<CheckCircle2 className="w-3 h-3" />}>
+        <PillBadge variant="amber" icon={<CloudUpload className="w-3 h-3" />}>
           {compact ? '' : 'Pending'}
         </PillBadge>
       ) : (

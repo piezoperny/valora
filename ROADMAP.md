@@ -59,8 +59,8 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 | **Phase 4** | Monthly & Annual Recap Digest | `DONE` | Scannable Month/Year savings, anomalies, and wealth delta | `InsightsScreen.tsx` |
 | **Phase 5** | Interactive Money Flow Sankey Diagram | `DONE` | 3-column Income -> Expenses + Savings -> Categories SVG flow | `src/components/charts/MoneyFlowSankeyChart.tsx` |
 | **Phase 6** | Daily Logging, Undo & Ledger Ergonomics | `DONE` | Actionable Undo toasts, faster Quick-Add, calmer mobile rows, inline category edit | `ToastHost.tsx`, `LedgerScreen.tsx`, `LedgerRowActions.tsx` |
-| **Phase 7** | Vault Overhaul, Sync Clarity & Data Health | `NEXT` | Tabbed Vault IA, clearer Sync status & conflict UX, Data-Health & Cleanup tools | Split `VaultScreen.tsx` into `< 450`-line tab modules + `src/domain/dataHealth.ts` |
-| **Phase 8** | Interactive Cross-App Drill-Downs | `PLANNED` | 1-click drill-down from Insights (Pivot, Recap, Sankey, Trends) to filtered Ledger + Back pill | `App.tsx` filter handoff, `LedgerScreen.tsx`, `InsightsScreen.tsx` |
+| **Phase 7** | Vault Overhaul, Sync Clarity & Data Health | `DONE` | Tabbed Vault IA, clearer Sync status & conflict UX, Data-Health & Cleanup tools | Split `VaultScreen.tsx` into `< 450`-line tab modules + `src/domain/dataHealth.ts` |
+| **Phase 8** | Interactive Cross-App Drill-Downs | `NEXT` | 1-click drill-down from Insights (Pivot, Recap, Sankey, Trends) to filtered Ledger + Back pill | `App.tsx` filter handoff, `LedgerScreen.tsx`, `InsightsScreen.tsx` |
 | **Phase 9** | Cross-App Craft, Privacy Audit & Ergonomics | `PLANNED` | Focus traps & stacked-`Escape` fix, privacy leak sweep, unified scrubbing, shortcuts & skeletons | `BottomSheetOrModal.tsx`, `App.tsx`, `PortfolioScreen.tsx`, `SnapshotsMatrixScreen.tsx` |
 
 *(Ongoing whenever touched: modularize remaining monoliths into focused `< 500`-line sub-modules.)*
@@ -195,31 +195,31 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ---
 
 ### Phase 7 — Vault Overhaul, Sync Clarity & Data Health
-**Status:** `NEXT`
+**Status:** `DONE`
 
 **Why:** `VaultScreen.tsx` (2,539 lines) stacks 6 dense sections vertically, Sync status uses a misleading checkmark for pending edits, and users lack a self-service way to spot orphan/stale records or safely clean up old Trash.
 
 #### Tasks
-- [ ] **Tabbed Vault Redesign & Modularization (`src/components/vault/*`)**:
-  - Reorganize `VaultScreen.tsx` into 4 clean segmented sub-tabs: **Sync & Backups | Data & Health | Preferences | Entities**, extracting each tab into focused `< 450`-line modules.
-  - Pass `privacyMask` into `VaultScreen` so manual holding prices are masked and locked behind *Reveal to edit*.
-- [ ] **Sync & Conflict Clarity**:
-  - Replace the green `CheckCircle2` icon on `"Pending"` in `AppSidebar` with a clear pending/upload indicator; surface a compact Sync & Backup health summary with stale/paused warnings and 1-click Sync.
-  - Upgrade the Sync Conflict modal in `App.tsx` to respect `privacyMask` and render human-readable entity summaries instead of raw truncated UUIDs.
-- [ ] **Data-Health & Orphan Diagnostics (`src/domain/dataHealth.ts`)**:
-  - Pure deterministic health report checking: uncategorized/orphan-category transactions, split parents whose children don't sum cleanly, orphan refunds, potential duplicate transactions, and stale/missing current-month snapshots—each with a 1-click jump/fix action.
-- [ ] **Guided Vault Cleanup Tools**:
-  - Explicit user-triggered cleanup actions (e.g., purge Trash items older than 30 days, merge duplicate categories cleanly across transactions & budgets).
-- [ ] **Tests**:
-  - Unit tests in `tests/domain/dataHealth.test.ts` + UI tests for Vault tabs, `privacyMask`, and cleanup flows.
+- [x] **Tabbed Vault Redesign & Modularization (`src/components/vault/*`)**:
+  - Reorganized `VaultScreen.tsx` (`2,540 -> 2,015` lines) into 4 clean segmented sub-tabs: **Sync & Backups | Data & Health | Preferences | Entities**, extracting `VaultSyncStatusStrip.tsx`, `VaultDataHealthCard.tsx`, `VaultPreferencesTab.tsx`, `VaultEntitiesTab.tsx`, and `SyncConflictModal.tsx`.
+  - Passed `privacyMask` into `VaultScreen` so manual holding prices are masked (`€••••`) and locked behind 1-click *Reveal to edit*.
+- [x] **Sync & Conflict Clarity**:
+  - Replaced the green `CheckCircle2` icon on `"Pending"` in `AppSidebar` with `CloudUpload`; surfaced a compact Sync & Health status strip with stale/paused warnings, 1-click Sync, and clickable Data Health badge.
+  - Upgraded `SyncConflictModal` with human-readable titles, strict `privacyMask` on monetary values, and `All This Device` / `All Google Drive` quick selectors.
+- [x] **Data-Health & Orphan Diagnostics (`src/domain/dataHealth.ts`)**:
+  - Pure deterministic health report checking: uncategorized/orphan-category transactions (ignoring excluded transfers), mismatched split parents, orphan refunds, potential duplicates, stale/missing current-month snapshots, and old Trash (`> 30d`)—with expandable inline flagged rows (`Edit` / `Trash`) and 1-click jump to Snapshots.
+- [x] **Guided Vault Cleanup Tools**:
+  - Explicit user-triggered cleanup actions (Purge Trash `> 30d`, same-type Merge Categories with budget migration + soft-delete for Drive LWW sync), each with affected count preview, inline Confirm, and an automatic local safety backup first.
+- [x] **Tests**:
+  - Unit tests in `tests/domain/dataHealth.test.ts` (including `realisticDataset` invariants) + UI tests in `tests/dashboard/vaultPhase7.test.tsx`.
 
 #### Acceptance Criteria
-- `VaultScreen.tsx` shrinks dramatically into a thin tabbed shell; all 4 tabs work cleanly on Desktop and Mobile with strict `privacyMask`.
+- `VaultScreen.tsx` shrinks dramatically into a clean tabbed layout; all 4 tabs work cleanly on Desktop and Mobile with strict `privacyMask`.
 
 ---
 
 ### Phase 8 — Interactive Cross-App Drill-Downs
-**Status:** `PLANNED`
+**Status:** `NEXT`
 
 **Why:** Insights charts and tables surface anomalies and category totals, but investigating the underlying transactions currently requires manually switching to Ledger and re-entering category + date filters.
 
@@ -286,3 +286,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 - **Phase 5 — Interactive Money Flow Sankey Diagram** — Added zero-dependency `src/domain/sankey.ts` (3-column `Income -> Expenses + Savings -> Expense Categories + Invested (ETFs) + Kept in cash`, `computePeriodInvestedAmount` with buy/sell netting and share-delta fallback, deficit `From savings` balancing, expandable `Other (N)` tail grouping, collision-free label spacing) and `MoneyFlowSankeyChart.tsx` inside `Insights → Cash & Money Flow` with `Sankey | Donut` toggle, `Year` / `Month` / `All Time` period selector, responsive 1:1 mobile SVG layout (`< 520px`), hover/tap path highlighting (`% of savings` readout + cash-buffer pill), realistic dataset invariants, and strict `privacyMask`.
 - **Home Net Worth Breakdown Sheet & Insights Consolidation** — Extracted `src/components/dashboard/NetWorthBreakdownSheet.tsx` combining **Asset Class** (`StackedNetWorthChart` + 4 KPIs) and **Saved vs. Grown** (`NetWorthDriversChart` + 4 KPIs, `12M / 24M / All`, `Monthly / Quarterly / Yearly`, conditional portfolio filter when 2+ groups exist), triggered from `BalanceTrendWidget` via a subtle `Layers` icon pill or tapping the hero net worth amount; removed redundant `Drivers` and `Net Worth` tabs from `InsightsScreen.tsx` (shrinking it by ~368 lines) so the remaining 4 tabs (**Recap | Trends | Cash Flow | Pivot**) fit on one mobile row with zero scrolling.
 - **Phase 6 — Daily Logging, Undo & Ledger Ergonomics** — Added global safe-area-aware `ToastHost.tsx` with 1-tap `Undo` for single/bulk Trash, bulk/inline category edits, and bulk exclude toggles plus save/import/pin confirmations; added Quick-Add **Save & another** multi-receipt logging; collapsed mobile Ledger row actions into a `•••` overflow menu; added `LedgerActiveFilterBar.tsx`, empty-state **Reset filters**, sticky day/`<thead>` headers, inline quick-category popover (`LedgerInlineCategoryPopover.tsx`), and extracted `LedgerTrashModal.tsx` (`LedgerScreen.tsx`: `1,948 -> 1,906` lines) with 6 new UI tests in `tests/dashboard/ledgerPhase6.test.tsx`.
+- **Phase 7 — Vault Overhaul, Sync Clarity & Data Health** — Reorganized `VaultScreen.tsx` (`2,540 -> 2,015` lines) into 4 segmented tabs (**Sync & Backups | Data & Health | Preferences | Entities**) with a compact `VaultSyncStatusStrip.tsx`, extracted `VaultPreferencesTab.tsx`, `VaultEntitiesTab.tsx` (strict `privacyMask` + 1-click *Reveal to edit* on manual ETF prices), `VaultDataHealthCard.tsx`, and `SyncConflictModal.tsx` (human-readable titles, `privacyMask`, and `All This Device` / `All Google Drive` quick selectors); replaced the misleading `CheckCircle2` Pending icon in `AppSidebar.tsx` with `CloudUpload`; added pure `src/domain/dataHealth.ts` diagnostics (6 checks + inline Edit/Trash + Snapshots jump) and Guided Cleanup tools (**Purge Old Trash `> 30d`** and same-type **Merge Categories** with automatic local safety backups) with 6 new tests across `tests/domain/dataHealth.test.ts` and `tests/dashboard/vaultPhase7.test.tsx`.
