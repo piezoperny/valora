@@ -58,8 +58,12 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 | **Phase 3** | Guided Monthly Check-In Ritual (Manual Prices) | `DONE` | 60-second month-end balance & manual ETF price update | `SnapshotsMatrixScreen.tsx` |
 | **Phase 4** | Monthly & Annual Recap Digest | `DONE` | Scannable Month/Year savings, anomalies, and wealth delta | `InsightsScreen.tsx` |
 | **Phase 5** | Interactive Money Flow Sankey Diagram | `DONE` | 3-column Income -> Expenses + Savings -> Categories SVG flow | `src/components/charts/MoneyFlowSankeyChart.tsx` |
+| **Phase 6** | Daily Logging, Undo & Ledger Ergonomics | `DONE` | Actionable Undo toasts, faster Quick-Add, calmer mobile rows, inline category edit | `ToastHost.tsx`, `LedgerScreen.tsx`, `LedgerRowActions.tsx` |
+| **Phase 7** | Vault Overhaul, Sync Clarity & Data Health | `NEXT` | Tabbed Vault IA, clearer Sync status & conflict UX, Data-Health & Cleanup tools | Split `VaultScreen.tsx` into `< 450`-line tab modules + `src/domain/dataHealth.ts` |
+| **Phase 8** | Interactive Cross-App Drill-Downs | `PLANNED` | 1-click drill-down from Insights (Pivot, Recap, Sankey, Trends) to filtered Ledger + Back pill | `App.tsx` filter handoff, `LedgerScreen.tsx`, `InsightsScreen.tsx` |
+| **Phase 9** | Cross-App Craft, Privacy Audit & Ergonomics | `PLANNED` | Focus traps & stacked-`Escape` fix, privacy leak sweep, unified scrubbing, shortcuts & skeletons | `BottomSheetOrModal.tsx`, `App.tsx`, `PortfolioScreen.tsx`, `SnapshotsMatrixScreen.tsx` |
 
-*(Ongoing whenever touched: modularize `VaultScreen.tsx` and `App.tsx` into focused sub-modules.)*
+*(Ongoing whenever touched: modularize remaining monoliths into focused `< 500`-line sub-modules.)*
 
 ---
 
@@ -163,15 +167,111 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 
 ---
 
+### Phase 6 — Daily Logging, Undo & Ledger Ergonomics
+**Status:** `DONE`
+
+**Why:** Daily transaction logging and reviewing the Ledger are Valora's highest-frequency interactions. Adding instant Undo feedback, calmer mobile rows, removable filter pills, and faster Quick-Add actions removes everyday friction without adding complexity.
+
+#### Tasks
+- [x] **Global Undo Toast / Snackbar (`src/components/ui/ToastHost.tsx`)**:
+  - Lightweight, accessible toast/snackbar system positioned above the mobile bottom bar (respecting `env(safe-area-inset-bottom)`), supporting 1-tap `Undo` on single/bulk soft-delete, bulk category/exclusion edits, and subtle confirmation feedback on Quick-Add save/duplicate/template pin.
+- [x] **Faster Quick-Add & Row Actions (`QuickAddTransactionModal.tsx` & `LedgerRowActions.tsx`)**:
+  - Verified `Today` / `Yesterday` quick date chips in Quick-Add (`DatePickerField`).
+  - Added `"Save & another"` flow in Quick-Add so logging multiple receipts in a row keeps date & type intact without re-opening the modal each time.
+  - Ensured 1-tap `Duplicate` on any Ledger row works smoothly with clear feedback.
+- [x] **Mobile & Desktop Ledger Browsing Polish (`LedgerScreen.tsx` & extracted subcomponents)**:
+  - On mobile (`< sm`), collapsed inline row actions (`Pin`, `Duplicate`, `Delete`) into a clean `•••` overflow menu so amounts have breathing room and accidental 1-tap deletes are eliminated; kept desktop inline actions.
+  - Rendered removable active filter chips (`LedgerActiveFilterBar.tsx`) above the transaction list and a 1-click **"Reset filters"** button in the empty filtered state.
+  - Made day group headers (List mode) and `<thead>` (Table mode) sticky while scrolling.
+  - Added inline quick-category popover (`LedgerInlineCategoryPopover.tsx`) directly on transaction rows without opening the full edit modal.
+- [x] **Boy-Scout Modularization & Tests**:
+  - Extracted `LedgerActiveFilterBar.tsx`, `LedgerInlineCategoryPopover.tsx`, `LedgerTrashModal.tsx`, and `ToastHost.tsx` (`LedgerScreen.tsx`: `1,948 -> 1,906` lines).
+  - Added unit/component tests in `tests/dashboard/ledgerPhase6.test.tsx`.
+
+#### Acceptance Criteria
+- Deleting or bulk-modifying transactions immediately offers a working 1-tap `Undo` toast that restores the prior state.
+- Mobile Ledger rows never crowd amounts with 3 tiny icons, and all new UI honors `privacyMask`, `tabular-nums`, and zero `uppercase`.
+
+---
+
+### Phase 7 — Vault Overhaul, Sync Clarity & Data Health
+**Status:** `NEXT`
+
+**Why:** `VaultScreen.tsx` (2,539 lines) stacks 6 dense sections vertically, Sync status uses a misleading checkmark for pending edits, and users lack a self-service way to spot orphan/stale records or safely clean up old Trash.
+
+#### Tasks
+- [ ] **Tabbed Vault Redesign & Modularization (`src/components/vault/*`)**:
+  - Reorganize `VaultScreen.tsx` into 4 clean segmented sub-tabs: **Sync & Backups | Data & Health | Preferences | Entities**, extracting each tab into focused `< 450`-line modules.
+  - Pass `privacyMask` into `VaultScreen` so manual holding prices are masked and locked behind *Reveal to edit*.
+- [ ] **Sync & Conflict Clarity**:
+  - Replace the green `CheckCircle2` icon on `"Pending"` in `AppSidebar` with a clear pending/upload indicator; surface a compact Sync & Backup health summary with stale/paused warnings and 1-click Sync.
+  - Upgrade the Sync Conflict modal in `App.tsx` to respect `privacyMask` and render human-readable entity summaries instead of raw truncated UUIDs.
+- [ ] **Data-Health & Orphan Diagnostics (`src/domain/dataHealth.ts`)**:
+  - Pure deterministic health report checking: uncategorized/orphan-category transactions, split parents whose children don't sum cleanly, orphan refunds, potential duplicate transactions, and stale/missing current-month snapshots—each with a 1-click jump/fix action.
+- [ ] **Guided Vault Cleanup Tools**:
+  - Explicit user-triggered cleanup actions (e.g., purge Trash items older than 30 days, merge duplicate categories cleanly across transactions & budgets).
+- [ ] **Tests**:
+  - Unit tests in `tests/domain/dataHealth.test.ts` + UI tests for Vault tabs, `privacyMask`, and cleanup flows.
+
+#### Acceptance Criteria
+- `VaultScreen.tsx` shrinks dramatically into a thin tabbed shell; all 4 tabs work cleanly on Desktop and Mobile with strict `privacyMask`.
+
+---
+
+### Phase 8 — Interactive Cross-App Drill-Downs
+**Status:** `PLANNED`
+
+**Why:** Insights charts and tables surface anomalies and category totals, but investigating the underlying transactions currently requires manually switching to Ledger and re-entering category + date filters.
+
+#### Tasks
+- [ ] **Filter Handoff & Return Pill (`App.tsx`, `LedgerScreen.tsx`)**:
+  - Add a lightweight `ledgerDrilldown` handoff (`category`, `yearMonth` or `year`, `sourceLabel`) that opens `Ledger` pre-filtered and displays a calm 1-tap **"Back to Insights"** return pill.
+- [ ] **Connected Insights Surfaces**:
+  - **Pivot Matrix** (`InsightsScreen.tsx`): Click any `Category × Month` cell to inspect its transactions.
+  - **Recap Digest** (`RecapDigestView.tsx`): Click any anomaly card or Top 3 expense category.
+  - **Money Flow Sankey & Trends** (`MoneyFlowSankeyChart.tsx`, `InsightsScreen.tsx`): Click any expense category node, donut slice, or bar.
+- [ ] **Tests**:
+  - Component tests verifying drill-down navigation, exact Ledger filter prefill, and 1-tap return to the originating Insights view.
+
+#### Acceptance Criteria
+- Clicking a category/period in Pivot, Recap, Sankey, or Trends opens the exact matching transactions in Ledger and returns cleanly in 1 tap.
+
+---
+
+### Phase 9 — Cross-App Craft, Privacy Audit & Ergonomics
+**Status:** `PLANNED`
+
+**Why:** Closing the remaining subtle privacy leaks, modal focus/stacking bugs, chart scrubbing inconsistencies, and desktop keyboard gaps elevates the entire app to a cohesive, rock-solid finish.
+
+#### Tasks
+- [ ] **Privacy Mode Leak Sweep**:
+  - Lock/mask remaining leaks in `CashAdvisorWidget` (Tune placeholder & inputs), `CategoriesWatchlistWidget` (budget input), and `InsightsScreen` Pivot `%` deltas.
+- [ ] **Modal & Drawer A11y / Motion Polish (`BottomSheetOrModal.tsx`, `AppSidebar.tsx`, `CustomizeDashboardDrawer.tsx`)**:
+  - Add keyboard focus trap, top-of-stack `Escape` handling (preventing nested modals from closing together), `env(safe-area-inset-bottom)` sheet padding, and subtle enter/exit transitions (respecting `prefers-reduced-motion`).
+- [ ] **Home, Portfolio & Chart Polish**:
+  - Make `LatestTransactionsWidget` rows tap-to-edit; add a 1-tap **"Today"** reset pill on the Home period stepper.
+  - Wire missing `onEditHolding` in `App.tsx` -> `PortfolioScreen.tsx` and add a subtle visual affordance + last-updated month hint on inline manual ETF prices.
+  - Unify `BalanceTrendWidget` and `PortfolioPerformanceChart` onto `useSvgChartScrub`.
+  - Replace bare `"Loading view…"` text in `App.tsx` with subtle surface-matched loading skeletons.
+- [ ] **Keyboard, Table Ergonomics & `App.tsx` Cleanup**:
+  - Fix the `/` lazy-load Ledger search focus race; add `1`–`6` tab switch, `P` privacy toggle, and `?` keyboard shortcuts cheat-sheet.
+  - Fix Insights Pivot sticky `Category` column z-index/border; add sticky `<thead>` and `Tab`/Arrow cell navigation in `SnapshotsMatrixScreen`.
+  - Boy-Scout extract cohesive modals/helpers from `App.tsx`.
+- [ ] **Tests**:
+  - Regression tests for privacy masking, stacked `Escape`, `/` focus handoff, and Portfolio `onEditHolding`.
+
+#### Acceptance Criteria
+- Zero known `privacyMask` leaks across all 6 screens, consistent touch scrubbing on every chart, and clean keyboard/focus behavior across all modals and tables.
+
+---
+
 ## Icebox (Explicitly Parked — Do Not Build Unless Promoted)
 
 Ideas intentionally kept out of active phases to protect Valora's minimalism:
 - Portfolio target allocation `%` weights & buy-only rebalance calculator
 - Fixed vs. Flexible expense category classification
-- Chart / Pivot cell click-through drill-down to filtered Ledger views
 - Bank CSV saved mapping profiles & keyword auto-categorization rules
 - Multi-currency FX conversion for non-base accounts/holdings
-- Vault data-health / orphan diagnostics card
 - Dividend & broker-fee fields on portfolio activity
 
 ---
@@ -185,3 +285,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 - **Phase 4 — Monthly & Annual Recap Digest** — Added `src/domain/recapDigest.ts` and modular `RecapDigestView.tsx` as the default `InsightsScreen` tab (Month/Year toggle, savings rate vs. baseline, top 3 category spikes/drops filtering `< €25` noise, Saved vs. Grown wealth delta, Top 3 expense categories, and full `privacyMask` support).
 - **Phase 5 — Interactive Money Flow Sankey Diagram** — Added zero-dependency `src/domain/sankey.ts` (3-column `Income -> Expenses + Savings -> Expense Categories + Invested (ETFs) + Kept in cash`, `computePeriodInvestedAmount` with buy/sell netting and share-delta fallback, deficit `From savings` balancing, expandable `Other (N)` tail grouping, collision-free label spacing) and `MoneyFlowSankeyChart.tsx` inside `Insights → Cash & Money Flow` with `Sankey | Donut` toggle, `Year` / `Month` / `All Time` period selector, responsive 1:1 mobile SVG layout (`< 520px`), hover/tap path highlighting (`% of savings` readout + cash-buffer pill), realistic dataset invariants, and strict `privacyMask`.
 - **Home Net Worth Breakdown Sheet & Insights Consolidation** — Extracted `src/components/dashboard/NetWorthBreakdownSheet.tsx` combining **Asset Class** (`StackedNetWorthChart` + 4 KPIs) and **Saved vs. Grown** (`NetWorthDriversChart` + 4 KPIs, `12M / 24M / All`, `Monthly / Quarterly / Yearly`, conditional portfolio filter when 2+ groups exist), triggered from `BalanceTrendWidget` via a subtle `Layers` icon pill or tapping the hero net worth amount; removed redundant `Drivers` and `Net Worth` tabs from `InsightsScreen.tsx` (shrinking it by ~368 lines) so the remaining 4 tabs (**Recap | Trends | Cash Flow | Pivot**) fit on one mobile row with zero scrolling.
+- **Phase 6 — Daily Logging, Undo & Ledger Ergonomics** — Added global safe-area-aware `ToastHost.tsx` with 1-tap `Undo` for single/bulk Trash, bulk/inline category edits, and bulk exclude toggles plus save/import/pin confirmations; added Quick-Add **Save & another** multi-receipt logging; collapsed mobile Ledger row actions into a `•••` overflow menu; added `LedgerActiveFilterBar.tsx`, empty-state **Reset filters**, sticky day/`<thead>` headers, inline quick-category popover (`LedgerInlineCategoryPopover.tsx`), and extracted `LedgerTrashModal.tsx` (`LedgerScreen.tsx`: `1,948 -> 1,906` lines) with 6 new UI tests in `tests/dashboard/ledgerPhase6.test.tsx`.

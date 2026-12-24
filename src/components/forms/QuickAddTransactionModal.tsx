@@ -145,6 +145,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
   const [pinLabelDraft, setPinLabelDraft] = useState<string>('');
   const [pinIncludeAmount, setPinIncludeAmount] = useState<boolean>(true);
   const [pinSavedToast, setPinSavedToast] = useState<boolean>(false);
+  const [savedAnotherCount, setSavedAnotherCount] = useState<number>(0);
 
   const amountInputRef = useRef<HTMLInputElement | null>(null);
   const categoryManuallyPickedRef = useRef<boolean>(false);
@@ -242,6 +243,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     setPinPanelOpen(false);
     setPinLabelDraft('');
     setPinSavedToast(false);
+    setSavedAnotherCount(0);
 
     if (initialTransaction) {
       const inferredBaseType: 'withdrawal' | 'deposit' =
@@ -593,8 +595,30 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     setPinSavedToast(true);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const resetFormForAnother = () => {
+    categoryManuallyPickedRef.current = false;
+    setAmountStr('');
+    setNotes('');
+    setSplitOpen(false);
+    setSplitLines([]);
+    setRefundOpen(false);
+    setRefundSearch('');
+    setRefundOfTxId(null);
+    setExcludeFromStats(false);
+    setSplitPeopleEnabled(false);
+    setSplitPeopleStr('2');
+    setActiveTemplateId(null);
+    setAutoMatchedHint(null);
+    setPinPanelOpen(false);
+    setPinSavedToast(false);
+    setErrorMsg(null);
+    setSavedAnotherCount((c) => c + 1);
+    window.requestAnimationFrame(() => {
+      amountInputRef.current?.focus();
+    });
+  };
+
+  const submitForm = async (keepOpen: boolean) => {
     setErrorMsg(null);
     const evaluated = evaluateAmountExpression(amountStr);
     if (evaluated.error) {
@@ -682,7 +706,11 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           exclude_from_stats: excludeFromStats ? 1 : 0,
           splits: parsedSplits,
         });
-        onClose();
+        if (keepOpen && !isEditing) {
+          resetFormForAnother();
+        } else {
+          onClose();
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Failed to save split transaction');
       } finally {
@@ -726,12 +754,21 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
         refund_of_tx_id: txType === 'deposit' ? refundOfTxId : null,
         exclude_from_stats: excludeFromStats ? 1 : 0,
       });
-      onClose();
+      if (keepOpen && !isEditing) {
+        resetFormForAnother();
+      } else {
+        onClose();
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save transaction');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitForm(false);
   };
 
   const handleDelete = async () => {
@@ -1152,6 +1189,20 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           <p className="text-xs text-coral font-medium">{errorMsg}</p>
         )}
 
+        {savedAnotherCount > 0 && !isEditing && (
+          <p
+            data-testid="tx-saved-another-status"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-sage-mint"
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>
+              {savedAnotherCount === 1
+                ? 'Saved · ready for next'
+                : `Saved ${savedAnotherCount} · ready for next`}
+            </span>
+          </p>
+        )}
+
         {/* Oversized Pill Actions */}
         <div className="flex items-center gap-2 pt-1">
           {isEditing && onDelete && (
@@ -1177,6 +1228,17 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
             >
               <Copy className="w-4 h-4" />
               <span>Duplicate</span>
+            </button>
+          )}
+          {!isEditing && (
+            <button
+              type="button"
+              disabled={submitting}
+              data-testid="tx-save-another-btn"
+              onClick={() => void submitForm(true)}
+              className="inline-flex items-center justify-center rounded-full px-4 py-3.5 text-sm font-medium text-ink-light dark:text-ink-dark bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              Save &amp; another
             </button>
           )}
           <button

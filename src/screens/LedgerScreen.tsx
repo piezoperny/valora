@@ -40,6 +40,9 @@ import {
   type CsvImportRowInput,
 } from '../components/forms/CsvImportModal';
 import { LedgerRowActions } from '../components/ledger/LedgerRowActions';
+import { LedgerActiveFilterBar } from '../components/ledger/LedgerActiveFilterBar';
+import { LedgerInlineCategoryPopover } from '../components/ledger/LedgerInlineCategoryPopover';
+import { LedgerTrashModal } from '../components/ledger/LedgerTrashModal';
 
 export interface LedgerScreenProps {
   transactions: readonly Transaction[];
@@ -67,6 +70,7 @@ export interface LedgerScreenProps {
   onHardDeleteTransaction?: (id: string) => Promise<void> | void;
   settings?: Record<string, string>;
   onSaveSetting?: (key: string, value: string) => Promise<void> | void;
+  onNotify?: (message: string) => void;
 }
 
 type ViewMode = 'list' | 'table';
@@ -164,6 +168,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   onHardDeleteTransaction,
   settings,
   onSaveSetting,
+  onNotify,
 }) => {
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [search, setSearch] = useState('');
@@ -209,11 +214,6 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
   const [bulkCatPickerOpen, setBulkCatPickerOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
-  const [trashBusyId, setTrashBusyId] = useState<string | null>(null);
-  const [trashError, setTrashError] = useState<string | null>(null);
-  const [confirmHardDeleteId, setConfirmHardDeleteId] = useState<string | null>(
-    null,
-  );
   const [justPinnedId, setJustPinnedId] = useState<string | null>(null);
   const pinTimerRef = useRef<number | null>(null);
 
@@ -237,12 +237,26 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           serializeQuickAddTemplates(next),
         );
         setJustPinnedId(tx.id);
+        onNotify?.('Pinned as template');
         if (pinTimerRef.current !== null) {
           window.clearTimeout(pinTimerRef.current);
         }
         pinTimerRef.current = window.setTimeout(() => {
           setJustPinnedId((curr) => (curr === tx.id ? null : curr));
         }, 1800);
+      }
+    : undefined;
+
+  const handleInlineCategorySelect = onBulkUpdateCategory
+    ? async (
+        tx: Transaction,
+        category: {
+          category_id: string | null;
+          primary_category: string;
+          secondary_category: string;
+        },
+      ) => {
+        await onBulkUpdateCategory([tx.id], category);
       }
     : undefined;
 
@@ -1182,6 +1196,29 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             </button>
           )}
         </div>
+
+        <LedgerActiveFilterBar
+          search={search}
+          typeFilter={typeFilter}
+          selectedYear={selectedYear}
+          selectedMonth={selectedMonth}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          selectedCategories={selectedCategories}
+          onClearSearch={() => setSearch('')}
+          onClearTypeFilter={() => setTypeFilter('all')}
+          onClearYear={() => {
+            setSelectedYear('ALL');
+            setSelectedMonth('ALL');
+          }}
+          onClearMonth={() => setSelectedMonth('ALL')}
+          onClearDateFrom={() => setDateFrom('')}
+          onClearDateTo={() => setDateTo('')}
+          onRemoveCategory={(cat) =>
+            setSelectedCategories((prev) => prev.filter((c) => c !== cat))
+          }
+          onResetAll={handleResetFilters}
+        />
       </div>
 
       {/* Mobile Filters Bottom Sheet */}
@@ -1419,19 +1456,32 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             </div>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="py-12 px-4 text-center space-y-2">
-            <p className="text-sm font-medium text-ink-light dark:text-ink-dark">
-              No matching transactions
-            </p>
-            <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-              Try clearing your filters or add a new transaction.
-            </p>
+          <div className="py-12 px-4 text-center space-y-3">
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-ink-light dark:text-ink-dark">
+                No matching transactions
+              </p>
+              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                Try clearing your filters or add a new transaction.
+              </p>
+            </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                data-testid="ledger-empty-reset-filters"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium text-coral bg-coral/10 hover:bg-coral/15 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset filters</span>
+              </button>
+            )}
           </div>
         ) : viewMode === 'table' ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-black/[0.06] dark:border-white/[0.08] bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 text-ink-muted-light dark:text-ink-muted-dark">
+              <thead className="sticky top-0 z-10">
+                <tr className="border-b border-black/[0.06] dark:border-white/[0.08] bg-surface-muted-light/95 dark:bg-surface-muted-dark/95 backdrop-blur-xs text-ink-muted-light dark:text-ink-muted-dark">
                   <th className="py-2.5 pl-4 pr-2 w-8">
                     <input
                       type="checkbox"
@@ -1490,15 +1540,25 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                         </span>
                       </td>
                       <td className="py-2.5 px-2.5 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-ink-light dark:text-ink-dark">
-                          <span
-                            className="w-5 h-5 rounded-md flex items-center justify-center shrink-0"
-                            style={{ backgroundColor: `${color}1C`, color }}
-                          >
-                            <Icon className="w-3 h-3" />
+                        {handleInlineCategorySelect && tx.type !== 'split_parent' ? (
+                          <LedgerInlineCategoryPopover
+                            tx={tx}
+                            categories={categories}
+                            color={color}
+                            variant="table"
+                            onSelectCategory={handleInlineCategorySelect}
+                          />
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 font-medium text-ink-light dark:text-ink-dark">
+                            <span
+                              className="w-5 h-5 rounded-md flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: `${color}1C`, color }}
+                            >
+                              <Icon className="w-3 h-3" />
+                            </span>
+                            <span>{tx.primary_category}</span>
                           </span>
-                          <span>{tx.primary_category}</span>
-                        </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-2.5 whitespace-nowrap text-ink-muted-light dark:text-ink-muted-dark">
                         {tx.secondary_category || '—'}
@@ -1551,10 +1611,10 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
             {groupedDisplayedTxs.map((group) => (
               <div key={group.date}>
-                {/* Prominent Day Group Header */}
+                {/* Prominent Sticky Day Group Header */}
                 <div
                   data-testid={`ledger-day-header-${group.date}`}
-                  className="px-4 py-2 bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-3"
+                  className="sticky top-0 z-10 px-4 py-2 bg-surface-muted-light/90 dark:bg-surface-muted-dark/90 backdrop-blur-xs border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-3"
                 >
                   <span className="text-xs font-semibold tracking-tight text-ink-light dark:text-ink-dark">
                     {formatDayHeaderLabel(group.date)}
@@ -1641,9 +1701,19 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                           </span>
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-semibold text-ink-light dark:text-ink-dark truncate">
-                                {tx.primary_category}
-                              </span>
+                              {handleInlineCategorySelect && tx.type !== 'split_parent' ? (
+                                <LedgerInlineCategoryPopover
+                                  tx={tx}
+                                  categories={categories}
+                                  color={color}
+                                  variant="list"
+                                  onSelectCategory={handleInlineCategorySelect}
+                                />
+                              ) : (
+                                <span className="text-sm font-semibold text-ink-light dark:text-ink-dark truncate">
+                                  {tx.primary_category}
+                                </span>
+                              )}
                               {tx.secondary_category && (
                                 <span
                                   className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium truncate max-w-[160px]"
@@ -1684,6 +1754,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                             isJustPinned={justPinnedId === tx.id}
                             onPinAsTemplate={handlePinAsTemplate}
                             onDuplicateTransaction={onDuplicateTransaction}
+                            onEditTransaction={onEditTransaction}
                             onDeleteTransaction={onDeleteTransaction}
                           />
                         </div>
@@ -1821,127 +1892,15 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
       />
 
       {/* Trash Drawer */}
-      <BottomSheetOrModal
+      <LedgerTrashModal
         open={trashOpen}
-        onClose={() => {
-          setTrashOpen(false);
-          setConfirmHardDeleteId(null);
-          setTrashError(null);
-        }}
-        title={`Trash (${trashedTxs.length})`}
-        subtitle="Restore deleted transactions or purge them permanently."
-        maxWidthClass="max-w-xl"
-      >
-        {trashError && (
-          <p className="mb-2 text-xs text-coral font-medium">{trashError}</p>
-        )}
-        {trashedTxs.length === 0 ? (
-          <div className="py-10 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
-            Trash is empty.
-          </div>
-        ) : (
-          <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08] max-h-[60vh] overflow-y-auto">
-            {trashedTxs.map((tx) => {
-              const isRowBusy = trashBusyId === tx.id;
-              return (
-                <div
-                  key={tx.id}
-                  className="py-3 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">
-                      {tx.primary_category}
-                      {tx.secondary_category ? ` · ${tx.secondary_category}` : ''}
-                    </p>
-                    <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate tabular-nums">
-                      {tx.date}
-                      {tx.notes ? ` · ${tx.notes}` : ''}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {privacyMask ? (
-                      <span className="text-xs font-semibold tabular-nums">
-                        {currency}••••
-                      </span>
-                    ) : (
-                      <TabularAmount
-                        amount={tx.amount}
-                        currency={currency}
-                        showSign
-                        colorize
-                        className="text-xs font-semibold"
-                      />
-                    )}
-
-                    {onRestoreTransaction && (
-                      <button
-                        type="button"
-                        disabled={isRowBusy}
-                        onClick={async () => {
-                          setTrashBusyId(tx.id);
-                          setTrashError(null);
-                          try {
-                            await onRestoreTransaction(tx.id);
-                          } catch (err) {
-                            setTrashError(
-                              err instanceof Error
-                                ? err.message
-                                : 'Failed to restore transaction.',
-                            );
-                          } finally {
-                            setTrashBusyId(null);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <Undo2 className="w-3 h-3" />
-                        <span>{isRowBusy ? 'Restoring…' : 'Restore'}</span>
-                      </button>
-                    )}
-
-                    {onHardDeleteTransaction &&
-                      (confirmHardDeleteId === tx.id ? (
-                        <button
-                          type="button"
-                          disabled={isRowBusy}
-                          onClick={async () => {
-                            setTrashBusyId(tx.id);
-                            setTrashError(null);
-                            try {
-                              await onHardDeleteTransaction(tx.id);
-                              setConfirmHardDeleteId(null);
-                            } catch (err) {
-                              setTrashError(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Failed to permanently delete transaction.',
-                              );
-                            } finally {
-                              setTrashBusyId(null);
-                            }
-                          }}
-                          className="rounded-full px-2.5 py-1 text-xs font-semibold bg-coral text-white cursor-pointer disabled:opacity-50"
-                        >
-                          {isRowBusy ? 'Deleting…' : 'Confirm Purge'}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isRowBusy}
-                          onClick={() => setConfirmHardDeleteId(tx.id)}
-                          className="rounded-full px-2.5 py-1 text-xs font-medium text-coral hover:bg-coral/10 transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          Delete Permanently
-                        </button>
-                      ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </BottomSheetOrModal>
+        onClose={() => setTrashOpen(false)}
+        trashedTxs={trashedTxs}
+        currency={currency}
+        privacyMask={privacyMask}
+        onRestoreTransaction={onRestoreTransaction}
+        onHardDeleteTransaction={onHardDeleteTransaction}
+      />
     </div>
   );
 };

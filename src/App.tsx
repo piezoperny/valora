@@ -23,8 +23,10 @@ import type {
 import {
   BottomSheetOrModal,
   Card,
+  ToastHost,
   ValoraLogo,
   ValoraWordmark,
+  type ToastItem,
 } from './components/ui';
 import { PwaUpdateBanner } from './components/ui/PwaUpdateBanner';
 import {
@@ -262,6 +264,16 @@ export function App() {
   const [manageCategoriesOpen, setManageCategoriesOpen] = useState(false);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [addEtfOpen, setAddEtfOpen] = useState(false);
+  const [toast, setToast] = useState<ToastItem | null>(null);
+  const toastSeqRef = useRef(0);
+
+  const showToast = useCallback((item: Omit<ToastItem, 'id'>) => {
+    toastSeqRef.current += 1;
+    setToast({
+      ...item,
+      id: `toast-${toastSeqRef.current}-${Date.now()}`,
+    });
+  }, []);
 
   // Sync Orchestrator & Conflict Resolution Modal
   const [syncState, setSyncState] = useState<SyncState>(() =>
@@ -851,6 +863,10 @@ export function App() {
 
       await client.executeBatch(statements);
       await client.syncMeta.setLocalDirty(true);
+      showToast({
+        message: 'Transaction updated',
+        tone: 'success',
+      });
     } else if (isSplit && payload.splits) {
       const parentId = createUuid();
       const now = Date.now();
@@ -900,6 +916,10 @@ export function App() {
 
       await client.executeBatch(statements);
       await client.syncMeta.setLocalDirty(true);
+      showToast({
+        message: payload.id ? 'Split transaction updated' : 'Split transaction saved',
+        tone: 'success',
+      });
     } else {
       await client.transactions.create({
         date: payload.date,
@@ -913,12 +933,26 @@ export function App() {
         refund_of_tx_id: payload.refund_of_tx_id ?? null,
         exclude_from_stats: payload.exclude_from_stats ?? 0,
       });
+      showToast({
+        message:
+          payload.type === 'deposit' ? 'Income saved' : 'Expense saved',
+        tone: 'success',
+      });
     }
   };
 
   const handleDeleteTransaction = async (id: string) => {
     const client = getDbClient();
     await client.transactions.softDelete(id);
+    showToast({
+      message: 'Moved to Trash',
+      tone: 'danger',
+      actionLabel: 'Undo',
+      onAction: async () => {
+        await client.transactions.restore(id);
+        showToast({ message: 'Transaction restored', tone: 'success' });
+      },
+    });
   };
 
   const handleRestoreTransaction = async (id: string) => {
@@ -954,6 +988,10 @@ export function App() {
     }));
     await client.executeBatch(statements);
     await client.syncMeta.setLocalDirty(true);
+    showToast({
+      message: `Imported ${rows.length} ${rows.length === 1 ? 'transaction' : 'transactions'}`,
+      tone: 'success',
+    });
   };
 
   const handleBulkUpdateCategory = async (
@@ -965,6 +1003,15 @@ export function App() {
     },
   ) => {
     if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const previousRows = transactions
+      .filter((t) => idSet.has(t.id) && t.type !== 'split_parent')
+      .map((t) => ({
+        id: t.id,
+        category_id: t.category_id,
+        primary_category: t.primary_category,
+        secondary_category: t.secondary_category,
+      }));
     const client = getDbClient();
     const now = Date.now();
     const statements = ids.map((id) => ({
@@ -981,10 +1028,47 @@ export function App() {
     }));
     await client.executeBatch(statements);
     await client.syncMeta.setLocalDirty(true);
+    const count = previousRows.length || ids.length;
+    showToast({
+      message:
+        count === 1
+          ? `Category set to ${category.primary_category}`
+          : `Updated category for ${count} transactions`,
+      tone: 'success',
+      actionLabel: previousRows.length > 0 ? 'Undo' : undefined,
+      onAction:
+        previousRows.length > 0
+          ? async () => {
+              const undoNow = Date.now();
+              await client.executeBatch(
+                previousRows.map((prev) => ({
+                  sql: `UPDATE transactions
+                        SET category_id = ?, primary_category = ?, secondary_category = ?, updated_at_ms = ?
+                        WHERE id = ? AND type != 'split_parent'`,
+                  bind: [
+                    prev.category_id,
+                    prev.primary_category,
+                    prev.secondary_category,
+                    undoNow,
+                    prev.id,
+                  ],
+                })),
+              );
+              await client.syncMeta.setLocalDirty(true);
+            }
+          : undefined,
+    });
   };
 
   const handleBulkToggleExclude = async (ids: string[], exclude: boolean) => {
     if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const previousRows = transactions
+      .filter((t) => idSet.has(t.id))
+      .map((t) => ({
+        id: t.id,
+        exclude_from_stats: t.exclude_from_stats,
+      }));
     const client = getDbClient();
     const now = Date.now();
     const statements = ids.map((id) => ({
@@ -995,6 +1079,28 @@ export function App() {
     }));
     await client.executeBatch(statements);
     await client.syncMeta.setLocalDirty(true);
+    showToast({
+      message: exclude
+        ? `Excluded ${ids.length} ${ids.length === 1 ? 'transaction' : 'transactions'} from stats`
+        : `Included ${ids.length} ${ids.length === 1 ? 'transaction' : 'transactions'} in stats`,
+      tone: 'default',
+      actionLabel: previousRows.length > 0 ? 'Undo' : undefined,
+      onAction:
+        previousRows.length > 0
+          ? async () => {
+              const undoNow = Date.now();
+              await client.executeBatch(
+                previousRows.map((prev) => ({
+                  sql: `UPDATE transactions
+                        SET exclude_from_stats = ?, updated_at_ms = ?
+                        WHERE id = ? OR parent_tx_id = ?`,
+                  bind: [prev.exclude_from_stats, undoNow, prev.id, prev.id],
+                })),
+              );
+              await client.syncMeta.setLocalDirty(true);
+            }
+          : undefined,
+    });
   };
 
   const handleBulkMoveToTrash = async (ids: string[]) => {
@@ -1009,6 +1115,27 @@ export function App() {
     }));
     await client.executeBatch(statements);
     await client.syncMeta.setLocalDirty(true);
+    showToast({
+      message: `Moved ${ids.length} ${ids.length === 1 ? 'transaction' : 'transactions'} to Trash`,
+      tone: 'danger',
+      actionLabel: 'Undo',
+      onAction: async () => {
+        const undoNow = Date.now();
+        await client.executeBatch(
+          ids.map((id) => ({
+            sql: `UPDATE transactions
+                  SET deleted_at_ms = NULL, updated_at_ms = ?
+                  WHERE id = ? OR parent_tx_id = ?`,
+            bind: [undoNow, id, id],
+          })),
+        );
+        await client.syncMeta.setLocalDirty(true);
+        showToast({
+          message: `Restored ${ids.length} ${ids.length === 1 ? 'transaction' : 'transactions'}`,
+          tone: 'success',
+        });
+      },
+    });
   };
 
   const handleSaveAccountSnapshot = async (
@@ -1669,6 +1796,7 @@ export function App() {
                   onBulkMoveToTrash={handleBulkMoveToTrash}
                   onRestoreTransaction={handleRestoreTransaction}
                   onHardDeleteTransaction={handleHardDeleteTransaction}
+                  onNotify={(message) => showToast({ message, tone: 'success' })}
                 />
               )}
 
@@ -2019,6 +2147,10 @@ export function App() {
           </div>
         </div>
       </BottomSheetOrModal>
+      <ToastHost
+        toast={toast}
+        onDismiss={(id) => setToast((curr) => (curr?.id === id ? null : curr))}
+      />
       <PwaUpdateBanner />
     </div>
   );
