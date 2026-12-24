@@ -28,6 +28,9 @@ import type {
 import {
   BottomSheetOrModal,
   Card,
+  hasOpenModal,
+  KeyboardShortcutsModal,
+  ScreenSkeleton,
   ToastHost,
   ValoraLogo,
   ValoraWordmark,
@@ -49,6 +52,7 @@ import {
   type CsvImportRowInput,
   type QuickAddTransactionPayload,
 } from './components/forms';
+import { EditEtfPositionModal } from './components/forms/EditEtfPositionModal';
 import { HomeScreen } from './screens/HomeScreen';
 import { PortfolioScreen } from './screens/PortfolioScreen';
 const LedgerScreen = React.lazy(() =>
@@ -210,6 +214,9 @@ export function App() {
   const [manageCategoriesOpen, setManageCategoriesOpen] = useState(false);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [addEtfOpen, setAddEtfOpen] = useState(false);
+  const [editingHolding, setEditingHolding] = useState<Holding | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const pendingLedgerSearchFocusRef = useRef(false);
   const [toast, setToast] = useState<ToastItem | null>(null);
   const toastSeqRef = useRef(0);
 
@@ -582,6 +589,38 @@ export function App() {
 
   // Desktop keyboard shortcuts: 'N' -> Quick-Add, '/' -> focus Ledger search
   useEffect(() => {
+    if (activeTab !== 'ledger' || !pendingLedgerSearchFocusRef.current) return;
+    let cancelled = false;
+    let attempts = 0;
+    const tryFocus = () => {
+      if (cancelled || !pendingLedgerSearchFocusRef.current) return;
+      if (ledgerSearchRef.current) {
+        pendingLedgerSearchFocusRef.current = false;
+        ledgerSearchRef.current.focus();
+        return;
+      }
+      attempts += 1;
+      if (attempts < 40) {
+        window.requestAnimationFrame(tryFocus);
+      } else {
+        pendingLedgerSearchFocusRef.current = false;
+      }
+    };
+    window.requestAnimationFrame(tryFocus);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    const TAB_BY_DIGIT: Record<string, NavTab> = {
+      '1': 'home',
+      '2': 'ledger',
+      '3': 'portfolio',
+      '4': 'snapshots',
+      '5': 'insights',
+      '6': 'vault',
+    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!dbReady || !pinUnlocked) return;
       if (
@@ -589,8 +628,11 @@ export function App() {
         manageCategoriesOpen ||
         addAccountOpen ||
         addEtfOpen ||
+        Boolean(editingHolding) ||
+        shortcutsOpen ||
         conflictModalOpen ||
         Boolean(retireTarget) ||
+        hasOpenModal() ||
         Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
       ) {
         return;
@@ -611,10 +653,21 @@ export function App() {
         setQuickAddOpen(true);
       } else if (e.key === '/') {
         e.preventDefault();
+        pendingLedgerSearchFocusRef.current = true;
         setActiveTab('ledger');
-        requestAnimationFrame(() => {
-          ledgerSearchRef.current?.focus();
-        });
+        if (ledgerSearchRef.current) {
+          pendingLedgerSearchFocusRef.current = false;
+          ledgerSearchRef.current.focus();
+        }
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        setPrivacyMask((prev) => !prev);
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen(true);
+      } else if (TAB_BY_DIGIT[e.key]) {
+        e.preventDefault();
+        setActiveTab(TAB_BY_DIGIT[e.key]);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -626,6 +679,8 @@ export function App() {
     manageCategoriesOpen,
     addAccountOpen,
     addEtfOpen,
+    editingHolding,
+    shortcutsOpen,
     conflictModalOpen,
     retireTarget,
   ]);
@@ -1814,6 +1869,11 @@ export function App() {
                   setEditingTx(null);
                   setQuickAddOpen(true);
                 }}
+                onEditTransaction={(tx) => {
+                  setTxModalMode('edit');
+                  setEditingTx(tx);
+                  setQuickAddOpen(true);
+                }}
                 onAddAccount={() => setAddAccountOpen(true)}
                 onAddEtf={() => setAddEtfOpen(true)}
                 onUpsertCategoryBudget={handleUpsertCategoryBudget}
@@ -1822,13 +1882,7 @@ export function App() {
               />
             )}
 
-            <React.Suspense
-              fallback={
-                <div className="py-16 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                  Loading view…
-                </div>
-              }
-            >
+            <React.Suspense fallback={<ScreenSkeleton />}>
               {activeTab === 'ledger' && (
                 <LedgerScreen
                   transactions={transactions}
@@ -1885,6 +1939,7 @@ export function App() {
                   onLogTrade={handleLogTrade}
                   onDeleteTrade={handleDeleteTrade}
                   onUpdateHoldingPrice={handleUpdateHoldingPrice}
+                  onEditHolding={(h) => setEditingHolding(h)}
                   onOpenAddHolding={() => setAddEtfOpen(true)}
                   onRetireHolding={(h) =>
                     setRetireTarget({ kind: 'holding', entity: h })
@@ -2071,6 +2126,46 @@ export function App() {
         defaultCurrency={settings.currency_code || 'EUR'}
         existingPortfolioGroups={existingPortfolioGroups}
         onSubmit={handleAddEtf}
+      />
+
+      <EditEtfPositionModal
+        open={editingHolding !== null}
+        holding={editingHolding}
+        latestSnapshot={
+          editingHolding
+            ? holdingSnapshots
+                .filter(
+                  (s) =>
+                    s.deleted_at_ms === null &&
+                    s.holding_id === editingHolding.id,
+                )
+                .sort((a, b) => b.year_month.localeCompare(a.year_month))[0] ??
+              null
+            : null
+        }
+        currency={currency}
+        onClose={() => setEditingHolding(null)}
+        onSave={async (holding, newShares, newUnitPrice) => {
+          const ym = new Date().toISOString().slice(0, 7);
+          const client = getDbClient();
+          await client.snapshots.upsertHoldingSnapshot(
+            ym,
+            holding.id,
+            newShares,
+            newUnitPrice,
+          );
+          await loadAllData();
+          setEditingHolding(null);
+          showToast({
+            message: `Updated ${holding.symbol} position`,
+            tone: 'success',
+          });
+        }}
+      />
+
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       {/* Smart Row-Level Sync Conflict Resolution Modal */}

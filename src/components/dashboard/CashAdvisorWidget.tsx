@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Minus, Plus, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { Eye, Minus, Plus, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { getCurrentYearMonth } from '../../domain/analytics';
 import {
   CASH_ADVISOR_SETTING_KEY,
@@ -65,6 +65,11 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
   const [extraReserveDraft, setExtraReserveDraft] = useState<string>(() =>
     config.extraCashReserve > 0 ? String(config.extraCashReserve) : '',
   );
+  const [tuneRevealed, setTuneRevealed] = useState(false);
+
+  useEffect(() => {
+    setTuneRevealed(false);
+  }, [privacyMask]);
 
   useEffect(() => {
     setManualExpenseDraft(
@@ -518,7 +523,7 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
                 >
                   Monthly expense override
                 </label>
-                {config.manualMonthlyExpense !== null ? (
+                {config.manualMonthlyExpense !== null && (!privacyMask || tuneRevealed) ? (
                   <button
                     type="button"
                     onClick={() => updateConfig({ manualMonthlyExpense: null })}
@@ -529,27 +534,44 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
                   </button>
                 ) : null}
               </div>
-              <input
-                id="cash-advisor-manual-expense"
-                type="number"
-                min={0}
-                step={50}
-                inputMode="decimal"
-                value={manualExpenseDraft}
-                onChange={(e) => setManualExpenseDraft(e.target.value)}
-                onBlur={() => handleManualExpenseCommit(manualExpenseDraft)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    handleManualExpenseCommit(manualExpenseDraft);
+              {privacyMask && !tuneRevealed ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] px-2.5 py-1.5 text-xs">
+                  <span className="tabular-nums text-ink-muted-light dark:text-ink-muted-dark">
+                    {currency}••••
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="cash-advisor-reveal-btn"
+                    onClick={() => setTuneRevealed(true)}
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] cursor-pointer"
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Reveal to edit</span>
+                  </button>
+                </div>
+              ) : (
+                <input
+                  id="cash-advisor-manual-expense"
+                  type="number"
+                  min={0}
+                  step={50}
+                  inputMode="decimal"
+                  value={manualExpenseDraft}
+                  onChange={(e) => setManualExpenseDraft(e.target.value)}
+                  onBlur={() => handleManualExpenseCommit(manualExpenseDraft)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      handleManualExpenseCommit(manualExpenseDraft);
+                    }
+                  }}
+                  placeholder={
+                    advisor.computedAvgMonthlyExpense > 0
+                      ? `Auto (${currency}${Math.round(advisor.computedAvgMonthlyExpense).toLocaleString()})`
+                      : `Auto (${currency}0)`
                   }
-                }}
-                placeholder={
-                  advisor.computedAvgMonthlyExpense > 0
-                    ? `Auto (${currency}${Math.round(advisor.computedAvgMonthlyExpense).toLocaleString()})`
-                    : `Auto (${currency}0)`
-                }
-                className="w-full rounded-xl bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] px-2.5 py-1.5 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-pine/40"
-              />
+                  className="w-full rounded-xl bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] px-2.5 py-1.5 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-pine/40"
+                />
+              )}
             </div>
           </div>
 
@@ -561,23 +583,39 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
             >
               Extra cash reserve ({currency}) — optional one-off upcoming costs
             </label>
-            <input
-              id="cash-advisor-extra-reserve"
-              type="number"
-              min={0}
-              step={100}
-              inputMode="decimal"
-              value={extraReserveDraft}
-              onChange={(e) => setExtraReserveDraft(e.target.value)}
-              onBlur={() => handleExtraReserveCommit(extraReserveDraft)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  handleExtraReserveCommit(extraReserveDraft);
-                }
-              }}
-              placeholder="0"
-              className="w-full rounded-xl bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] px-2.5 py-1.5 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-pine/40"
-            />
+            {privacyMask && !tuneRevealed ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] px-2.5 py-1.5 text-xs">
+                <span className="tabular-nums text-ink-muted-light dark:text-ink-muted-dark">
+                  {currency}••••
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTuneRevealed(true)}
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] cursor-pointer"
+                >
+                  <Eye className="w-3 h-3" />
+                  <span>Reveal to edit</span>
+                </button>
+              </div>
+            ) : (
+              <input
+                id="cash-advisor-extra-reserve"
+                type="number"
+                min={0}
+                step={100}
+                inputMode="decimal"
+                value={extraReserveDraft}
+                onChange={(e) => setExtraReserveDraft(e.target.value)}
+                onBlur={() => handleExtraReserveCommit(extraReserveDraft)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    handleExtraReserveCommit(extraReserveDraft);
+                  }
+                }}
+                placeholder="0"
+                className="w-full rounded-xl bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08] px-2.5 py-1.5 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-pine/40"
+              />
+            )}
           </div>
         </div>
       ) : null}

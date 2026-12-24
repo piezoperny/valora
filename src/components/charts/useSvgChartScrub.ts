@@ -120,7 +120,7 @@ export function useSvgChartScrub({
   const onPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       if (pointXs.length === 0) return;
-      if (e.pointerType !== 'mouse' && !draggingRef.current) return;
+      if ((e.pointerType === 'touch' || e.pointerType === 'pen') && !draggingRef.current) return;
       const idx = resolveNearestIndex(e.clientX, e.clientY);
       if (idx !== null) setActiveIndex(idx);
     },

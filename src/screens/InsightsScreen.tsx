@@ -1596,7 +1596,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-black/[0.06] dark:border-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark">
-                          <th className="py-2 pr-3 font-medium sticky left-0 bg-surface-light dark:bg-surface-dark">
+                          <th className="py-2 pr-3 font-medium sticky left-0 z-10 bg-surface-light dark:bg-surface-dark border-r border-black/[0.06] dark:border-white/[0.08]">
                             Category
                           </th>
                           {pivotResult.columns.map((col) => (
@@ -1615,7 +1615,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                       <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                         {pivotResult.rows.map((row) => (
                           <tr key={row.rowKey}>
-                            <td className="py-2 pr-3 font-medium whitespace-nowrap sticky left-0 bg-surface-light dark:bg-surface-dark">
+                            <td className="py-2 pr-3 font-medium whitespace-nowrap sticky left-0 z-10 bg-surface-light dark:bg-surface-dark border-r border-black/[0.06] dark:border-white/[0.08]">
                               <span>{row.primaryCategory}</span>
                               {row.secondaryCategory && (
                                 <span className="text-ink-muted-light dark:text-ink-muted-dark">
@@ -1700,9 +1700,10 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                                     />
                                   )}
                                   {pivotShowDelta && delta !== null && delta !== undefined && (
-                                    <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark">
-                                      {delta >= 0 ? '+' : ''}
-                                      {delta.toFixed(0)}%
+                                    <span className="block text-[10px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                                      {privacyMask
+                                        ? '••%'
+                                        : `${delta >= 0 ? '+' : ''}${delta.toFixed(0)}%`}
                                     </span>
                                   )}
                                 </td>
@@ -1751,7 +1752,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                       </tbody>
                       <tfoot>
                         <tr className="border-t-2 border-black/[0.08] dark:border-white/[0.1] font-semibold">
-                          <td className="py-2.5 pr-3 sticky left-0 bg-surface-light dark:bg-surface-dark">
+                          <td className="py-2.5 pr-3 sticky left-0 z-10 bg-surface-light dark:bg-surface-dark border-r border-black/[0.06] dark:border-white/[0.08]">
                             Total
                           </td>
                           {pivotResult.columns.map((col) => {

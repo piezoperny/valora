@@ -7,6 +7,7 @@ import { Card } from '../ui/Card';
 import { PillBadge } from '../ui/PillBadge';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { TabularAmount } from '../ui/TabularAmount';
+import { useSvgChartScrub } from './useSvgChartScrub';
 
 export type PortfolioChartMode = 'value' | 'return';
 
@@ -136,7 +137,6 @@ export const PortfolioPerformanceChart: React.FC<
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [chartWidth, setChartWidth] = useState<number>(DEFAULT_CHART_WIDTH);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
   const uid = useId().replace(/:/g, '');
   const valuePineGradId = `portfolioValuePineGrad-${uid}`;
   const pineGradId = `portfolioPineGrad-${uid}`;
@@ -296,28 +296,18 @@ export const PortfolioPerformanceChart: React.FC<
     };
   }, [series, mode, height, chartWidth]);
 
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!svgRef.current || !chartGeometry || chartGeometry.mainPts.length === 0) {
-      return;
-    }
-    const svgX = clientToSvgX(
-      svgRef.current,
-      e.clientX,
-      e.clientY,
-      chartWidth,
-      height,
-    );
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < chartGeometry.mainPts.length; i++) {
-      const d = Math.abs(chartGeometry.mainPts[i].x - svgX);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
-      }
-    }
-    setActiveIndex(bestIdx);
-  };
+  const pointXs = useMemo(
+    () => (chartGeometry ? chartGeometry.mainPts.map((p) => p.x) : []),
+    [chartGeometry],
+  );
+
+  const { svgRef, svgHandlers } = useSvgChartScrub({
+    pointXs,
+    viewBoxWidth: chartWidth,
+    viewBoxHeight: height,
+    resetKey: `${mode}:${range}:${series.length}`,
+    onChangeIndex: setActiveIndex,
+  });
 
   const activePt =
     activeIndex !== null && chartGeometry?.mainPts[activeIndex]
@@ -526,11 +516,11 @@ export const PortfolioPerformanceChart: React.FC<
                 viewBox={`0 0 ${chartWidth} ${height}`}
                 className="w-full overflow-visible touch-none select-none cursor-crosshair"
                 style={{ height }}
-                onPointerDown={handlePointerMove}
-                onPointerMove={handlePointerMove}
-                onPointerUp={() => setActiveIndex(null)}
-                onPointerLeave={() => setActiveIndex(null)}
-                onPointerCancel={() => setActiveIndex(null)}
+                {...svgHandlers}
+                onPointerUp={(e) => {
+                  svgHandlers.onPointerUp(e);
+                  setActiveIndex(null);
+                }}
                 role="img"
                 aria-label={
                   mode === 'value'

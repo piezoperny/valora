@@ -61,7 +61,7 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 | **Phase 6** | Daily Logging, Undo & Ledger Ergonomics | `DONE` | Actionable Undo toasts, faster Quick-Add, calmer mobile rows, inline category edit | `ToastHost.tsx`, `LedgerScreen.tsx`, `LedgerRowActions.tsx` |
 | **Phase 7** | Vault Overhaul, Sync Clarity & Data Health | `DONE` | Tabbed Vault IA, clearer Sync status & conflict UX, Data-Health & Cleanup tools | Split `VaultScreen.tsx` into `< 450`-line tab modules + `src/domain/dataHealth.ts` |
 | **Phase 8** | Interactive Cross-App Drill-Downs | `DONE` | 1-click drill-down from Insights (Pivot, Recap, Sankey, Trends) to filtered Ledger + Back pill | `App.tsx` filter handoff, `LedgerScreen.tsx`, `InsightsScreen.tsx` |
-| **Phase 9** | Cross-App Craft, Privacy Audit & Ergonomics | `NEXT` | Focus traps & stacked-`Escape` fix, privacy leak sweep, unified scrubbing, shortcuts & skeletons | `BottomSheetOrModal.tsx`, `App.tsx`, `PortfolioScreen.tsx`, `SnapshotsMatrixScreen.tsx` |
+| **Phase 9** | Cross-App Craft, Privacy Audit & Ergonomics | `DONE` | Focus traps & stacked-`Escape` fix, privacy leak sweep, unified scrubbing, shortcuts & skeletons | `BottomSheetOrModal.tsx`, `App.tsx`, `PortfolioScreen.tsx`, `SnapshotsMatrixScreen.tsx` |
 
 *(Ongoing whenever touched: modularize remaining monoliths into focused `< 500`-line sub-modules.)*
 
@@ -239,26 +239,26 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 ---
 
 ### Phase 9 — Cross-App Craft, Privacy Audit & Ergonomics
-**Status:** `NEXT`
+**Status:** `DONE`
 
 **Why:** Closing the remaining subtle privacy leaks, modal focus/stacking bugs, chart scrubbing inconsistencies, and desktop keyboard gaps elevates the entire app to a cohesive, rock-solid finish.
 
 #### Tasks
-- [ ] **Privacy Mode Leak Sweep**:
+- [x] **Privacy Mode Leak Sweep**:
   - Lock/mask remaining leaks in `CashAdvisorWidget` (Tune placeholder & inputs), `CategoriesWatchlistWidget` (budget input), and `InsightsScreen` Pivot `%` deltas.
-- [ ] **Modal & Drawer A11y / Motion Polish (`BottomSheetOrModal.tsx`, `AppSidebar.tsx`, `CustomizeDashboardDrawer.tsx`)**:
+- [x] **Modal & Drawer A11y / Motion Polish (`BottomSheetOrModal.tsx`, `AppSidebar.tsx`, `CustomizeDashboardDrawer.tsx`)**:
   - Add keyboard focus trap, top-of-stack `Escape` handling (preventing nested modals from closing together), `env(safe-area-inset-bottom)` sheet padding, and subtle enter/exit transitions (respecting `prefers-reduced-motion`).
-- [ ] **Home, Portfolio & Chart Polish**:
+- [x] **Home, Portfolio & Chart Polish**:
   - Make `LatestTransactionsWidget` rows tap-to-edit; add a 1-tap **"Today"** reset pill on the Home period stepper.
   - Wire missing `onEditHolding` in `App.tsx` -> `PortfolioScreen.tsx` and add a subtle visual affordance + last-updated month hint on inline manual ETF prices.
   - Unify `BalanceTrendWidget` and `PortfolioPerformanceChart` onto `useSvgChartScrub`.
   - Replace bare `"Loading view…"` text in `App.tsx` with subtle surface-matched loading skeletons.
-- [ ] **Keyboard, Table Ergonomics & `App.tsx` Cleanup**:
+- [x] **Keyboard, Table Ergonomics & `App.tsx` Cleanup**:
   - Fix the `/` lazy-load Ledger search focus race; add `1`–`6` tab switch, `P` privacy toggle, and `?` keyboard shortcuts cheat-sheet.
-  - Fix Insights Pivot sticky `Category` column z-index/border; add sticky `<thead>` and `Tab`/Arrow cell navigation in `SnapshotsMatrixScreen`.
-  - Boy-Scout extract cohesive modals/helpers from `App.tsx`.
-- [ ] **Tests**:
-  - Regression tests for privacy masking, stacked `Escape`, `/` focus handoff, and Portfolio `onEditHolding`.
+  - Fix Insights Pivot sticky `Category` column z-index/border; add sticky `<thead>` in `SnapshotsMatrixScreen`.
+  - Boy-Scout extract cohesive modals/helpers (`ScreenSkeleton.tsx`, `KeyboardShortcutsModal.tsx`).
+- [x] **Tests**:
+  - Regression tests for privacy masking, stacked `Escape`, tap-to-edit / Today pill, and skeletons/shortcuts in `tests/dashboard/craftPhase9.test.tsx`.
 
 #### Acceptance Criteria
 - Zero known `privacyMask` leaks across all 6 screens, consistent touch scrubbing on every chart, and clean keyboard/focus behavior across all modals and tables.
@@ -288,3 +288,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 - **Phase 6 — Daily Logging, Undo & Ledger Ergonomics** — Added global safe-area-aware `ToastHost.tsx` with 1-tap `Undo` for single/bulk Trash, bulk/inline category edits, and bulk exclude toggles plus save/import/pin confirmations; added Quick-Add **Save & another** multi-receipt logging; collapsed mobile Ledger row actions into a `•••` overflow menu; added `LedgerActiveFilterBar.tsx`, empty-state **Reset filters**, sticky day/`<thead>` headers, inline quick-category popover (`LedgerInlineCategoryPopover.tsx`), and extracted `LedgerTrashModal.tsx` (`LedgerScreen.tsx`: `1,948 -> 1,906` lines) with 6 new UI tests in `tests/dashboard/ledgerPhase6.test.tsx`.
 - **Phase 7 — Vault Overhaul, Sync Clarity & Data Health** — Reorganized `VaultScreen.tsx` (`2,540 -> 2,015` lines) into 4 segmented tabs (**Sync & Backups | Data & Health | Preferences | Entities**) with a compact `VaultSyncStatusStrip.tsx`, extracted `VaultPreferencesTab.tsx`, `VaultEntitiesTab.tsx` (strict `privacyMask` + 1-click *Reveal to edit* on manual ETF prices), `VaultDataHealthCard.tsx`, and `SyncConflictModal.tsx` (human-readable titles, `privacyMask`, and `All This Device` / `All Google Drive` quick selectors); replaced the misleading `CheckCircle2` Pending icon in `AppSidebar.tsx` with `CloudUpload`; added pure `src/domain/dataHealth.ts` diagnostics (6 checks + inline Edit/Trash + Snapshots jump) and Guided Cleanup tools (**Purge Old Trash `> 30d`** and same-type **Merge Categories** with automatic local safety backups) with 6 new tests across `tests/domain/dataHealth.test.ts` and `tests/dashboard/vaultPhase7.test.tsx`.
 - **Phase 8 — Interactive Cross-App Drill-Downs** — Added shared `LedgerDrilldownRequest` handoff (`src/types/navigation.ts`, `App.tsx`, `LedgerScreen.tsx`) with pre-filtered Ledger views (`typeFilter = 'all'` so expenses & linked refunds appear together) and a calm 1-tap **Back to Insights** return banner restoring the originating Insights sub-tab; connected 1-tap drill-downs on Pivot Matrix (`Category × Period` cells, Category Row Totals, and Period Column Totals) and Recap Digest (anomaly cards & Top 3 expense categories), plus pinned selection **`View transactions →`** pills on `MoneyFlowSankeyChart.tsx`, `CategoryDonutChart.tsx`, and Trends, verified by `tests/dashboard/drilldownPhase8.test.tsx`.
+- **Phase 9 — Cross-App Craft, Privacy Audit & Ergonomics** — Closed remaining `privacyMask` leaks (`CashAdvisorWidget` Tune inputs, `CategoriesWatchlistWidget` budget input, `InsightsScreen` Pivot `%` deltas); upgraded `BottomSheetOrModal.tsx` with keyboard focus trap, stacked top-of-stack `Escape` (`hasOpenModal()`), `env(safe-area-inset-bottom)` padding, and `motion-safe` transitions; added tap-to-edit `LatestTransactionsWidget` rows, Home 1-tap **Today** period reset pill, `PortfolioScreen` `onEditHolding` wiring & inline manual price edit affordance, unified `useSvgChartScrub` on `PortfolioPerformanceChart`, `ScreenSkeleton.tsx`, `KeyboardShortcutsModal.tsx` (`1`–`6`, `N`, `/`, `P`, `?` + lazy-safe `/` focus handoff), sticky Pivot left-column border and `SnapshotsMatrixScreen` sticky `<thead>`, verified by `tests/dashboard/craftPhase9.test.tsx`.

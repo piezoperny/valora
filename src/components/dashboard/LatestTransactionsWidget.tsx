@@ -12,6 +12,7 @@ export interface LatestTransactionsWidgetProps {
   currency?: string;
   privacyMask?: boolean;
   onAddTransaction?: () => void;
+  onEditTransaction?: (tx: Transaction) => void;
   onViewAll?: () => void;
 }
 
@@ -24,6 +25,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
   currency = '€',
   privacyMask = false,
   onAddTransaction,
+  onEditTransaction,
   onViewAll,
 }) => {
   const categoryMap = useMemo(() => {
@@ -119,10 +121,31 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
             const Icon = getCategoryIcon(tx.primary_category, cat?.icon_key);
             const isIncome = tx.type === 'deposit' || tx.amount > 0;
 
+            const interactive = Boolean(onEditTransaction);
+
             return (
               <div
                 key={tx.id}
-                className="py-2.5 flex items-center justify-between gap-3"
+                data-testid={`latest-tx-row-${tx.id}`}
+                role={interactive ? 'button' : undefined}
+                tabIndex={interactive ? 0 : undefined}
+                onClick={interactive ? () => onEditTransaction?.(tx) : undefined}
+                onKeyDown={
+                  interactive
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onEditTransaction?.(tx);
+                        }
+                      }
+                    : undefined
+                }
+                className={[
+                  'py-2.5 flex items-center justify-between gap-3',
+                  interactive
+                    ? 'rounded-xl -mx-2 px-2 hover:bg-surface-muted-light/60 dark:hover:bg-surface-muted-dark/60 transition-colors cursor-pointer'
+                    : '',
+                ].join(' ')}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div

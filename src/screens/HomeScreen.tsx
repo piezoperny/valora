@@ -62,6 +62,7 @@ export interface HomeScreenProps {
   onNavigate?: (tab: 'home' | 'ledger' | 'portfolio' | 'snapshots' | 'insights' | 'vault') => void;
   onStartMonthlyCheckIn?: (yearMonth: string) => void;
   onAddTransaction?: () => void;
+  onEditTransaction?: (tx: Transaction) => void;
   onAddAccount?: () => void;
   onAddEtf?: () => void;
   onUpsertCategoryBudget?: (input: {
@@ -90,6 +91,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigate,
   onStartMonthlyCheckIn,
   onAddTransaction,
+  onEditTransaction,
   onAddAccount,
   onUpsertCategoryBudget,
   onReorderCategoryBudgets,
@@ -211,6 +213,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             currency={currency}
             privacyMask={privacyMask}
             onAddTransaction={onAddTransaction}
+            onEditTransaction={onEditTransaction}
             onViewAll={onNavigate ? () => onNavigate('ledger') : undefined}
           />
         );
@@ -331,6 +334,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               { value: 'all', label: 'All' },
             ]}
           />
+
+          {((period.mode === 'month' && period.yearMonth !== currentYm) ||
+            (period.mode === 'year' && period.year !== currentYm.slice(0, 4))) && (
+            <button
+              type="button"
+              data-testid="home-period-today-btn"
+              onClick={() =>
+                setPeriod((prev) =>
+                  prev.mode === 'year'
+                    ? { ...prev, year: currentYm.slice(0, 4) }
+                    : { ...prev, yearMonth: currentYm },
+                )
+              }
+              className="rounded-full px-3 py-1.5 text-xs font-semibold bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer"
+            >
+              Today
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

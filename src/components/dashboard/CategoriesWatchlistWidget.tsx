@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, BookmarkPlus, Pencil, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookmarkPlus, Eye, Pencil, X } from 'lucide-react';
 import { computeCategoriesWatchlist } from '../../domain/paceAndWatchlist';
 import { getDbClient } from '../../db';
 import type {
@@ -52,9 +52,14 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
   const [budgetInput, setBudgetInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [budgetRevealed, setBudgetRevealed] = useState(false);
   const [trailingMonths, setTrailingMonths] = useState<6 | 12>(() =>
     settings?.watchlist_trailing_months === '12' ? 12 : 6,
   );
+
+  useEffect(() => {
+    setBudgetRevealed(false);
+  }, [privacyMask]);
 
   useEffect(() => {
     if (settings?.watchlist_trailing_months === '12') {
@@ -280,15 +285,32 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
               />
             )}
 
-            <input
-              type="number"
-              min="0"
-              step="1"
-              value={budgetInput}
-              onChange={(e) => setBudgetInput(e.target.value)}
-              placeholder={`Monthly budget (${currency}, optional)`}
-              className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]"
-            />
+            {privacyMask && !budgetRevealed ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]">
+                <span className="tabular-nums text-ink-muted-light dark:text-ink-muted-dark">
+                  {currency}••••
+                </span>
+                <button
+                  type="button"
+                  data-testid="watchlist-budget-reveal-btn"
+                  onClick={() => setBudgetRevealed(true)}
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold bg-surface-muted-light dark:bg-surface-muted-dark cursor-pointer"
+                >
+                  <Eye className="w-3 h-3" />
+                  <span>Reveal to edit</span>
+                </button>
+              </div>
+            ) : (
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={budgetInput}
+                onChange={(e) => setBudgetInput(e.target.value)}
+                placeholder={`Monthly budget (${currency}, optional)`}
+                className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]"
+              />
+            )}
           </div>
           <div className="flex justify-end gap-2">
             <button

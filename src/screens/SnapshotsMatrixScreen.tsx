@@ -1435,11 +1435,11 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         </div>
 
         <Card padding="none" className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[75vh]">
             <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-black/[0.06] dark:border-white/[0.08] bg-surface-muted-light/70 dark:bg-surface-muted-dark/70">
-                  <th className="sticky left-0 z-10 bg-surface-muted-light dark:bg-surface-muted-dark text-left px-3 py-2.5 font-semibold min-w-[170px] border-r border-black/[0.06] dark:border-white/[0.08]">
+              <thead className="sticky top-0 z-20">
+                <tr className="border-b border-black/[0.06] dark:border-white/[0.08] bg-surface-muted-light/95 dark:bg-surface-muted-dark/95 backdrop-blur-xs">
+                  <th className="sticky left-0 z-30 bg-surface-muted-light dark:bg-surface-muted-dark text-left px-3 py-2.5 font-semibold min-w-[170px] border-r border-black/[0.06] dark:border-white/[0.08]">
                     {selectedYear} Matrix
                   </th>
                   {yearColumns.map((col) => {

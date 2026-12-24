@@ -520,20 +520,31 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                               <button
                                 type="button"
                                 disabled={privacyMask}
+                                data-testid={`portfolio-inline-price-${pos.holding.id}`}
                                 onClick={() => startInlinePriceEdit(pos)}
                                 title={
                                   privacyMask
                                     ? 'Disable privacy mode to edit price'
-                                    : 'Click to update price'
+                                    : 'Click to update manual unit price'
                                 }
-                                className="inline-flex items-center rounded-lg px-2 py-1 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-75"
+                                className="group inline-flex flex-col items-end rounded-lg px-2 py-1 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-75"
                               >
-                                <TabularAmount
-                                  amount={pos.unitPrice}
-                                  currency={currency}
-                                  privacyMask={privacyMask}
-                                  className="text-xs font-medium"
-                                />
+                                <span className="inline-flex items-center gap-1 border-b border-dashed border-black/20 dark:border-white/25 group-hover:border-sage-mint">
+                                  <TabularAmount
+                                    amount={pos.unitPrice}
+                                    currency={currency}
+                                    privacyMask={privacyMask}
+                                    className="text-xs font-medium"
+                                  />
+                                  {!privacyMask && (
+                                    <Pencil className="w-2.5 h-2.5 text-ink-muted-light dark:text-ink-muted-dark group-hover:text-sage-mint transition-colors" />
+                                  )}
+                                </span>
+                                {pos.yearMonth && (
+                                  <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                                    {pos.yearMonth}
+                                  </span>
+                                )}
                               </button>
                             )}
                           </td>
