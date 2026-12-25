@@ -459,11 +459,11 @@ export const VaultEntitiesTab: React.FC<VaultEntitiesTabProps> = ({
                   className="flex items-center justify-between rounded-xl px-3 py-1.5 bg-surface-muted-light/50 dark:bg-surface-muted-dark/50 text-xs"
                 >
                   <span>
-                    <span className="font-medium capitalize">
+                    <span className="font-medium lowercase">
                       {c.primary_name}
                     </span>{' '}
                     ·{' '}
-                    <span className="text-ink-muted-light dark:text-ink-muted-dark capitalize">
+                    <span className="text-ink-muted-light dark:text-ink-muted-dark lowercase">
                       {c.secondary_name}
                     </span>
                   </span>

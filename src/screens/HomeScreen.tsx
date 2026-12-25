@@ -309,7 +309,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </button>
             <span
               data-testid="dashboard-period-label"
-              className="px-2.5 text-xs font-semibold tabular-nums min-w-[88px] text-center"
+              className="px-2.5 text-xs font-semibold tabular-nums min-w-[88px] text-center lowercase"
             >
               {periodDisplayLabel}
             </span>
@@ -410,12 +410,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
           {visibleWidgets.map((widget) => (
             <div
               key={widget.id}
               className={
-                widget.colSpan === 'full' ? 'lg:col-span-12' : 'lg:col-span-6'
+                widget.colSpan === 'full' ? 'lg:col-span-2 w-full' : 'w-full h-full'
               }
             >
               {renderWidget(widget.id)}

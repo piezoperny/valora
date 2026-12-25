@@ -202,13 +202,17 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
   };
 
   return (
-    <Card padding="md" data-testid="widget-categories-watchlist">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <Card
+      padding="md"
+      className="h-full flex flex-col lg:h-[420px]"
+      data-testid="widget-categories-watchlist"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
         <div>
           <h3 className="text-sm font-semibold text-ink-light dark:text-ink-dark">
             Categories watchlist
           </h3>
-          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark lowercase">
             {trailingMonths}-month trend & monthly budget caps ({activeYearMonth})
           </p>
         </div>
@@ -231,7 +235,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
             type="button"
             onClick={() => openEditorFor()}
             data-testid="watch-category-btn"
-            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint dark:text-[#4EB889] hover:bg-sage-mint/20 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-pine-text hover:bg-sage-mint/20 cursor-pointer"
           >
             <BookmarkPlus className="w-3.5 h-3.5" />
             <span>Watch category</span>
@@ -242,7 +246,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
       {actionError ? (
         <div
           role="alert"
-          className="mb-3 rounded-xl bg-coral/12 px-3 py-2 text-xs text-coral"
+          className="mb-3 rounded-xl bg-coral/12 px-3 py-2 text-xs text-coral shrink-0"
         >
           {actionError}
         </div>
@@ -251,10 +255,10 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
       {editorOpen ? (
         <form
           onSubmit={handleSave}
-          className="mb-3 rounded-2xl bg-surface-muted-light dark:bg-surface-muted-dark p-3.5 space-y-2.5"
+          className="mb-3 rounded-2xl bg-surface-muted-light dark:bg-surface-muted-dark p-3.5 space-y-2.5 shrink-0"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold">Watchlist & budget</span>
+            <span className="text-xs font-semibold lowercase">Watchlist & budget</span>
             <button
               type="button"
               onClick={() => setEditorOpen(false)}
@@ -326,11 +330,11 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
       ) : null}
 
       {items.length === 0 ? (
-        <div className="py-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+        <div className="flex-1 min-h-0 flex items-center justify-center py-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark lowercase">
           Pin key categories to track {trailingMonths}-month sparklines and monthly budget caps.
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden space-y-2.5 pr-0.5">
           {items.map((item, idx) => {
             const pct = item.budgetProgressPct ?? 0;
             const overBudget = item.budgetRatio !== null && item.budgetRatio > 1;
@@ -343,7 +347,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-semibold truncate">
+                      <span className="text-xs font-semibold truncate lowercase">
                         {categoryLabel}
                       </span>
                       <div className="inline-flex items-center gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity duration-150">

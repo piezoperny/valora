@@ -1040,9 +1040,9 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                     className="w-20 text-right rounded-md px-1.5 py-0.5 bg-surface-light dark:bg-surface-dark border border-sage-mint focus:outline-none tabular-nums"
                   />
                 ) : (
-                  <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
+                  <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-transparent bg-transparent px-2 py-1 group-hover:border-sage-mint/45 group-hover:bg-surface-muted-light/70 dark:group-hover:bg-surface-muted-dark/80 group-focus-visible:border-sage-mint/55 group-focus-visible:bg-surface-muted-light/70 dark:group-focus-visible:bg-surface-muted-dark/80 transition-colors">
                     {!privacyMask && (
-                      <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                      <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 group-focus-visible:opacity-75 text-pine-text shrink-0 transition-opacity" />
                     )}
                     {snap ? (
                       <TabularAmount
@@ -1053,7 +1053,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                         className={isLiability ? 'text-coral' : undefined}
                       />
                     ) : (
-                      <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
+                      <span className="text-ink-muted-light/35 dark:text-ink-muted-dark/35 group-hover:text-pine-text font-medium transition-colors">
                         +
                       </span>
                     )}
@@ -1174,8 +1174,8 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                       : 'Click to edit shares & price'
                 }
               >
-                <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55 px-2 py-1 group-hover:border-sage-mint/60 group-hover:bg-sage-mint/[0.08] transition-colors">
-                  <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 text-sage-mint shrink-0 transition-opacity" />
+                <div className="inline-flex items-center justify-end gap-1 w-full rounded-lg border border-transparent bg-transparent px-2 py-1 group-hover:border-sage-mint/45 group-hover:bg-surface-muted-light/70 dark:group-hover:bg-surface-muted-dark/80 group-focus-visible:border-sage-mint/55 group-focus-visible:bg-surface-muted-light/70 dark:group-focus-visible:bg-surface-muted-dark/80 transition-colors">
+                  <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-75 group-focus-visible:opacity-75 text-pine-text shrink-0 transition-opacity" />
                   {snapValue !== null ? (
                     <TabularAmount
                       amount={snapValue}
@@ -1184,7 +1184,7 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                       privacyMask={privacyMask}
                     />
                   ) : (
-                    <span className="text-ink-muted-light/50 dark:text-ink-muted-dark/50 group-hover:text-sage-mint font-medium">
+                    <span className="text-ink-muted-light/35 dark:text-ink-muted-dark/35 group-hover:text-pine-text font-medium transition-colors">
                       +
                     </span>
                   )}
@@ -1347,8 +1347,8 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
       {/* DESKTOP (>= 1024px): Spreadsheet Year Matrix                         */}
       {/* ===================================================================== */}
       <div className="hidden lg:block space-y-3" data-testid="desktop-year-matrix">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5">
               {availableYears.map((yr) => (
                 <FilterChip
@@ -1383,8 +1383,8 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                   className={[
                     'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium border transition-all duration-200 cursor-pointer',
                     matrixView === 'ROLLING_6M'
-                      ? 'bg-sage-mint/15 border-sage-mint/40 text-sage-mint'
-                      : 'bg-surface-light dark:bg-surface-dark border-black/[0.08] dark:border-white/[0.1] text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark',
+                      ? 'bg-sage-mint/16 border-sage-mint/30 text-pine-text font-semibold'
+                      : 'bg-surface-light dark:bg-surface-dark border-transparent text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark shadow-[0_1px_2px_rgba(20,25,23,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]',
                   ].join(' ')}
                 >
                   <Columns3 className="w-3.5 h-3.5" />
@@ -1410,25 +1410,12 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
                 }
               />
             </div>
-
-            <div className="hidden xl:flex items-center gap-3 pl-2 border-l border-black/[0.08] dark:border-white/[0.1] text-[11px] text-ink-muted-light dark:text-ink-muted-dark whitespace-nowrap">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-4 h-3 rounded bg-surface-muted-light/60 dark:bg-surface-muted-dark/60" />
-                <span>Auto-calculated</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-flex items-center justify-center w-4 h-3 rounded border border-black/[0.12] dark:border-white/[0.14] bg-surface-muted-light/45 dark:bg-surface-muted-dark/55">
-                  <Pencil className="w-2 h-2 text-sage-mint" />
-                </span>
-                <span>Editable cell</span>
-              </span>
-            </div>
           </div>
 
           <button
             type="button"
             onClick={() => setDesktopCheckInOpen(true)}
-            className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-sage-mint text-white shadow-sm hover:opacity-95 active:scale-95 transition-all cursor-pointer"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-pine text-white shadow-xs hover:bg-pine-deep active:scale-[0.98] transition-all ease-snappy cursor-pointer"
           >
             Update Month ({mobileMonth})
           </button>

@@ -68,13 +68,17 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
   }, [transactions, period]);
 
   return (
-    <Card padding="md" data-testid="widget-latest-transactions">
-      <div className="flex items-center justify-between gap-2 mb-3">
+    <Card
+      padding="md"
+      className="h-full flex flex-col lg:h-[420px]"
+      data-testid="widget-latest-transactions"
+    >
+      <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
         <div>
           <h3 className="text-sm font-semibold text-ink-light dark:text-ink-dark">
             Latest transactions
           </h3>
-          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark lowercase">
             {period.mode === 'month'
               ? period.yearMonth
               : period.mode === 'year'
@@ -88,7 +92,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
             <button
               type="button"
               onClick={onAddTransaction}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-sage-mint dark:text-[#4EB889] hover:bg-sage-mint/20 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-sage-mint/12 text-pine-text hover:bg-sage-mint/20 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add</span>
@@ -108,12 +112,12 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
       </div>
 
       {recent.length === 0 ? (
-        <div className="py-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+        <div className="flex-1 min-h-0 flex items-center justify-center py-8 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark lowercase">
           No transactions in this period yet.
         </div>
       ) : (
         <div
-          className="max-h-[360px] overflow-y-auto overflow-x-hidden divide-y divide-black/[0.04] dark:divide-white/[0.05]"
+          className="flex-1 min-h-0 max-h-[340px] lg:max-h-none overflow-y-auto overflow-x-hidden divide-y divide-black/[0.04] dark:divide-white/[0.05]"
           data-testid="latest-transactions-scroll"
         >
           {recent.map((tx) => {
@@ -121,6 +125,10 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
             const color = getCategoryColor(tx.primary_category, cat?.color_hex);
             const Icon = getCategoryIcon(tx.primary_category, cat?.icon_key);
             const isIncome = tx.type === 'deposit' || tx.amount > 0;
+            const showSubcategory =
+              Boolean(tx.secondary_category?.trim()) &&
+              tx.secondary_category.trim().toLowerCase() !==
+                tx.primary_category.trim().toLowerCase();
 
             const interactive = Boolean(onEditTransaction);
 
@@ -160,11 +168,11 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs font-medium text-ink-light dark:text-ink-dark truncate">
+                      <span className="text-xs font-medium text-ink-light dark:text-ink-dark truncate lowercase">
                         {formatCategoryLabel(tx.primary_category)}
                       </span>
-                      {tx.secondary_category ? (
-                        <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark truncate">
+                      {showSubcategory ? (
+                        <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark truncate lowercase">
                           · {tx.secondary_category}
                         </span>
                       ) : null}
@@ -184,7 +192,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
                         </PillBadge>
                       ) : null}
                     </div>
-                    <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark truncate tabular-nums">
+                    <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark truncate tabular-nums normal-case">
                       {tx.date}
                       {tx.notes ? ` · ${tx.notes}` : ''}
                     </p>

@@ -13,6 +13,7 @@ export interface CategoryDonutChartProps {
   currency?: string;
   privacyMask?: boolean;
   size?: number;
+  maxLegendItems?: number;
   className?: string;
 }
 
@@ -40,6 +41,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
   currency = '€',
   privacyMask = false,
   size = 210,
+  maxLegendItems = 8,
   className = '',
 }) => {
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
@@ -137,7 +139,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
 
         {/* Center Summary */}
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
-          <span className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark truncate max-w-[110px]">
+          <span className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark truncate max-w-[110px] lowercase">
             {activeItem
               ? formatCategoryLabel(activeItem.primaryCategory)
               : 'Total Spent'}
@@ -176,8 +178,8 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
 
       {/* Interactive Legend Pills */}
       {segments.length > 0 ? (
-        <div className="flex flex-wrap justify-center gap-1.5">
-          {segments.slice(0, 8).map((seg) => {
+        <div className="flex flex-wrap justify-center gap-1.5 max-w-full">
+          {segments.slice(0, maxLegendItems).map((seg) => {
             const isSelected = selected === seg.cat.primaryCategory;
             return (
               <button
@@ -185,7 +187,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
                 type="button"
                 onClick={() => handleSelect(seg.cat.primaryCategory)}
                 className={[
-                  'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-all duration-150 cursor-pointer',
+                  'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] transition-all duration-150 cursor-pointer lowercase',
                   isSelected
                     ? 'bg-surface-elevated-light dark:bg-surface-elevated-dark text-ink-light dark:text-ink-dark font-semibold shadow-2xs'
                     : 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 text-ink-light/85 dark:text-ink-dark/85 hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark',
@@ -202,9 +204,9 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
               </button>
             );
           })}
-          {segments.length > 8 ? (
-            <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs text-ink-muted-light dark:text-ink-muted-dark bg-surface-muted-light/60 dark:bg-surface-muted-dark/60">
-              +{segments.length - 8} more
+          {segments.length > maxLegendItems ? (
+            <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] text-ink-muted-light dark:text-ink-muted-dark bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 lowercase">
+              +{segments.length - maxLegendItems} more
             </span>
           ) : null}
         </div>

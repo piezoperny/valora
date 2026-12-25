@@ -82,7 +82,7 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
   if (privacyMask) {
     return (
       <span
-        className={['tabular-nums font-medium tracking-[-0.015em]', className]
+        className={['tabular-nums font-medium tracking-[-0.015em] normal-case', className]
           .filter(Boolean)
           .join(' ')}
         {...rest}
@@ -95,7 +95,7 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
   if (!Number.isFinite(amount)) {
     return (
       <span
-        className={['tabular-nums font-medium tracking-[-0.015em]', className]
+        className={['tabular-nums font-medium tracking-[-0.015em] normal-case', className]
           .filter(Boolean)
           .join(' ')}
         data-sign=""
@@ -124,7 +124,7 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
 
   return (
     <span
-      className={['tabular-nums font-medium tracking-[-0.015em]', colorClass, className]
+      className={['tabular-nums font-medium tracking-[-0.015em] normal-case', colorClass, className]
         .filter(Boolean)
         .join(' ')}
       data-sign={sign}

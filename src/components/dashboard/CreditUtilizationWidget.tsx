@@ -63,10 +63,10 @@ export const CreditUtilizationWidget: React.FC<CreditUtilizationWidgetProps> = (
               <CreditCard className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-xs font-semibold text-ink-light dark:text-ink-dark">
+              <p className="text-xs font-semibold text-ink-light dark:text-ink-dark lowercase">
                 Credit utilization & liabilities
               </p>
-              <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+              <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark lowercase">
                 No credit cards or loans tracked — debt-free
               </p>
             </div>

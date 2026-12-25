@@ -384,7 +384,7 @@ export const RecapDigestView: React.FC<RecapDigestViewProps> = ({
                         )}
                       </span>
                       <div className="min-w-0">
-                        <span className="font-medium capitalize block truncate text-ink-light dark:text-ink-dark">
+                        <span className="font-medium lowercase block truncate text-ink-light dark:text-ink-dark">
                           {item.primaryCategory}
                         </span>
                         <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
@@ -539,7 +539,7 @@ export const RecapDigestView: React.FC<RecapDigestViewProps> = ({
                         >
                           <Icon className="w-3.5 h-3.5" />
                         </span>
-                        <span className="font-medium capitalize truncate text-ink-light dark:text-ink-dark">
+                        <span className="font-medium lowercase truncate text-ink-light dark:text-ink-dark">
                           {cat.primaryCategory}
                         </span>
                         <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">

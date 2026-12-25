@@ -219,7 +219,7 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
                 className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: activeSelection.color }}
               />
-              <span className="font-semibold capitalize text-ink-light dark:text-ink-dark">
+              <span className="font-semibold lowercase text-ink-light dark:text-ink-dark">
                 {activeSelection.label}
               </span>
               <TabularAmount
@@ -526,7 +526,7 @@ export const MoneyFlowSankeyChart: React.FC<MoneyFlowSankeyChartProps> = ({
                             : 'fill-ink-light dark:fill-ink-dark text-[12px] font-medium'
                         }
                       >
-                        <tspan className={node.kind === 'category' ? 'capitalize' : undefined}>
+                        <tspan className={node.kind === 'category' ? 'lowercase' : undefined}>
                           {displayLabel}
                         </tspan>
                         <tspan className="fill-ink-muted-light dark:fill-ink-muted-dark font-normal">

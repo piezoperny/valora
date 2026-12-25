@@ -99,7 +99,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={isActive}
             onClick={() => onChange(opt.value)}
             className={[
-              'relative z-10 inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-colors duration-200 select-none cursor-pointer',
+              'relative z-10 inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-colors duration-200 select-none cursor-pointer focus:outline-none focus-visible:outline-2 focus-visible:outline-pine-text focus-visible:outline-offset-2',
               sizeClass,
               fullWidth ? 'flex-1' : '',
               isActive

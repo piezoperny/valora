@@ -78,6 +78,27 @@
     outline-offset: 2px;
   }
 
+  h1,
+  h2,
+  h3,
+  h4,
+  th,
+  button,
+  [role="tab"],
+  nav a,
+  nav button {
+    text-transform: lowercase;
+  }
+
+  input,
+  textarea,
+  select,
+  option,
+  code,
+  pre {
+    text-transform: none;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -125,6 +146,10 @@
   .kpi-figure {
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.03em;
+  }
+
+  .preserve-case {
+    text-transform: none;
   }
 
   .ease-spring {

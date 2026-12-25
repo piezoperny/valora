@@ -848,7 +848,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 onClick={() => setActiveView(item.id)}
                 data-testid={`insights-rail-${item.id}`}
                 className={[
-                  'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs whitespace-nowrap transition-all duration-200 ease-spring cursor-pointer shrink-0',
+                  'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs whitespace-nowrap transition-all duration-200 ease-spring cursor-pointer shrink-0 focus:outline-none focus-visible:outline-2 focus-visible:outline-pine-text focus-visible:outline-offset-2',
                   isActive
                     ? 'bg-surface-light dark:bg-surface-elevated-dark text-ink-light dark:text-ink-dark font-semibold shadow-[0_1px_3px_rgba(20,25,23,0.08)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_2px_6px_rgba(0,0,0,0.35)]'
                     : 'font-medium text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',

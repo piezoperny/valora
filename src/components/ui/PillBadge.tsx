@@ -41,7 +41,7 @@ export const PillBadge: React.FC<PillBadgeProps> = ({
   return (
     <span
       className={[
-        'inline-flex items-center rounded-full font-medium leading-tight tabular-nums select-none whitespace-nowrap',
+        'inline-flex items-center rounded-full font-medium leading-tight tabular-nums select-none whitespace-nowrap lowercase',
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className,

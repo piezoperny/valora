@@ -151,7 +151,7 @@ export const QuickAddNotesField: React.FC<QuickAddNotesFieldProps> = ({
                     className="w-1.5 h-1.5 rounded-full shrink-0"
                     style={{ backgroundColor: color }}
                   />
-                  <span className="capitalize">
+                  <span className="lowercase">
                     {entry.primary_category}
                     {entry.secondary_category ? ` · ${entry.secondary_category}` : ''}
                   </span>

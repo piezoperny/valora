@@ -103,10 +103,10 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
   const incomeWidthPct = totalFlow > 0 ? (income / totalFlow) * 100 : 50;
 
   return (
-    <Card padding="md" data-testid="widget-cash-flow">
-      <div className="flex items-start justify-between gap-2 mb-3.5">
+    <Card padding="md" className="h-full flex flex-col" data-testid="widget-cash-flow">
+      <div className="flex items-start justify-between gap-2 mb-3.5 shrink-0">
         <div>
-          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark lowercase">
             Cash flow
           </p>
           <div className="flex items-baseline gap-2.5 mt-1">
@@ -135,7 +135,7 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
 
       {/* Horizontal proportional Income vs Expenses bar */}
       {totalFlow > 0 ? (
-        <div className="h-2 w-full rounded-full bg-coral/75 overflow-hidden flex mb-3.5">
+        <div className="h-2 w-full rounded-full bg-coral/75 overflow-hidden flex mb-3.5 shrink-0">
           <div
             className="h-full bg-sage-mint transition-all duration-300 ease-snappy"
             style={{ width: `${incomeWidthPct.toFixed(1)}%` }}
@@ -143,15 +143,15 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
         </div>
       ) : (
         <div
-          className="h-2 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden mb-3.5"
+          className="h-2 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden mb-3.5 shrink-0"
           data-testid="cashflow-empty-track"
         />
       )}
 
       {/* Income / Expenses / Saved % tiles */}
-      <div className="grid grid-cols-3 gap-2 mb-4">
+      <div className="grid grid-cols-3 gap-2 mb-4 shrink-0">
         <div className="rounded-2xl bg-surface-muted-light/85 dark:bg-surface-muted-dark/80 px-3 py-2.5">
-          <p className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark lowercase">
             Income
           </p>
           {privacyMask ? (
@@ -169,7 +169,7 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
         </div>
 
         <div className="rounded-2xl bg-surface-muted-light/85 dark:bg-surface-muted-dark/80 px-3 py-2.5">
-          <p className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark lowercase">
             Expenses
           </p>
           {privacyMask ? (
@@ -187,7 +187,7 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
         </div>
 
         <div className="rounded-2xl bg-surface-muted-light/85 dark:bg-surface-muted-dark/80 px-3 py-2.5">
-          <p className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark lowercase">
             Saved %
           </p>
           <p className="text-sm font-semibold tabular-nums text-ink-light dark:text-ink-dark mt-0.5">
@@ -196,8 +196,8 @@ export const CashFlowWidget: React.FC<CashFlowWidgetProps> = ({
         </div>
       </div>
 
-      <div>
-        <p className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5">
+      <div className="mt-auto pt-1">
+        <p className="text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark mb-1.5 lowercase">
           Previous periods trend
         </p>
         <CashflowTrendChart

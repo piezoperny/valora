@@ -1625,7 +1625,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                             onSelectCategory={handleInlineCategorySelect}
                           />
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 font-medium text-ink-light dark:text-ink-dark">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-ink-light dark:text-ink-dark lowercase">
                             <span
                               className="w-5 h-5 rounded-md flex items-center justify-center shrink-0"
                               style={{ backgroundColor: `${color}1C`, color }}
@@ -1636,8 +1636,12 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 px-2.5 whitespace-nowrap text-ink-muted-light dark:text-ink-muted-dark">
-                        {tx.secondary_category || '—'}
+                      <td className="py-2.5 px-2.5 whitespace-nowrap text-ink-muted-light dark:text-ink-muted-dark lowercase">
+                        {tx.secondary_category?.trim() &&
+                        tx.secondary_category.trim().toLowerCase() !==
+                          tx.primary_category.trim().toLowerCase()
+                          ? tx.secondary_category
+                          : '—'}
                       </td>
                       <td className="py-2.5 px-2.5 whitespace-nowrap">
                         {renderTxBadges(tx) ?? (
@@ -1786,25 +1790,27 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                                   onSelectCategory={handleInlineCategorySelect}
                                 />
                               ) : (
-                                <span className="text-sm font-semibold text-ink-light dark:text-ink-dark truncate">
+                                <span className="text-sm font-semibold text-ink-light dark:text-ink-dark truncate lowercase">
                                   {formatCategoryLabel(tx.primary_category)}
                                 </span>
                               )}
-                              {tx.secondary_category && (
-                                <span
-                                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium truncate max-w-[160px]"
-                                  style={{
-                                    backgroundColor: `${color}16`,
-                                    color,
-                                  }}
-                                >
-                                  {tx.secondary_category}
-                                </span>
-                              )}
+                              {tx.secondary_category?.trim() &&
+                                tx.secondary_category.trim().toLowerCase() !==
+                                  tx.primary_category.trim().toLowerCase() && (
+                                  <span
+                                    className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium truncate max-w-[160px] lowercase"
+                                    style={{
+                                      backgroundColor: `${color}16`,
+                                      color,
+                                    }}
+                                  >
+                                    {tx.secondary_category}
+                                  </span>
+                                )}
                               {renderTxBadges(tx)}
                             </div>
                             {tx.notes ? (
-                              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate mt-0.5">
+                              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark truncate mt-0.5 normal-case">
                                 {tx.notes}
                               </p>
                             ) : null}

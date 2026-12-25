@@ -40,10 +40,10 @@ export const SpendingPaceWidget: React.FC<SpendingPaceWidgetProps> = ({
     pace.pctVsThreeMonthAvg !== null && pace.pctVsThreeMonthAvg > 5;
 
   return (
-    <Card padding="md" data-testid="widget-spending-pace">
-      <div className="flex items-start justify-between gap-2 mb-3">
+    <Card padding="md" className="h-full flex flex-col" data-testid="widget-spending-pace">
+      <div className="flex items-start justify-between gap-2 mb-3 shrink-0">
         <div>
-          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark lowercase">
             Spending pace · {pace.activeYearMonth}
           </p>
           <div className="flex items-baseline gap-2.5 mt-1">
@@ -69,20 +69,22 @@ export const SpendingPaceWidget: React.FC<SpendingPaceWidgetProps> = ({
           </div>
         </div>
 
-        <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+        <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums lowercase">
           {pace.daysRemaining}d left
         </span>
       </div>
 
-      <SpendingPaceChart
-        pace={pace}
-        currency={currency}
-        privacyMask={privacyMask}
-        height={158}
-      />
+      <div className="flex-1 min-h-0 flex flex-col justify-center">
+        <SpendingPaceChart
+          pace={pace}
+          currency={currency}
+          privacyMask={privacyMask}
+          height={158}
+        />
+      </div>
 
-      <div className="mt-3 pt-2.5 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-xs">
-        <span className="text-ink-muted-light dark:text-ink-muted-dark">
+      <div className="mt-auto pt-3 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-xs shrink-0">
+        <span className="text-ink-muted-light dark:text-ink-muted-dark lowercase">
           Projected month-end
         </span>
         <div className="flex items-baseline gap-1.5 tabular-nums">
@@ -97,7 +99,7 @@ export const SpendingPaceWidget: React.FC<SpendingPaceWidgetProps> = ({
             />
           )}
           {pace.trailingMonthsUsed.length > 0 && pace.threeMonthAvgTotal > 0 ? (
-            <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+            <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark lowercase">
               vs{' '}
               {privacyMask ? (
                 `${currency}••••`

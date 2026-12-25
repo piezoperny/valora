@@ -186,11 +186,11 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
       : `${advisor.config.expenseWindowMonths}M`;
 
   return (
-    <Card padding="md" data-testid="widget-cash-advisor">
+    <Card padding="md" className="h-full flex flex-col" data-testid="widget-cash-advisor">
       {/* Header + Hero Verdict */}
-      <div className="flex items-start justify-between gap-2 mb-3.5">
+      <div className="flex items-start justify-between gap-2 mb-3.5 shrink-0">
         <div>
-          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark lowercase">
             Cash &amp; invest advisor
           </p>
 
@@ -199,12 +199,12 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
             data-testid="cash-advisor-verdict"
           >
             {advisor.status === 'insufficient_data' ? (
-              <span className="text-lg font-semibold text-ink-muted-light dark:text-ink-muted-dark">
+              <span className="text-lg font-semibold text-ink-muted-light dark:text-ink-muted-dark lowercase">
                 No expense baseline yet
               </span>
             ) : advisor.status === 'on_target' ? (
               <>
-                <span className="text-2xl font-bold tracking-tight text-ink-light dark:text-ink-dark">
+                <span className="text-2xl sm:text-[28px] font-bold kpi-figure text-ink-light dark:text-ink-dark lowercase">
                   On target
                 </span>
                 <PillBadge variant="lavender" size="sm">
@@ -212,13 +212,14 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
                 </PillBadge>
               </>
             ) : (
-              <span className="text-2xl font-bold tracking-tight tabular-nums inline-flex items-baseline gap-1.5">
+              <span className="text-2xl sm:text-[28px] font-bold kpi-figure inline-flex items-baseline gap-1.5">
                 <span
-                  className={
+                  className={[
+                    'lowercase',
                     advisor.status === 'ready_to_invest'
-                      ? 'text-pine dark:text-sage-mint'
-                      : 'text-amber-600 dark:text-amber-pastel'
-                  }
+                      ? 'text-pine-text'
+                      : 'text-amber-600 dark:text-amber-pastel',
+                  ].join(' ')}
                 >
                   {advisor.status === 'ready_to_invest' ? 'Invest' : 'Retire'}
                 </span>
@@ -264,10 +265,11 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
       </div>
 
       {/* Emergency fund runway bar */}
+      <div className="flex-1 min-h-0 flex flex-col justify-center">
       {advisor.status !== 'insufficient_data' ? (
         <div className="mb-3.5">
           <div className="flex items-center justify-between text-xs mb-1.5 tabular-nums">
-            <span className="text-ink-muted-light dark:text-ink-muted-dark">
+            <span className="text-ink-muted-light dark:text-ink-muted-dark lowercase">
               Emergency fund
             </span>
             <span className="font-semibold text-ink-light dark:text-ink-dark">
@@ -335,17 +337,18 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
             <button
               type="button"
               onClick={onAddSnapshot}
-              className="shrink-0 font-semibold text-pine dark:text-sage-mint hover:underline cursor-pointer"
+              className="shrink-0 font-semibold text-pine-text hover:underline cursor-pointer"
             >
               Add snapshot
             </button>
           ) : null}
         </div>
       )}
+      </div>
 
       {/* Clean single-line Avg Expense footer */}
-      <div className="pt-2.5 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-xs">
-        <span className="text-ink-muted-light dark:text-ink-muted-dark">
+      <div className="mt-auto pt-3 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-xs shrink-0">
+        <span className="text-ink-muted-light dark:text-ink-muted-dark lowercase">
           Avg expense{' '}
           <span className="text-[11px] opacity-80">({expenseSourceTag})</span>
         </span>

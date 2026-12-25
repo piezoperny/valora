@@ -1451,24 +1451,36 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             )}
 
             {/* Toggles */}
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoSync}
-                  onChange={toggleAutoSync}
-                  className="accent-sage-mint"
-                />
-                Auto-sync (30s after changes &amp; on leave)
+            <div className="flex flex-wrap items-center gap-5 text-xs">
+              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none lowercase">
+                <span className="relative inline-flex items-center shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={autoSync}
+                    onChange={toggleAutoSync}
+                    className="sr-only peer"
+                  />
+                  <span className="w-9 h-5 rounded-full bg-surface-elevated-light dark:bg-surface-elevated-dark peer-checked:bg-pine transition-colors duration-200 ease-snappy peer-focus-visible:outline-2 peer-focus-visible:outline-pine-text peer-focus-visible:outline-offset-2" />
+                  <span className="pointer-events-none absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white shadow-xs transition-transform duration-200 ease-spring peer-checked:translate-x-4" />
+                </span>
+                <span className="text-ink-light dark:text-ink-dark">
+                  Auto-sync (30s after changes &amp; on leave)
+                </span>
               </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={csvMirrorEnabled}
-                  onChange={toggleCsvMirror}
-                  className="accent-sage-mint"
-                />
-                Mirror transactions.csv alongside valora.db
+              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none lowercase">
+                <span className="relative inline-flex items-center shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={csvMirrorEnabled}
+                    onChange={toggleCsvMirror}
+                    className="sr-only peer"
+                  />
+                  <span className="w-9 h-5 rounded-full bg-surface-elevated-light dark:bg-surface-elevated-dark peer-checked:bg-pine transition-colors duration-200 ease-snappy peer-focus-visible:outline-2 peer-focus-visible:outline-pine-text peer-focus-visible:outline-offset-2" />
+                  <span className="pointer-events-none absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white shadow-xs transition-transform duration-200 ease-spring peer-checked:translate-x-4" />
+                </span>
+                <span className="text-ink-light dark:text-ink-dark">
+                  Mirror transactions.csv alongside valora.db
+                </span>
               </label>
             </div>
 
@@ -1787,36 +1799,39 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <PillBadge variant="mint" data-testid="backup-badge-daily">
-              Daily: {backupsByTier.daily.length}/30
-            </PillBadge>
-            <PillBadge variant="lavender" data-testid="backup-badge-monthly">
-              Monthly: {backupsByTier.monthly.length}/24
-            </PillBadge>
-            <PillBadge variant="neutral" data-testid="backup-badge-yearly">
-              Yearly: {backupsByTier.yearly.length}
-            </PillBadge>
-          </div>
-          <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-            Last backup:{' '}
-            {latestBackupTimestamp
-              ? new Date(latestBackupTimestamp).toLocaleString()
-              : 'None yet'}
-          </span>
-        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SegmentedControl<'daily' | 'monthly' | 'yearly'>
+            size="sm"
+            value={backupTierTab}
+            onChange={setBackupTierTab}
+            options={[
+              { value: 'daily', label: 'Daily' },
+              { value: 'monthly', label: 'Monthly' },
+              { value: 'yearly', label: 'Yearly' },
+            ]}
+          />
 
-        <SegmentedControl<'daily' | 'monthly' | 'yearly'>
-          size="sm"
-          value={backupTierTab}
-          onChange={setBackupTierTab}
-          options={[
-            { value: 'daily', label: `Daily (${backupsByTier.daily.length})` },
-            { value: 'monthly', label: `Monthly (${backupsByTier.monthly.length})` },
-            { value: 'yearly', label: `Yearly (${backupsByTier.yearly.length})` },
-          ]}
-        />
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+            <span data-testid="backup-badge-daily" className="normal-case">
+              Daily: {backupsByTier.daily.length}/30
+            </span>
+            <span aria-hidden="true" className="opacity-40">·</span>
+            <span data-testid="backup-badge-monthly" className="normal-case">
+              Monthly: {backupsByTier.monthly.length}/24
+            </span>
+            <span aria-hidden="true" className="opacity-40">·</span>
+            <span data-testid="backup-badge-yearly" className="normal-case">
+              Yearly: {backupsByTier.yearly.length}
+            </span>
+            <span aria-hidden="true" className="opacity-40 hidden sm:inline">·</span>
+            <span className="lowercase">
+              Last backup:{' '}
+              {latestBackupTimestamp
+                ? new Date(latestBackupTimestamp).toLocaleString()
+                : 'None yet'}
+            </span>
+          </div>
+        </div>
 
         {backupFeedback && (
           <p className="text-xs text-sage-mint font-medium" data-testid="backup-feedback">

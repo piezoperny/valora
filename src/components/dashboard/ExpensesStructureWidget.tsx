@@ -55,10 +55,10 @@ export const ExpensesStructureWidget: React.FC<ExpensesStructureWidgetProps> = (
   }, [transactions, period]);
 
   return (
-    <Card padding="md" data-testid="widget-expenses-structure">
-      <div className="flex items-start justify-between gap-2 mb-3">
+    <Card padding="md" className="h-full flex flex-col" data-testid="widget-expenses-structure">
+      <div className="flex items-start justify-between gap-2 mb-3 shrink-0">
         <div>
-          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
+          <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark lowercase">
             Expenses structure
           </p>
           <div className="flex items-baseline gap-2.5 mt-1">
@@ -93,52 +93,55 @@ export const ExpensesStructureWidget: React.FC<ExpensesStructureWidgetProps> = (
         />
       </div>
 
-      {current.categories.length === 0 ? (
-        <div className="py-10 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
-          No expenses recorded for this period.
-        </div>
-      ) : viewMode === 'donut' ? (
-        <CategoryDonutChart
-          categories={current.categories}
-          totalExpenses={current.totalExpenses}
-          currency={currency}
-          privacyMask={privacyMask}
-          size={196}
-        />
-      ) : (
-        <div className="space-y-2.5">
-          {current.categories.slice(0, 7).map((cat) => (
-            <div key={cat.primaryCategory} className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium truncate pr-2">
-                  {formatCategoryLabel(cat.primaryCategory)}
-                </span>
-                <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                  <span className="text-ink-muted-light dark:text-ink-muted-dark">
-                    {cat.percentage.toFixed(0)}%
+      <div className="flex-1 min-h-0 flex flex-col justify-center">
+        {current.categories.length === 0 ? (
+          <div className="py-10 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark lowercase">
+            No expenses recorded for this period.
+          </div>
+        ) : viewMode === 'donut' ? (
+          <CategoryDonutChart
+            categories={current.categories}
+            totalExpenses={current.totalExpenses}
+            currency={currency}
+            privacyMask={privacyMask}
+            size={184}
+            maxLegendItems={6}
+          />
+        ) : (
+          <div className="space-y-2.5">
+            {current.categories.slice(0, 7).map((cat) => (
+              <div key={cat.primaryCategory} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium truncate pr-2 lowercase">
+                    {formatCategoryLabel(cat.primaryCategory)}
                   </span>
-                  {privacyMask ? (
-                    <span className="font-semibold">{currency}••••</span>
-                  ) : (
-                    <TabularAmount
-                      amount={cat.amount}
-                      currency={currency}
-                      decimals={0}
-                      className="font-semibold"
-                    />
-                  )}
+                  <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                    <span className="text-ink-muted-light dark:text-ink-muted-dark">
+                      {cat.percentage.toFixed(0)}%
+                    </span>
+                    {privacyMask ? (
+                      <span className="font-semibold">{currency}••••</span>
+                    ) : (
+                      <TabularAmount
+                        amount={cat.amount}
+                        currency={currency}
+                        decimals={0}
+                        className="font-semibold"
+                      />
+                    )}
+                  </div>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-sage-mint"
+                    style={{ width: `${Math.min(100, cat.percentage).toFixed(1)}%` }}
+                  />
                 </div>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-sage-mint"
-                  style={{ width: `${Math.min(100, cat.percentage).toFixed(1)}%` }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
     </Card>
   );
 };

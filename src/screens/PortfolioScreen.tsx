@@ -347,37 +347,22 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
         </div>
       </div>
 
-      {/* Filter Chips */}
-      {(portfolioGroups.length > 1 || retiredCount > 0) && (
+      {/* Portfolio Group Filter Chips (only when 2+ groups exist) */}
+      {portfolioGroups.length > 1 && (
         <div className="flex flex-wrap items-center gap-2">
-          {portfolioGroups.length > 1 && (
-            <>
-              <FilterChip
-                label="All Portfolios"
-                selected={selectedGroup === 'ALL'}
-                onClick={() => setSelectedGroup('ALL')}
-              />
-              {portfolioGroups.map((group) => (
-                <FilterChip
-                  key={group}
-                  label={group}
-                  selected={selectedGroup === group}
-                  onClick={() => setSelectedGroup(group)}
-                />
-              ))}
-            </>
-          )}
-          {retiredCount > 0 && (
+          <FilterChip
+            label="All Portfolios"
+            selected={selectedGroup === 'ALL'}
+            onClick={() => setSelectedGroup('ALL')}
+          />
+          {portfolioGroups.map((group) => (
             <FilterChip
-              label={
-                showRetired
-                  ? `Showing retired (${retiredCount})`
-                  : `Show retired (${retiredCount})`
-              }
-              selected={showRetired}
-              onClick={() => setShowRetired((v) => !v)}
+              key={group}
+              label={group}
+              selected={selectedGroup === group}
+              onClick={() => setSelectedGroup(group)}
             />
-          )}
+          ))}
         </div>
       )}
 
@@ -390,16 +375,29 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
         privacyMask={privacyMask}
       />
 
-      {/* Sub-Tabs */}
+      {/* Sub-Tabs + Retired Toggle + Search/Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <SegmentedControl
-          value={subTab}
-          onChange={setSubTab}
-          options={[
-            { value: 'holdings', label: `Holdings (${positions.length})` },
-            { value: 'activity', label: `Activity (${filteredTrades.length})` },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl
+            value={subTab}
+            onChange={setSubTab}
+            options={[
+              { value: 'holdings', label: `Holdings (${positions.length})` },
+              { value: 'activity', label: `Activity (${filteredTrades.length})` },
+            ]}
+          />
+          {retiredCount > 0 && (
+            <FilterChip
+              label={
+                showRetired
+                  ? `Showing retired (${retiredCount})`
+                  : `Show retired (${retiredCount})`
+              }
+              selected={showRetired}
+              onClick={() => setShowRetired((v) => !v)}
+            />
+          )}
+        </div>
 
         {subTab === 'holdings' ? (
           <div className="relative w-full sm:w-64">
@@ -409,7 +407,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter by symbol or name…"
-              className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-white/[0.04] pl-8 pr-3 py-1.5 text-xs text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-[#2D7A59]/40"
+              className="w-full rounded-full bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] pl-8 pr-3 py-1.5 text-xs text-ink-light dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sage-mint/40"
             />
           </div>
         ) : (
@@ -465,11 +463,11 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                       return (
                         <tr
                           key={pos.holding.id}
-                          className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+                          className="group hover:bg-surface-muted-light/55 dark:hover:bg-surface-muted-dark/55 transition-colors"
                         >
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-2.5">
-                              <span className="inline-flex items-center justify-center rounded-lg bg-[#2D7A59]/12 text-[#2D7A59] dark:text-[#48A87E] px-2 py-1 text-[11px] font-bold tabular-nums">
+                              <span className="inline-flex items-center justify-center rounded-lg bg-sage-mint/14 text-pine-text px-2 py-1 text-[11px] font-bold tabular-nums normal-case">
                                 {pos.holding.symbol}
                               </span>
                               <div>
@@ -601,13 +599,13 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                           </td>
 
                           <td className="py-3 px-4 text-right">
-                            <div className="inline-flex items-center gap-1">
+                            <div className="inline-flex items-center gap-1 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity duration-150">
                               <button
                                 type="button"
                                 onClick={() => openNewTrade(pos.holding.id)}
                                 title="Log trade"
                                 aria-label={`Log trade for ${pos.holding.symbol}`}
-                                className="rounded-lg p-1.5 text-[#2D7A59] hover:bg-[#2D7A59]/10 transition-colors cursor-pointer"
+                                className="rounded-full p-1.5 text-pine-text hover:bg-sage-mint/12 transition-colors cursor-pointer"
                               >
                                 <Plus className="h-3.5 w-3.5" />
                               </button>
@@ -617,7 +615,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                                   onClick={() => onRetireHolding(pos.holding)}
                                   title="Retire / Lifecycle"
                                   aria-label={`Lifecycle for ${pos.holding.symbol}`}
-                                  className="rounded-lg p-1.5 text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                                  className="rounded-full p-1.5 text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                                 >
                                   <Archive className="h-3.5 w-3.5" />
                                 </button>
@@ -628,7 +626,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                                   onClick={() => onEditHolding(pos.holding)}
                                   title="Edit holding"
                                   aria-label={`Edit ${pos.holding.symbol}`}
-                                  className="rounded-lg p-1.5 text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                                  className="rounded-full p-1.5 text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                                 >
                                   <Pencil className="h-3.5 w-3.5" />
                                 </button>

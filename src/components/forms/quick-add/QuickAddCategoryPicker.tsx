@@ -189,7 +189,7 @@ export const QuickAddCategoryPicker: React.FC<QuickAddCategoryPickerProps> = ({
                   >
                     <Icon className="w-4 h-4" />
                   </span>
-                  <span className="text-[11px] font-medium capitalize leading-tight line-clamp-1">
+                  <span className="text-[11px] font-medium lowercase leading-tight line-clamp-1">
                     {p.name}
                   </span>
                 </button>

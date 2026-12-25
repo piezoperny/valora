@@ -410,7 +410,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const renderWealthTree = (onActionComplete?: () => void) => (
     <div className="space-y-1.5 text-xs">
       <div className="flex items-center justify-between px-2 py-1">
-        <span className="font-semibold text-ink-muted-light dark:text-ink-muted-dark">
+        <span className="font-semibold text-ink-muted-light dark:text-ink-muted-dark lowercase">
           Net Worth
         </span>
         {renderAmount(wealth.totalNetWorth, {
