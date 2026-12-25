@@ -49,6 +49,7 @@ import type {
 } from './components/forms';
 import { HomeScreen } from './screens/HomeScreen';
 import { prefetchScreen, scheduleIdlePrefetch } from './utils/prefetchScreens';
+import { consumePwaShortcutFromWindow } from './utils/pwaShortcuts';
 
 const PortfolioScreen = React.lazy(() =>
   import('./screens/PortfolioScreen').then((m) => ({ default: m.PortfolioScreen })),
@@ -528,6 +529,20 @@ export function App() {
     if (!dbReady) return;
     return backupManager.schedulePostReadyBackup(3000);
   }, [dbReady, backupManager]);
+
+  // Handle native PWA app shortcut query params on mount (?action=add-transaction, ?tab=transactions|analytics)
+  useEffect(() => {
+    const intent = consumePwaShortcutFromWindow();
+    if (!intent) return;
+    if (intent.tab) {
+      setActiveTab(intent.tab);
+    }
+    if (intent.openQuickAdd) {
+      setEditingTx(null);
+      setTxModalMode('create');
+      setQuickAddOpen(true);
+    }
+  }, []);
 
   // Low-priority idle prefetch of Quick-Add & Ledger chunks after initial render
   useEffect(() => {

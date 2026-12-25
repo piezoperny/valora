@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Database, HardDrive, RefreshCw } from 'lucide-react';
+import { Database, HardDrive, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { getDbClient } from '../../db/dbClient';
 import type { DatabaseStats } from '../../db/errors';
+import {
+  getStoragePersistenceStatus,
+  requestStoragePersistence,
+  type StoragePersistenceStatus,
+} from '../../utils/storagePersistence';
 
 function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
@@ -30,6 +35,9 @@ export const VaultStorageHealthSection: React.FC = () => {
     usage: number | null;
     quota: number | null;
   }>({ usage: null, quota: null });
+  const [persistenceStatus, setPersistenceStatus] =
+    useState<StoragePersistenceStatus | null>(null);
+  const [requestingPersistence, setRequestingPersistence] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -58,11 +66,36 @@ export const VaultStorageHealthSection: React.FC = () => {
     } catch {
       // Ignore storage estimate errors in restricted contexts
     }
+
+    const nextPersistence = await getStoragePersistenceStatus();
+    setPersistenceStatus(nextPersistence);
   }, []);
 
   useEffect(() => {
     void loadStorageInfo();
   }, [loadStorageInfo]);
+
+  const handleRequestPersistence = async () => {
+    if (requestingPersistence) return;
+    setRequestingPersistence(true);
+    setStatusMsg(null);
+    setErrorMsg(null);
+    try {
+      const next = await requestStoragePersistence();
+      setPersistenceStatus(next);
+      if (next === 'persisted') {
+        setStatusMsg('Persistent storage granted — browser will protect local OPFS data.');
+      } else if (next === 'not-persisted') {
+        setStatusMsg(
+          'Browser kept storage as best-effort. Installing Valora as a PWA or bookmarking it usually grants persistence.',
+        );
+      } else {
+        setStatusMsg('Persistent storage API is not supported in this browser.');
+      }
+    } finally {
+      setRequestingPersistence(false);
+    }
+  };
 
   const handleCompact = async () => {
     if (busy) return;
@@ -174,6 +207,60 @@ export const VaultStorageHealthSection: React.FC = () => {
               : 'IndexedDB / memory pages'}
           </p>
         </div>
+      </div>
+
+      <div
+        data-testid="vault-storage-persistence-row"
+        className="rounded-2xl p-3 bg-surface-muted-light/60 dark:bg-surface-muted-dark/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+      >
+        <div className="flex items-start gap-2 min-w-0">
+          {persistenceStatus === 'persisted' ? (
+            <ShieldCheck className="w-4 h-4 text-pine dark:text-[#4EB889] shrink-0 mt-0.5" />
+          ) : (
+            <ShieldAlert className="w-4 h-4 text-ink-muted-light dark:text-ink-muted-dark shrink-0 mt-0.5" />
+          )}
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold">Persistent storage</span>
+              <span
+                data-testid="vault-storage-persistence-badge"
+                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  persistenceStatus === 'persisted'
+                    ? 'bg-pine/15 text-pine dark:bg-[#4EB889]/15 dark:text-[#4EB889]'
+                    : 'bg-black/[0.06] dark:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark'
+                }`}
+              >
+                {persistenceStatus === 'persisted'
+                  ? 'Persisted'
+                  : persistenceStatus === 'not-persisted'
+                    ? 'Best-effort'
+                    : persistenceStatus === 'unsupported'
+                      ? 'Unavailable'
+                      : 'Checking…'}
+              </span>
+            </div>
+            <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+              {persistenceStatus === 'persisted'
+                ? 'Browser protects local OPFS data from automatic eviction under storage pressure.'
+                : persistenceStatus === 'not-persisted'
+                  ? 'Browser may evict local data if disk space runs low. Request persistence to harden storage.'
+                  : persistenceStatus === 'unsupported'
+                    ? 'Persistent storage status is unavailable in this browser context.'
+                    : 'Checking browser persistence status…'}
+            </p>
+          </div>
+        </div>
+        {persistenceStatus === 'not-persisted' && (
+          <button
+            type="button"
+            data-testid="vault-request-persistence-btn"
+            disabled={requestingPersistence}
+            onClick={() => void handleRequestPersistence()}
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold bg-pine text-white dark:bg-[#2D7A59] hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer shrink-0"
+          >
+            <span>{requestingPersistence ? 'Requesting…' : 'Request persistence'}</span>
+          </button>
+        )}
       </div>
 
       {statusMsg && (

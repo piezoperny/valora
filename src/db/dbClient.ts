@@ -46,6 +46,7 @@ import {
   type StorageBackend,
 } from './errors';
 import type { SqliteEngine } from './sqliteEngine';
+import { requestStoragePersistence } from '../utils/storagePersistence';
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -219,6 +220,9 @@ export class ValoraDbClient {
     };
 
     const res = (await this.sendWorkerRequest({ type: 'init' })) as { backend: StorageBackend };
+    if (res.backend !== 'memory') {
+      void requestStoragePersistence();
+    }
     return res.backend;
   }
 

@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -17,6 +20,7 @@ concurrency:
 
 jobs:
   build-and-test:
+    name: Quality Gate (Typecheck, Tests & Build)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,22 +35,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run full Vitest suite (including 10-year stress test)
+        run: npm test
 
       - name: Build production PWA
         run: npm run build
 
-      - name: Run tests
-        run: npm test
-
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
 
   deploy:
+    name: Deploy PWA to GitHub Pages
     needs: build-and-test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

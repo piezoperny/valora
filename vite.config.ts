@@ -56,6 +56,47 @@ export default defineConfig({
             purpose: 'maskable',
           },
         ],
+        shortcuts: [
+          {
+            name: 'add transaction',
+            short_name: 'add',
+            description: 'Log a new transaction',
+            url: './?action=add-transaction',
+            icons: [
+              {
+                src: 'icon-192.png',
+                sizes: '192x192',
+                type: 'image/png',
+              },
+            ],
+          },
+          {
+            name: 'transactions',
+            short_name: 'transactions',
+            description: 'Open transactions ledger',
+            url: './?tab=transactions',
+            icons: [
+              {
+                src: 'icon-192.png',
+                sizes: '192x192',
+                type: 'image/png',
+              },
+            ],
+          },
+          {
+            name: 'analytics',
+            short_name: 'analytics',
+            description: 'Open analytics and money flow',
+            url: './?tab=analytics',
+            icons: [
+              {
+                src: 'icon-192.png',
+                sizes: '192x192',
+                type: 'image/png',
+              },
+            ],
+          },
+        ],
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],

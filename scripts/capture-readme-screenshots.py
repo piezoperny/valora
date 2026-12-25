@@ -9,6 +9,7 @@ Usage:
 """
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
@@ -16,12 +17,34 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "docs" / "screenshots"
 PORT = 4179
 BASE_URL = f"http://127.0.0.1:{PORT}/"
+
+
+def save_optimized_webp(page, filename: str) -> None:
+    """Capture viewport as PNG in memory and save as crisp, high-efficiency WebP."""
+    png_bytes = page.screenshot(type="png", full_page=False)
+    img = Image.open(io.BytesIO(png_bytes))
+
+    lossy_buf = io.BytesIO()
+    img.save(lossy_buf, format="WEBP", quality=88, method=6)
+
+    lossless_buf = io.BytesIO()
+    img.save(lossless_buf, format="WEBP", lossless=True, method=6)
+
+    best = (
+        lossless_buf.getvalue()
+        if len(lossless_buf.getvalue()) <= len(lossy_buf.getvalue())
+        else lossy_buf.getvalue()
+    )
+    out_path = OUT_DIR / filename
+    out_path.write_bytes(best)
+    print(f"Saved docs/screenshots/{filename} ({len(best) / 1024:.1f} KB)")
 
 
 def wait_for_server(url: str, timeout_s: float = 20.0) -> None:
@@ -111,22 +134,19 @@ def main() -> None:
                 if prev_btn.is_visible():
                     prev_btn.click()
                     page.wait_for_timeout(500)
-                page.screenshot(path=str(OUT_DIR / "dashboard-desktop.png"), full_page=False)
-                print("Saved docs/screenshots/dashboard-desktop.png")
+                save_optimized_webp(page, "dashboard-desktop.webp")
 
                 # 3. Transactions Ledger (Desktop)
                 page.click('[data-testid="nav-ledger"]')
                 page.wait_for_selector('[data-testid="ledger-screen"]', timeout=15000)
                 page.wait_for_timeout(600)
-                page.screenshot(path=str(OUT_DIR / "transactions-ledger.png"), full_page=False)
-                print("Saved docs/screenshots/transactions-ledger.png")
+                save_optimized_webp(page, "transactions-ledger.webp")
 
                 # 4. Portfolio View (Desktop)
                 page.click('[data-testid="nav-portfolio"]')
                 page.wait_for_selector('button:has-text("Holdings")', timeout=15000)
                 page.wait_for_timeout(800)
-                page.screenshot(path=str(OUT_DIR / "portfolio.png"), full_page=False)
-                print("Saved docs/screenshots/portfolio.png")
+                save_optimized_webp(page, "portfolio.webp")
 
                 # 5. Analytics — Money Flow Sankey (Desktop, Full Year 2026)
                 page.click('[data-testid="nav-insights"]')
@@ -145,8 +165,7 @@ def main() -> None:
                 if sankey_el.count() > 0:
                     sankey_el.scroll_into_view_if_needed()
                     page.wait_for_timeout(400)
-                page.screenshot(path=str(OUT_DIR / "analytics-sankey.png"), full_page=False)
-                print("Saved docs/screenshots/analytics-sankey.png")
+                save_optimized_webp(page, "analytics-sankey.webp")
 
                 # 6. Vault & Sync (Desktop)
                 page.click('[data-testid="nav-vault"]')
@@ -155,8 +174,7 @@ def main() -> None:
                 if sync_tab.is_visible():
                     sync_tab.click()
                 page.wait_for_timeout(600)
-                page.screenshot(path=str(OUT_DIR / "vault-sync.png"), full_page=False)
-                print("Saved docs/screenshots/vault-sync.png")
+                save_optimized_webp(page, "vault-sync.webp")
 
                 # 7. Dashboard (Mobile 390x844 @ 2x) — step to Nov 2026 for full-month cash flow
                 page.set_viewport_size({"width": 390, "height": 844})
@@ -167,8 +185,7 @@ def main() -> None:
                 if prev_btn_m.is_visible():
                     prev_btn_m.click()
                     page.wait_for_timeout(500)
-                page.screenshot(path=str(OUT_DIR / "dashboard-mobile.png"), full_page=False)
-                print("Saved docs/screenshots/dashboard-mobile.png")
+                save_optimized_webp(page, "dashboard-mobile.webp")
 
                 browser.close()
         finally:

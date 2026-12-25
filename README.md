@@ -25,7 +25,7 @@
 **valora** is a minimalist, zero-backend personal finance **Progressive Web App (PWA)** for desktop and Android. Every transaction, account balance, ETF trade, and monthly snapshot lives in a single portable **`valora.db` SQLite 3** file right inside your browser — fast in airplane mode, private by default, and optionally synced across your devices through your own Google Drive.
 
 <p align="center">
-  <img src="docs/screenshots/dashboard-desktop.png" alt="valora dark-mode desktop dashboard" width="100%" />
+  <img src="docs/screenshots/dashboard-desktop.webp" alt="valora dark-mode desktop dashboard" width="100%" />
 </p>
 
 ---
@@ -35,27 +35,27 @@
 <table>
   <tr>
     <td width="66%" valign="top">
-      <img src="docs/screenshots/transactions-ledger.png" alt="transactions ledger" width="100%" />
+      <img src="docs/screenshots/transactions-ledger.webp" alt="transactions ledger" width="100%" />
       <p align="center"><sub><strong>transactions ledger</strong> — instant search (<code>/</code>), splits, linked refunds, inline category edits, saved views, and 1-tap undo.</sub></p>
     </td>
     <td width="34%" valign="top">
-      <img src="docs/screenshots/dashboard-mobile.png" alt="mobile dashboard" width="100%" />
+      <img src="docs/screenshots/dashboard-mobile.webp" alt="mobile dashboard" width="100%" />
       <p align="center"><sub><strong>mobile pwa</strong> — thumb-friendly bottom nav, quick-add templates, and touch-scrubbed charts.</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/portfolio.png" alt="portfolio holdings and TWR performance" width="100%" />
+      <img src="docs/screenshots/portfolio.webp" alt="portfolio holdings and TWR performance" width="100%" />
       <p align="center"><sub><strong>portfolio</strong> — hybrid snapshot + trade continuity, range-rebased Modified Dietz TWR %, and manual unit prices (zero API keys).</sub></p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/analytics-sankey.png" alt="money flow sankey diagram" width="100%" />
+      <img src="docs/screenshots/analytics-sankey.webp" alt="money flow sankey diagram" width="100%" />
       <p align="center"><sub><strong>analytics &amp; money flow</strong> — interactive 3-column Sankey (income → expenses &amp; savings → ETFs &amp; cash), recap digest, trends, and monthly pivot.</sub></p>
     </td>
   </tr>
   <tr>
     <td colspan="2" valign="top">
-      <img src="docs/screenshots/vault-sync.png" alt="vault and google drive sync" width="100%" />
+      <img src="docs/screenshots/vault-sync.webp" alt="vault and google drive sync" width="100%" />
       <p align="center"><sub><strong>vault &amp; sync</strong> — Google Drive row-level SQLite merge, KeePass setup bundle, recursive GFS backups, data health diagnostics, and storage compaction.</sub></p>
     </td>
   </tr>
