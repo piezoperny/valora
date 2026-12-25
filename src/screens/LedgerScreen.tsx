@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
@@ -46,6 +46,15 @@ import { formatCategoryLabel } from '../components/ui/categoryLabel';
 import { LedgerActiveFilterBar } from '../components/ledger/LedgerActiveFilterBar';
 import { LedgerInlineCategoryPopover } from '../components/ledger/LedgerInlineCategoryPopover';
 import { LedgerTrashModal } from '../components/ledger/LedgerTrashModal';
+import {
+  formatDatePill,
+  formatDayHeaderLabel,
+  LEDGER_PAGE_STEP,
+  parseSavedViews,
+  type SavedLedgerView,
+  type TypeBadgeFilter,
+  type ViewMode,
+} from '../components/ledger/ledgerHelpers';
 
 export interface LedgerScreenProps {
   transactions: readonly Transaction[];
@@ -77,82 +86,6 @@ export interface LedgerScreenProps {
   drilldown?: LedgerDrilldownRequest | null;
   onReturnFromDrilldown?: () => void;
   onDismissDrilldown?: () => void;
-}
-
-type ViewMode = 'list' | 'table';
-type TypeBadgeFilter =
-  | 'all'
-  | 'withdrawal'
-  | 'deposit'
-  | 'refund'
-  | 'split'
-  | 'excluded';
-
-interface SavedLedgerView {
-  id: string;
-  name: string;
-  search: string;
-  typeFilter: TypeBadgeFilter;
-  selectedYear: string;
-  selectedMonth: string;
-  dateFrom: string;
-  dateTo: string;
-  selectedCategories: string[];
-  viewMode: ViewMode;
-}
-
-const LEDGER_PAGE_STEP = 100;
-
-function toLocalIso(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function parseIsoDateLocal(iso: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (!match) return null;
-  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
-function formatDayHeaderLabel(iso: string): string {
-  const d = parseIsoDateLocal(iso);
-  if (!d) return iso;
-  const now = new Date();
-  const todayIso = toLocalIso(now);
-  const yest = new Date(now);
-  yest.setDate(now.getDate() - 1);
-  const yesterdayIso = toLocalIso(yest);
-
-  const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d);
-  const day = d.getDate();
-  const month = new Intl.DateTimeFormat('en-US', { month: 'short' }).format(d);
-  if (iso === todayIso) return `Today · ${weekday}, ${day} ${month}`;
-  if (iso === yesterdayIso) return `Yesterday · ${weekday}, ${day} ${month}`;
-  if (d.getFullYear() === now.getFullYear()) {
-    return `${weekday}, ${day} ${month}`;
-  }
-  return `${weekday}, ${day} ${month} ${d.getFullYear()}`;
-}
-
-function formatDatePill(iso: string): string {
-  const d = parseIsoDateLocal(iso);
-  if (!d) return iso;
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = new Intl.DateTimeFormat('en-US', { month: 'short' }).format(d);
-  return `${day} ${month} ${d.getFullYear()}`;
-}
-
-function parseSavedViews(raw: string | undefined): SavedLedgerView[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as SavedLedgerView[]) : [];
-  } catch {
-    return [];
-  }
 }
 
 export const LedgerScreen: React.FC<LedgerScreenProps> = ({
@@ -426,13 +359,16 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     return { primaryMap, exactMap };
   }, [categories]);
 
+  const deferredSearch = useDeferredValue(search);
+  const deferredSelectedCategories = useDeferredValue(selectedCategories);
+
   const selectedCategorySet = useMemo(
-    () => new Set(selectedCategories),
-    [selectedCategories],
+    () => new Set(deferredSelectedCategories),
+    [deferredSelectedCategories],
   );
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return activeTxs.filter((t) => {
       if (typeFilter === 'withdrawal' && t.type !== 'withdrawal') return false;
       if (typeFilter === 'deposit' && t.type !== 'deposit') return false;
@@ -479,7 +415,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     selectedMonth,
     selectedYear,
     selectedCategorySet,
-    search,
+    deferredSearch,
   ]);
 
   const displayedTxs = useMemo(

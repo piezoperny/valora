@@ -1,48 +1,123 @@
-# Valora — Offline-First Personal Finance PWA
+<div align="center">
+  <img src="public/icon-512.png" alt="valora logo" width="88" height="88" />
+  <h1>valora</h1>
+  <p>
+    <em>calm, offline-first personal finance — backed by local sqlite and your own google drive.</em>
+  </p>
 
-**Valora** is an open-source, offline-first personal finance **Progressive Web App (PWA)** for **Desktop browsers and Android**, backed by a canonical **`valora.db` SQLite 3** database in your browser (OPFS / IndexedDB) and synced to your own **Google Drive** via smart row-level SQLite merging.
-
----
-
-## Key Features
-
-- **Offline-First SQLite-WASM (`valora.db`)**: Runs `@sqlite.org/sqlite-wasm` in a dedicated Web Worker using `opfs-sahpool` (with automatic IndexedDB fallback and `.bak` corruption recovery) — zero backend server, zero COOP/COEP headers required, works in Airplane Mode via Workbox precaching with lazy-loaded heavy screens and zero dark-mode FOUC.
-- **Botanical Pine & Apple-Satin Adaptive PWA**:
-  - Custom Apple-satin folded-V icon crafted for **Samsung One UI / Android adaptive masks** (`icon-maskable-512.png`, `apple-touch-icon.png`), with WCAG AA+ dark-mode pine contrast and native dark-mode form controls.
-  - **Desktop (`>= 1024px`)**: Collapsible sidebar with live wealth tree, keyboard shortcuts (`N` Quick-Add, `/` search, `1`–`6` tab switch, `P` Privacy Mode, `?` shortcuts cheat-sheet), strict **Privacy Mode** (locks inline/check-in/widget monetary editing with one-click *Reveal to edit* and masks chart ticks, percentages, and Pivot heatmaps/deltas), a full **Jan–Dec / H1–H2 Spreadsheet Year Matrix** (with sticky header), and a keyboard-first **Guided Monthly Check-In** ritual (with `Updated`/`Carried`/`Missing` status badges, expression inputs, and live Net Worth + MoM Δ preview).
-  - **Mobile / Android (`< 1024px`)**: Clean bottom tab bar, persistent global header Quick-Add (`+`) button across all tabs with smart payee/note category memory, synced 1-tap pinned templates, and **Save & another** multi-receipt logging, compact `Filters` bottom sheet with removable active filter pills, overflow row actions & inline quick-category editing on Transactions, actionable **Undo** toasts, custom calendar date picker across forms & filters, unified touch-drag scrubbing across all charts, smart expression amount input (`(...)`, `×`, `÷`, `−`), safe-area-aware focus-trapped modals/sheets, calm surface-matched loading skeletons, and guided **Monthly Check-In** cards.
-  - **Minimalist Dark-Mode Surface Hierarchy**: 3-tier charcoal surfaces (`#111312` / `#1A1D1B` / `#232724`) with subtle `rgba(255,255,255,0.04)` borders and `0.07` top-edge highlights, `tabular-nums` alignment with muted decimal cents, and a harmonized emerald, desaturated slate-blue (`#6089A8`), and coral chart palette.
-- **Portfolio & Hybrid Trade Ledger**:
-  - Track ETF/stock holdings via monthly snapshots and/or logged buy/sell/split trades with hybrid continuity, prior month-end `0%` range-anchored Modified Dietz TWR % (`3M`, `6M`, `YTD`, `1Y`, `ALL`), a BG Saxo-inspired `Return %` performance chart, and explicit **manual unit prices** (with 1-click inline price updates & last-updated month hints; zero external quote API dependencies).
-- **Dashboard & Focused Insights**:
-  - Customizable Dashboard featuring a 1-tap **Today** period reset pill, **Cash Advisor** widget (`€500`-rounded emergency runway vs. investable cash verdict), **Balance Trend** with a 1-tap **Net Worth Breakdown** sheet (**Asset Class** stacked history + **Saved vs. Grown** drivers), Spending Pace, Categories Watchlist, Credit Utilization, Cash Flow, Expenses Structure, and tap-to-edit **Latest Transactions**.
-  - 4 focused **Insights** views (fitting on a single mobile row with zero scroll) with interactive click-through **Ledger drill-downs** (and a 1-tap **Back to Insights** return pill): **Recap Digest** (scannable Month/Year savings rate vs. baseline, clickable notable category spikes/drops, Saved-vs-Grown wealth delta, and Top 3 expense categories), **Trends & Monthly Expenses Recap** (stacked category breakdown + monthly recap chart), **Cash & Money Flow** (historical cashflow bars + interactive 3-column **Money Flow Sankey** & Donut toggle across `YYYY-MM`, `YYYY`, and `ALL`), and a category-filterable **Monthly Pivot Matrix** (`Category × Month` cells + row/column totals).
-- **Google Drive Smart Row-Level Sync**:
-  - Client-side Google Identity Services (`drive.file` scope) + Google Picker API (see [`GDRIVE_SETUP.md`](./GDRIVE_SETUP.md))
-  - In-place `PATCH` updates by `fileId` to preserve Google Drive Version History + `transactions.csv` mirror
-  - Automatic row-by-row `ATTACH DATABASE` merge with topological FK ordering, offline multi-device edit reconciliation, concurrent-edit pull protection, secondary-key conflict handling, side-by-side Conflict Resolution modal, and automatic sync pause with a **Push to Drive / Unlink / Resume** banner after backup restore or `.db` import
-- **Recursive GFS & Pre-Sync Backups, Data Health & Portable Export**:
-  - Tabbed **Vault** (**Sync & Backups | Data & Health | Preferences | Entities**) with a compact Sync & Health status strip, pure **Data-Health Diagnostics** (uncategorized/orphan categories, mismatched splits, orphan refunds, potential duplicates, missing current-month snapshots, old Trash `> 30d`), and guided cleanup tools (**Purge Old Trash**, same-type **Merge Categories**) backed by automatic local safety backups
-  - Automatic local Grandfather-Father-Son backups (OPFS / metadata-indexed IndexedDB: 30 daily, 24 monthly, unlimited yearly) plus a dedicated rolling 3-slot `pre-sync` tier and Google Drive mirroring
-  - Direct `valora.db` load/download (with SQLite integrity check & rollback) and RFC-4180 / formula-injection-safe `transactions.csv` import & export (with column-wide MDY/DMY date inference and accounting-negative parsing)
-- **Local Security**: Optional PBKDF2-SHA256 device PIN lock, verified **WebAuthn** biometric unlock (Android fingerprint / Touch ID / Windows Hello), and **AES-256-GCM** passphrase-encrypted JSON backup export/import (including full trade history).
+  <p>
+    <a href="https://piezoperny.github.io/valora/">
+      <img src="https://img.shields.io/badge/open_live_pwa-2D7A59?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Open Live PWA" />
+    </a>
+    <a href="https://github.com/piezoperny/valora/actions/workflows/deploy-pwa.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/piezoperny/valora/deploy-pwa.yml?branch=main&style=for-the-badge&label=build&color=2D7A59" alt="Build Status" />
+    </a>
+    <img src="https://img.shields.io/badge/sqlite--wasm-opfs-1A1D1B?style=for-the-badge&logo=sqlite&logoColor=4EB889" alt="SQLite-WASM OPFS" />
+    <img src="https://img.shields.io/badge/react_19-typescript-1A1D1B?style=for-the-badge&logo=react&logoColor=4EB889" alt="React 19 & TypeScript" />
+    <a href="./LICENSE">
+      <img src="https://img.shields.io/badge/license-MIT-1A1D1B?style=for-the-badge" alt="MIT License" />
+    </a>
+  </p>
+</div>
 
 ---
 
-## Development & Verification
+**valora** is a minimalist, zero-backend personal finance **Progressive Web App (PWA)** for desktop and Android. Every transaction, account balance, ETF trade, and monthly snapshot lives in a single portable **`valora.db` SQLite 3** file right inside your browser — fast in airplane mode, private by default, and optionally synced across your devices through your own Google Drive.
+
+<p align="center">
+  <img src="docs/screenshots/dashboard-desktop.png" alt="valora dark-mode desktop dashboard" width="100%" />
+</p>
+
+---
+
+## inside valora
+
+<table>
+  <tr>
+    <td width="66%" valign="top">
+      <img src="docs/screenshots/transactions-ledger.png" alt="transactions ledger" width="100%" />
+      <p align="center"><sub><strong>transactions ledger</strong> — instant search (<code>/</code>), splits, linked refunds, inline category edits, saved views, and 1-tap undo.</sub></p>
+    </td>
+    <td width="34%" valign="top">
+      <img src="docs/screenshots/dashboard-mobile.png" alt="mobile dashboard" width="100%" />
+      <p align="center"><sub><strong>mobile pwa</strong> — thumb-friendly bottom nav, quick-add templates, and touch-scrubbed charts.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/portfolio.png" alt="portfolio holdings and TWR performance" width="100%" />
+      <p align="center"><sub><strong>portfolio</strong> — hybrid snapshot + trade continuity, range-rebased Modified Dietz TWR %, and manual unit prices (zero API keys).</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/analytics-sankey.png" alt="money flow sankey diagram" width="100%" />
+      <p align="center"><sub><strong>analytics &amp; money flow</strong> — interactive 3-column Sankey (income → expenses &amp; savings → ETFs &amp; cash), recap digest, trends, and monthly pivot.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <img src="docs/screenshots/vault-sync.png" alt="vault and google drive sync" width="100%" />
+      <p align="center"><sub><strong>vault &amp; sync</strong> — Google Drive row-level SQLite merge, KeePass setup bundle, recursive GFS backups, data health diagnostics, and storage compaction.</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## getting started
+
+### 1. open the live app
+Head to **[piezoperny.github.io/valora](https://piezoperny.github.io/valora/)**. No account, no sign-up, and no server — your local `valora.db` initializes immediately inside your browser.
+
+### 2. install as an app (optional, recommended)
+- **Android (Chrome / Samsung Internet):** Tap the browser menu (`⋮`) → **Add to Home screen** / **Install app** for the full-screen adaptive-icon PWA experience.
+- **Desktop (Chrome / Edge / Brave):** Click the install icon in the address bar to launch valora in its own standalone window with offline caching.
+
+### 3. log your first transaction
+- Tap **`+ add transaction`** (or press **`N`** on desktop).
+- Type a note or merchant — valora remembers your usual category automatically, supports quick math expressions (`12.50 + 4.20`), and lets you pin recurring bills as **1-tap templates**.
+- Need to bring in history? Open **transactions → import csv** for RFC-4180 bank CSV import with automatic date inference and duplicate detection.
+
+### 4. run your first monthly snapshot
+- Open **snapshots** and add your cash accounts, cards, or ETF holdings.
+- At month-end, tap **monthly check-in** to review pre-filled balances, enter fresh manual ETF unit prices, preview your net worth delta, and save everything in one atomic commit.
+- Back on **dashboard**, the **Cash Advisor** widget translates your runway and cash cushion into a calm, `€500`-rounded invest-or-save verdict.
+
+### 5. enable google drive sync (optional)
+Want the same `valora.db` on both laptop and phone? Follow the short guide in **[`GDRIVE_SETUP.md`](./GDRIVE_SETUP.md)** to connect your own Google Drive using the narrow `drive.file` scope. Once linked, you can export a **KeePass setup bundle** to pair another device in seconds.
+
+---
+
+## architecture & privacy
+
+- **100% client-side & offline-first** — Runs `@sqlite.org/sqlite-wasm` in a dedicated Web Worker backed by **OPFS (`opfs-sahpool`)** with automatic **IndexedDB** fallback, `.bak` corruption recovery, and graceful multi-tab lock detection. Zero backend servers, zero telemetry, zero external quote APIs.
+- **built for a decade of data** — Composite SQLite indexes, prepared-statement batch execution, `PRAGMA optimize` + on-demand `VACUUM` compaction in Vault, lazy-loaded screens/modals, and `useDeferredValue` filtering keep queries, analytics, and sync merges snappy past **25,000+ transactions and 120 monthly snapshots**.
+- **smart row-level sync & backups** — Syncs `valora.db` in place on Google Drive (preserving Drive Version History) via `ATTACH DATABASE` row-level LWW merging with topological FK ordering and a side-by-side conflict resolver. Automatic local **Grandfather-Father-Son** backups (`30` daily, `24` monthly, `∞` yearly) plus a rolling `3`-slot `pre-sync` safety net.
+- **strict privacy mode & local lock** — Press **`P`** (or tap the eye icon) to mask all balances, percentages, chart axes, and lock inline editors behind *Reveal to edit*. Optional **PBKDF2-SHA256 PIN**, **WebAuthn** biometric unlock, and **AES-256-GCM** encrypted JSON export.
+
+---
+
+## local development
 
 ```bash
 npm ci
-npm run dev        # Start local Vite dev server (http://localhost:5173)
-npm run typecheck  # TypeScript check
-npm test           # Run Vitest suite
-npm run build      # Build production PWA + Workbox precache into dist/
+npm run dev        # start local vite dev server (http://localhost:5173)
+npm run typecheck  # strict typescript check
+npm test           # run vitest suite (including 10-year 25k-row stress benchmark)
+npm run build      # build production pwa + workbox precache into dist/
+```
+
+### regenerating readme screenshots
+Screenshots in `docs/screenshots/` are generated exclusively from the synthetic demo fixture in [`tests/fixtures/realisticDataset.ts`](./tests/fixtures/realisticDataset.ts) (never personal data) with dark mode forced at 2× DPI:
+
+```bash
+npm run build
+python3 scripts/capture-readme-screenshots.py
 ```
 
 Every push to `main` runs `typecheck`, `test`, and `build` via [`.github/workflows/deploy-pwa.yml`](./.github/workflows/deploy-pwa.yml) and deploys `dist/` to GitHub Pages.
 
 ---
 
-## License
+## license
 
 [MIT](./LICENSE)

@@ -60,19 +60,25 @@ function payloadsEqual(
   return true;
 }
 
+const upsertSqlCache = new Map<string, string>();
+
 function buildUpsertStatement(
   table: SyncableTableName,
   cols: readonly string[],
   row: Record<string, unknown>,
 ): SqlStatement {
-  const pk = getPrimaryKeyColumn(table);
-  const placeholders = cols.map(() => '?').join(', ');
-  const updateAssignments = cols
-    .filter((c) => c !== pk)
-    .map((c) => `"${c}" = excluded."${c}"`)
-    .join(', ');
-
-  const sql = `INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${placeholders}) ON CONFLICT("${pk}") DO UPDATE SET ${updateAssignments}`;
+  const cacheKey = `${table}:${cols.join(',')}`;
+  let sql = upsertSqlCache.get(cacheKey);
+  if (!sql) {
+    const pk = getPrimaryKeyColumn(table);
+    const placeholders = cols.map(() => '?').join(', ');
+    const updateAssignments = cols
+      .filter((c) => c !== pk)
+      .map((c) => `"${c}" = excluded."${c}"`)
+      .join(', ');
+    sql = `INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${placeholders}) ON CONFLICT("${pk}") DO UPDATE SET ${updateAssignments}`;
+    upsertSqlCache.set(cacheKey, sql);
+  }
   const bind = cols.map((c) => normalizeValue(row[c]));
   return { sql, bind };
 }
@@ -353,9 +359,17 @@ export async function mergeRemoteDatabase(
 
     // Pass 1: Process same-ID rows first so soft-deletes/renames evict/update
     // localByNaturalKey before any new remote rows are checked for collisions.
+    const defaultSharedCols =
+      remoteRows.length > 0 ? intersectColumns(localCols, remoteRows[0]) : [];
+    const defaultRemoteKeyCount =
+      remoteRows.length > 0 ? Object.keys(remoteRows[0]).length : 0;
+
     for (const rawRemoteRow of remoteRows) {
       const remoteRow = applyForeignKeyRemaps(table, rawRemoteRow);
-      const sharedCols = intersectColumns(localCols, remoteRow);
+      const sharedCols =
+        Object.keys(remoteRow).length === defaultRemoteKeyCount
+          ? defaultSharedCols
+          : intersectColumns(localCols, remoteRow);
       if (sharedCols.length === 0) continue;
 
       const rowId = String(remoteRow[pk]);

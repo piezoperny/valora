@@ -395,6 +395,8 @@ export interface UpdateTransactionInput {
 export interface TransactionFilter {
   yearMonth?: string; // 'YYYY-MM'
   year?: string; // 'YYYY'
+  dateFrom?: string; // 'YYYY-MM-DD'
+  dateTo?: string; // 'YYYY-MM-DD'
   primaryCategory?: string;
   type?: TransactionType;
   search?: string;
@@ -415,7 +417,10 @@ function normalizeTransactionAmount(type: TransactionType, amount: number): numb
 export class TransactionsRepo {
   constructor(private readonly engine: SqliteEngine) {}
 
-  list(filter: TransactionFilter = {}): Transaction[] {
+  private buildWhere(filter: TransactionFilter = {}): {
+    where: string;
+    bind: (string | number | null)[];
+  } {
     const conditions: string[] = [];
     const bind: (string | number | null)[] = [];
 
@@ -423,11 +428,19 @@ export class TransactionsRepo {
       conditions.push('deleted_at_ms IS NULL');
     }
     if (filter.yearMonth) {
-      conditions.push('date LIKE ?');
-      bind.push(`${filter.yearMonth}-%`);
+      conditions.push('date >= ? AND date <= ?');
+      bind.push(`${filter.yearMonth}-01`, `${filter.yearMonth}-31`);
     } else if (filter.year) {
-      conditions.push('date LIKE ?');
-      bind.push(`${filter.year}-%`);
+      conditions.push('date >= ? AND date <= ?');
+      bind.push(`${filter.year}-01-01`, `${filter.year}-12-31`);
+    }
+    if (filter.dateFrom) {
+      conditions.push('date >= ?');
+      bind.push(filter.dateFrom);
+    }
+    if (filter.dateTo) {
+      conditions.push('date <= ?');
+      bind.push(filter.dateTo);
     }
     if (filter.primaryCategory) {
       conditions.push('LOWER(primary_category) = LOWER(?)');
@@ -467,6 +480,11 @@ export class TransactionsRepo {
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    return { where, bind };
+  }
+
+  list(filter: TransactionFilter = {}): Transaction[] {
+    const { where, bind } = this.buildWhere(filter);
     let sql = `SELECT * FROM transactions ${where} ORDER BY date DESC, created_at_ms DESC`;
     if (typeof filter.limit === 'number') {
       sql += ` LIMIT ?`;
@@ -478,6 +496,52 @@ export class TransactionsRepo {
     }
 
     return this.engine.query<Transaction & Record<string, never>>(sql, bind);
+  }
+
+  count(filter: TransactionFilter = {}): number {
+    const { where, bind } = this.buildWhere(filter);
+    const row = this.engine.queryOne<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM transactions ${where}`,
+      bind,
+    );
+    return Number(row?.total ?? 0);
+  }
+
+  /**
+   * Computes monthly cashflow totals directly in SQLite (excluding soft-deleted,
+   * split parents, and excluded transfers) to avoid hydrating tens of thousands
+   * of rows when only summary totals are needed.
+   */
+  getMonthlySummary(
+    yearMonth?: string,
+  ): Array<{ year_month: string; income: number; expenses: number; tx_count: number }> {
+    const conditions = [
+      'deleted_at_ms IS NULL',
+      'exclude_from_stats = 0',
+      "type != 'split_parent'",
+    ];
+    const bind: string[] = [];
+    if (yearMonth) {
+      conditions.push('date >= ? AND date <= ?');
+      bind.push(`${yearMonth}-01`, `${yearMonth}-31`);
+    }
+    return this.engine.query<{
+      year_month: string;
+      income: number;
+      expenses: number;
+      tx_count: number;
+    }>(
+      `SELECT
+         substr(date, 1, 7) AS year_month,
+         COALESCE(SUM(CASE WHEN amount > 0 AND refund_of_tx_id IS NULL THEN amount ELSE 0 END), 0) AS income,
+         COALESCE(SUM(CASE WHEN amount < 0 THEN -amount WHEN refund_of_tx_id IS NOT NULL THEN -amount ELSE 0 END), 0) AS expenses,
+         COUNT(*) AS tx_count
+       FROM transactions
+       WHERE ${conditions.join(' AND ')}
+       GROUP BY substr(date, 1, 7)
+       ORDER BY year_month ASC`,
+      bind,
+    );
   }
 
   getById(id: string): Transaction | null {

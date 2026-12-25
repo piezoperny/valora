@@ -10,7 +10,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  addMonthsToYearMonth,
   buildNetWorthTimeline,
   computeExpensesBreakdown,
   filterEffectiveTimeline,
@@ -56,10 +55,22 @@ import {
 } from '../components/charts/MonthlyExpensesRecapChart';
 import { MoneyFlowSankeyChart } from '../components/charts/MoneyFlowSankeyChart';
 import { RecapDigestView } from '../components/insights/RecapDigestView';
+import {
+  buildContinuousYearMonths,
+  maskText,
+  parseSavedPivotViews,
+  type AnalyticsViewId,
+  type SavedPivotView,
+} from '../components/insights/insightsHelpers';
 import type {
   InsightsSubTab,
   LedgerDrilldownTriggerInput,
 } from '../types/navigation';
+
+const MemoCashflowBarChart = React.memo(CashflowBarChart);
+const MemoCategoryDonutChart = React.memo(CategoryDonutChart);
+const MemoMonthlyExpensesRecapChart = React.memo(MonthlyExpensesRecapChart);
+const MemoMoneyFlowSankeyChart = React.memo(MoneyFlowSankeyChart);
 
 export interface InsightsScreenProps {
   transactions: readonly Transaction[];
@@ -80,30 +91,6 @@ export interface InsightsScreenProps {
   onDrillDownToLedger?: (input: LedgerDrilldownTriggerInput) => void;
 }
 
-type AnalyticsViewId = InsightsSubTab;
-
-interface SavedPivotView {
-  id: string;
-  name: string;
-  rowMode: PivotRowMode;
-  columnMode: PivotColumnMode;
-  metric: PivotMetric;
-  dateFrom: string;
-  dateTo: string;
-  selectedCategories: string[];
-  showDelta: boolean;
-}
-
-function parseSavedPivotViews(raw: string | undefined): SavedPivotView[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as SavedPivotView[]) : [];
-  } catch {
-    return [];
-  }
-}
-
 const NAV_VIEWS: Array<{
   id: AnalyticsViewId;
   label: string;
@@ -115,29 +102,6 @@ const NAV_VIEWS: Array<{
   { id: 'cashflow', label: 'Cash & Money Flow', shortLabel: 'Cash Flow', icon: ArrowDownUp },
   { id: 'pivot', label: 'Pivot Table', shortLabel: 'Pivot', icon: PieChart },
 ];
-
-function maskText(currency: string): string {
-  return `${currency}••••`;
-}
-
-function buildContinuousYearMonths(startYm: string, endYm: string): string[] {
-  if (
-    !/^\d{4}-\d{2}$/.test(startYm) ||
-    !/^\d{4}-\d{2}$/.test(endYm) ||
-    startYm > endYm
-  ) {
-    return [];
-  }
-  const result: string[] = [];
-  let cur = startYm;
-  for (let guard = 0; guard < 600 && cur <= endYm; guard++) {
-    result.push(cur);
-    const next = addMonthsToYearMonth(cur, 1);
-    if (next === cur) break;
-    cur = next;
-  }
-  return result;
-}
 
 function pickSubcategoryColor(
   index: number,
@@ -1050,7 +1014,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   </div>
                 </div>
 
-                <MonthlyExpensesRecapChart
+                <MemoMonthlyExpensesRecapChart
                   points={trendsData.points}
                   series={trendsData.series}
                   hiddenSeriesKeys={trendsHiddenSeries}
@@ -1177,7 +1141,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                   />
                 </div>
 
-                <CashflowBarChart
+                <MemoCashflowBarChart
                   timeline={timeline}
                   currency={currency}
                   maxMonths={Number(cashflowMonths)}
@@ -1298,7 +1262,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
 
               <Card padding="md">
                 {flowChartMode === 'sankey' ? (
-                  <MoneyFlowSankeyChart
+                  <MemoMoneyFlowSankeyChart
                     income={cashFlowBreakdown.income}
                     expenses={cashFlowBreakdown.expenses}
                     investedAmount={cashFlowBreakdown.investedAmount}
@@ -1326,7 +1290,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     }
                   />
                 ) : (
-                  <CategoryDonutChart
+                  <MemoCategoryDonutChart
                     categories={cashFlowBreakdown.categories}
                     totalExpenses={cashFlowBreakdown.expenses}
                     currency={currency}

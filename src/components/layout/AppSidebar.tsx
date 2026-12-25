@@ -60,6 +60,7 @@ function readCollapsedState(): boolean {
 export interface AppSidebarProps {
   activeTab: SidebarNavTab;
   onSelectTab: (tab: SidebarNavTab) => void;
+  onPrefetchTab?: (tab: SidebarNavTab) => void;
   onAddTransaction: () => void;
   onAddAccount?: () => void;
   onAddHolding?: () => void;
@@ -209,6 +210,7 @@ const SidebarSyncPill: React.FC<{
 export const AppSidebar: React.FC<AppSidebarProps> = ({
   activeTab,
   onSelectTab,
+  onPrefetchTab,
   onAddTransaction,
   onAddAccount,
   onAddHolding,
@@ -661,6 +663,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
+                  onMouseEnter={() => onPrefetchTab?.(item.id)}
+                  onFocus={() => onPrefetchTab?.(item.id)}
                   data-testid={`nav-${item.id}`}
                   aria-label={collapsed ? item.label : undefined}
                   aria-current={active ? 'page' : undefined}
@@ -876,6 +880,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
+                  onPointerDown={() => onPrefetchTab?.(item.id)}
+                  onFocus={() => onPrefetchTab?.(item.id)}
                   data-testid={`mobile-nav-${item.id}`}
                   aria-label={item.label}
                   aria-current={active ? 'page' : undefined}

@@ -104,6 +104,12 @@ CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date) WHERE deleted_at_ms
 CREATE INDEX IF NOT EXISTS idx_tx_cat_date ON transactions(primary_category, date) WHERE deleted_at_ms IS NULL;
 CREATE INDEX IF NOT EXISTS idx_tx_parent ON transactions(parent_tx_id) WHERE parent_tx_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tx_refund ON transactions(refund_of_tx_id) WHERE refund_of_tx_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_active_date_created ON transactions(date DESC, created_at_ms DESC) WHERE deleted_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_deleted_date_created ON transactions(deleted_at_ms, date DESC, created_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_tx_cat_id ON transactions(category_id) WHERE category_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_primary_secondary_date ON transactions(primary_category, secondary_category, date DESC) WHERE deleted_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_type_date ON transactions(type, date DESC) WHERE deleted_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_updated ON transactions(updated_at_ms);
 
 -- 5. Balance-Tracked Wealth & Liability Items
 CREATE TABLE IF NOT EXISTS accounts (
@@ -151,6 +157,7 @@ CREATE TABLE IF NOT EXISTS monthly_snapshots (
     updated_at_ms INTEGER NOT NULL,
     deleted_at_ms INTEGER DEFAULT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_monthly_snap_ym ON monthly_snapshots(year_month) WHERE deleted_at_ms IS NULL;
 
 -- 8. Per-Account Monthly Raw Balances
 CREATE TABLE IF NOT EXISTS account_snapshots (
@@ -163,6 +170,7 @@ CREATE TABLE IF NOT EXISTS account_snapshots (
     UNIQUE(year_month, account_id)
 );
 CREATE INDEX IF NOT EXISTS idx_acc_snap_ym ON account_snapshots(year_month) WHERE deleted_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_acc_snap_acc_ym ON account_snapshots(account_id, year_month) WHERE deleted_at_ms IS NULL;
 
 -- 9. Per-Holding Monthly Raw Positions (shares & unit_price only)
 CREATE TABLE IF NOT EXISTS holding_snapshots (
@@ -176,6 +184,7 @@ CREATE TABLE IF NOT EXISTS holding_snapshots (
     UNIQUE(year_month, holding_id)
 );
 CREATE INDEX IF NOT EXISTS idx_hold_snap_ym ON holding_snapshots(year_month) WHERE deleted_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_hold_snap_hold_ym ON holding_snapshots(holding_id, year_month) WHERE deleted_at_ms IS NULL;
 
 -- 10. Synced User Financial Parameters
 CREATE TABLE IF NOT EXISTS financial_settings (
@@ -200,6 +209,8 @@ CREATE TABLE IF NOT EXISTS holding_trades (
 );
 CREATE INDEX IF NOT EXISTS idx_hold_trades_holding_date
     ON holding_trades(holding_id, date) WHERE deleted_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_hold_trades_date_created
+    ON holding_trades(date DESC, created_at_ms DESC) WHERE deleted_at_ms IS NULL;
 `.trim();
 
 /**

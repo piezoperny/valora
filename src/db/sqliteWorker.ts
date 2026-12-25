@@ -31,6 +31,13 @@ async function handleRequest(req: WorkerRequest): Promise<{ result: unknown; tra
     case 'getStorageBackend': {
       return { result: engine.getStorageBackend() };
     }
+    case 'getDatabaseStats': {
+      return { result: engine.getDatabaseStats() };
+    }
+    case 'optimizeDatabase': {
+      const stats = await engine.optimizeAndCompact({ vacuum: req.vacuum });
+      return { result: stats };
+    }
     case 'query': {
       return { result: engine.query(req.sql, req.bind) };
     }
@@ -39,15 +46,9 @@ async function handleRequest(req: WorkerRequest): Promise<{ result: unknown; tra
       return { result: res };
     }
     case 'executeBatch': {
-      let totalChanges = 0;
-      engine.transaction(() => {
-        for (const stmt of req.statements) {
-          const res = engine.execute(stmt.sql, stmt.bind);
-          totalChanges += res.changes;
-        }
-      });
+      const res = engine.executeBatch(req.statements);
       await engine.flush();
-      return { result: { changes: totalChanges } };
+      return { result: res };
     }
     case 'exportDatabaseBytes': {
       const bytes = await engine.exportDatabaseBytes({ vacuum: req.vacuum });

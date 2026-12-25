@@ -453,6 +453,64 @@ function normalizeNotes(notes: string): string {
   return notes.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+interface IndexedExistingTx {
+  tx: Transaction;
+  day: number;
+  normNotes: string;
+}
+
+function buildExistingTxIndex(
+  existing: readonly Transaction[],
+): Map<number, IndexedExistingTx[]> {
+  const byCents = new Map<number, IndexedExistingTx[]>();
+  for (const tx of existing) {
+    if (tx.deleted_at_ms !== null) continue;
+    const cents = Math.round(tx.amount * 100);
+    const entry: IndexedExistingTx = {
+      tx,
+      day: isoDateToEpochDay(tx.date),
+      normNotes: normalizeNotes(tx.notes),
+    };
+    let bucket = byCents.get(cents);
+    if (!bucket) {
+      bucket = [];
+      byCents.set(cents, bucket);
+    }
+    bucket.push(entry);
+  }
+  return byCents;
+}
+
+function detectDuplicateFromIndex(
+  candidate: { date: string; amount: number; notes: string },
+  byCents: ReadonlyMap<number, IndexedExistingTx[]>,
+): Transaction | null {
+  const candDay = isoDateToEpochDay(candidate.date);
+  const candNotes = normalizeNotes(candidate.notes);
+  const baseCents = Math.round(candidate.amount * 100);
+
+  for (let delta = -1; delta <= 1; delta++) {
+    const bucket = byCents.get(baseCents + delta);
+    if (!bucket) continue;
+    for (const entry of bucket) {
+      if (Math.abs(entry.tx.amount - candidate.amount) >= 0.01) continue;
+      if (Math.abs(entry.day - candDay) > 1) continue;
+      if (candNotes.length > 0 && candNotes === entry.normNotes) {
+        return entry.tx;
+      }
+      if (
+        candNotes.length >= 3 &&
+        entry.normNotes.length >= 3 &&
+        (entry.normNotes.includes(candNotes) || candNotes.includes(entry.normNotes))
+      ) {
+        return entry.tx;
+      }
+    }
+  }
+
+  return null;
+}
+
 /**
  * Flags a candidate row as a duplicate if an existing non-deleted transaction
  * matches on `date` (±1 day), `amount` (within 0.01), and `notes`.
@@ -495,7 +553,8 @@ export interface MapCsvRowsOptions {
 }
 
 /**
- * Maps parsed CSV rows into validated `CsvImportCandidate` items with duplicate detection.
+ * Maps parsed CSV rows into validated `CsvImportCandidate` items with O(M + N)
+ * cents-indexed duplicate detection.
  */
 export function mapCsvRowsToTransactions(
   rows: readonly string[][],
@@ -517,6 +576,11 @@ export function mapCsvRowsToTransactions(
     effectiveDatePreference = inferred.preference;
     mixedDateFormats = inferred.mixedFormats;
   }
+
+  const existingIndex =
+    rows.length > 0 && existingTransactions.length > 0
+      ? buildExistingTxIndex(existingTransactions)
+      : null;
 
   return rows.map((rawRow, idx) => {
     const errors: string[] = [];
@@ -587,10 +651,10 @@ export function mapCsvRowsToTransactions(
     const isValid = errors.length === 0 && parsedDate !== null && parsedAmount !== null;
 
     const duplicateOf =
-      isValid && parsedDate !== null && parsedAmount !== null
-        ? detectDuplicateTransaction(
+      isValid && parsedDate !== null && parsedAmount !== null && existingIndex !== null
+        ? detectDuplicateFromIndex(
             { date: parsedDate, amount: parsedAmount, notes },
-            existingTransactions,
+            existingIndex,
           )
         : null;
 

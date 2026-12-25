@@ -12,7 +12,7 @@ import {
   Shield,
   Upload,
 } from 'lucide-react';
-import { getDbClient } from '../db';
+import { getDbClient } from '../db/dbClient';
 import type { BackupManager } from '../backup/backupManager';
 import type { BackupMetadata, BackupTier } from '../backup/localBackupStore';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
@@ -49,7 +49,7 @@ import type {
   MonthlySnapshot,
   Transaction,
 } from '../types/models';
-import type { StorageBackend } from '../db';
+import type { StorageBackend } from '../db/errors';
 import {
   BottomSheetOrModal,
   Card,

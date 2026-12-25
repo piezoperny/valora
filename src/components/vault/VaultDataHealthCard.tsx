@@ -13,6 +13,7 @@ import {
 import type { DataHealthReport } from '../../domain/dataHealth';
 import type { Category, Transaction } from '../../types/models';
 import { Card, PillBadge, TabularAmount } from '../ui';
+import { VaultStorageHealthSection } from './VaultStorageHealthSection';
 
 export interface VaultDataHealthCardProps {
   report: DataHealthReport;
@@ -546,6 +547,8 @@ export const VaultDataHealthCard: React.FC<VaultDataHealthCardProps> = ({
           </div>
         )}
       </div>
+
+      <VaultStorageHealthSection />
     </Card>
   );
 };

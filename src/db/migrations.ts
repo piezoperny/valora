@@ -446,3 +446,50 @@ export function migrateV3ToV4(db: Database, schemaName = 'main'): boolean {
     db.exec('PRAGMA foreign_keys = ON;');
   }
 }
+
+/**
+ * Idempotently ensures all long-term composite performance indexes exist on an
+ * existing Schema v4+ database without altering any synced table columns or
+ * breaking backward-compatible Google Drive row merging.
+ */
+export function ensurePerformanceIndexes(db: Database, schemaName = 'main'): void {
+  const s = schemaName.replace(/"/g, '""');
+  const tables = getTableSet(db, schemaName);
+
+  const ddl: string[] = [];
+  if (tables.has('transactions')) {
+    ddl.push(
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_active_date_created ON transactions(date DESC, created_at_ms DESC) WHERE deleted_at_ms IS NULL;`,
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_deleted_date_created ON transactions(deleted_at_ms, date DESC, created_at_ms DESC);`,
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_cat_id ON transactions(category_id) WHERE category_id IS NOT NULL;`,
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_primary_secondary_date ON transactions(primary_category, secondary_category, date DESC) WHERE deleted_at_ms IS NULL;`,
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_type_date ON transactions(type, date DESC) WHERE deleted_at_ms IS NULL;`,
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_updated ON transactions(updated_at_ms);`,
+    );
+  }
+  if (tables.has('monthly_snapshots')) {
+    ddl.push(
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_monthly_snap_ym ON monthly_snapshots(year_month) WHERE deleted_at_ms IS NULL;`,
+    );
+  }
+  if (tables.has('account_snapshots')) {
+    ddl.push(
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_acc_snap_acc_ym ON account_snapshots(account_id, year_month) WHERE deleted_at_ms IS NULL;`,
+    );
+  }
+  if (tables.has('holding_snapshots')) {
+    ddl.push(
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_hold_snap_hold_ym ON holding_snapshots(holding_id, year_month) WHERE deleted_at_ms IS NULL;`,
+    );
+  }
+  if (tables.has('holding_trades')) {
+    ddl.push(
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_hold_trades_date_created ON holding_trades(date DESC, created_at_ms DESC) WHERE deleted_at_ms IS NULL;`,
+    );
+  }
+
+  if (ddl.length > 0) {
+    db.exec(ddl.join('\n'));
+  }
+}
+

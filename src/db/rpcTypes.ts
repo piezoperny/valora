@@ -1,5 +1,5 @@
 import type { SqlValue } from '@sqlite.org/sqlite-wasm';
-import type { StorageBackend } from './sqliteEngine';
+import type { StorageBackend } from './errors';
 
 export interface SqlStatement {
   sql: string;
@@ -20,6 +20,8 @@ export type RepoName =
 export type WorkerRequestPayload =
   | { type: 'init' }
   | { type: 'getStorageBackend' }
+  | { type: 'getDatabaseStats' }
+  | { type: 'optimizeDatabase'; vacuum?: boolean }
   | { type: 'query'; sql: string; bind?: SqlValue[] | Record<string, SqlValue> }
   | { type: 'execute'; sql: string; bind?: SqlValue[] | Record<string, SqlValue> }
   | { type: 'executeBatch'; statements: SqlStatement[] }

@@ -63,6 +63,29 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('/lucide-react/')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('/fflate/')) {
+              return 'vendor-zip';
+            }
+            if (id.includes('/@sqlite.org/sqlite-wasm/')) {
+              return 'vendor-sqlite';
+            }
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   optimizeDeps: {
     exclude: ['@sqlite.org/sqlite-wasm'],
   },

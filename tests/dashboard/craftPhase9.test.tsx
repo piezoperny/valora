@@ -5,9 +5,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
   BottomSheetOrModal,
   hasOpenModal,
-  KeyboardShortcutsModal,
   ScreenSkeleton,
 } from '../../src/components/ui';
+import { KeyboardShortcutsModal } from '../../src/components/ui/KeyboardShortcutsModal';
 import { CashAdvisorWidget } from '../../src/components/dashboard/CashAdvisorWidget';
 import { CategoriesWatchlistWidget } from '../../src/components/dashboard/CategoriesWatchlistWidget';
 import { LatestTransactionsWidget } from '../../src/components/dashboard/LatestTransactionsWidget';

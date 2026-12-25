@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudOff, Fingerprint, X } from 'lucide-react';
+import { Fingerprint } from 'lucide-react';
 import { createBackupManager } from './backup/backupManager';
 import { createLocalBackupStore } from './backup/localBackupStore';
-import {
-  getDbClient,
-  OpfsTabLockError,
-  type CreateCategoryInput,
-  type StorageBackend,
-} from './db';
+import { getDbClient } from './db/dbClient';
+import { OpfsTabLockError, type StorageBackend } from './db/errors';
+import type { CreateCategoryInput } from './db/repositories';
 import type {
   Account,
   AccountSnapshot,
@@ -26,10 +23,7 @@ import type {
   LedgerDrilldownTriggerInput,
 } from './types/navigation';
 import {
-  BottomSheetOrModal,
   Card,
-  hasOpenModal,
-  KeyboardShortcutsModal,
   ScreenSkeleton,
   ToastHost,
   ValoraLogo,
@@ -37,24 +31,28 @@ import {
   type ToastItem,
 } from './components/ui';
 import { PwaUpdateBanner } from './components/ui/PwaUpdateBanner';
-import { SyncConflictModal } from './components/vault/SyncConflictModal';
 import {
   AppSidebar,
   type SidebarSyncPillState,
 } from './components/layout/AppSidebar';
+import { RestoreSyncBanner } from './components/layout/RestoreSyncBanner';
 import {
-  AddAccountModal,
-  AddEtfModal,
-  ManageCategoriesModal,
-  QuickAddTransactionModal,
-  type AddAccountPayload,
-  type AddEtfPayload,
-  type CsvImportRowInput,
-  type QuickAddTransactionPayload,
+  useValoraThemeAndPrivacy,
+  type ThemeMode,
+} from './hooks/useValoraThemeAndPrivacy';
+import { useValoraKeyboardShortcuts } from './hooks/useValoraKeyboardShortcuts';
+import type {
+  AddAccountPayload,
+  AddEtfPayload,
+  CsvImportRowInput,
+  QuickAddTransactionPayload,
 } from './components/forms';
-import { EditEtfPositionModal } from './components/forms/EditEtfPositionModal';
 import { HomeScreen } from './screens/HomeScreen';
-import { PortfolioScreen } from './screens/PortfolioScreen';
+import { prefetchScreen, scheduleIdlePrefetch } from './utils/prefetchScreens';
+
+const PortfolioScreen = React.lazy(() =>
+  import('./screens/PortfolioScreen').then((m) => ({ default: m.PortfolioScreen })),
+);
 const LedgerScreen = React.lazy(() =>
   import('./screens/LedgerScreen').then((m) => ({ default: m.LedgerScreen })),
 );
@@ -69,9 +67,49 @@ const InsightsScreen = React.lazy(() =>
 const VaultScreen = React.lazy(() =>
   import('./screens/VaultScreen').then((m) => ({ default: m.VaultScreen })),
 );
+const QuickAddTransactionModal = React.lazy(() =>
+  import('./components/forms/QuickAddTransactionModal').then((m) => ({
+    default: m.QuickAddTransactionModal,
+  })),
+);
+const ManageCategoriesModal = React.lazy(() =>
+  import('./components/forms/ManageCategoriesModal').then((m) => ({
+    default: m.ManageCategoriesModal,
+  })),
+);
+const AddAccountModal = React.lazy(() =>
+  import('./components/forms/AddAccountModal').then((m) => ({
+    default: m.AddAccountModal,
+  })),
+);
+const AddEtfModal = React.lazy(() =>
+  import('./components/forms/AddEtfModal').then((m) => ({
+    default: m.AddEtfModal,
+  })),
+);
+const EditEtfPositionModal = React.lazy(() =>
+  import('./components/forms/EditEtfPositionModal').then((m) => ({
+    default: m.EditEtfPositionModal,
+  })),
+);
+const RetireEntityModal = React.lazy(() =>
+  import('./components/forms/RetireEntityModal').then((m) => ({
+    default: m.RetireEntityModal,
+  })),
+);
+const SyncConflictModal = React.lazy(() =>
+  import('./components/vault/SyncConflictModal').then((m) => ({
+    default: m.SyncConflictModal,
+  })),
+);
+const KeyboardShortcutsModal = React.lazy(() =>
+  import('./components/ui/KeyboardShortcutsModal').then((m) => ({
+    default: m.KeyboardShortcutsModal,
+  })),
+);
+
 import { computeSnapshotAfterTrade } from './domain/portfolio';
 import type { HoldingTrade } from './types/models';
-import { RetireEntityModal } from './components/forms';
 import type { LogTradePayload } from './components/forms/LogTradeModal';
 import {
   getStoredPinHash,
@@ -91,44 +129,7 @@ import {
 } from './sync';
 
 export type NavTab = 'home' | 'ledger' | 'portfolio' | 'snapshots' | 'insights' | 'vault';
-export type ThemeMode = 'light' | 'dark' | 'system';
-
-const THEME_STORAGE_KEY = 'valora_theme';
-const PRIVACY_MASK_STORAGE_KEY = 'valora_privacy_mask_v1';
-
-function readStoredTheme(): ThemeMode {
-  try {
-    const raw = localStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
-  } catch {
-    // ignore storage errors
-  }
-  return 'system';
-}
-
-function readStoredPrivacyMask(): boolean {
-  try {
-    return localStorage.getItem(PRIVACY_MASK_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function applyThemeToDocument(mode: ThemeMode): void {
-  const root = document.documentElement;
-  const prefersDark =
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-  const isDark = mode === 'dark' || (mode === 'system' && prefersDark);
-
-  root.classList.toggle('dark', isDark);
-
-  const color = isDark ? '#0B0F0D' : '#F7F6F2';
-  const metaThemes = document.querySelectorAll('meta[name="theme-color"]');
-  metaThemes.forEach((meta) => {
-    meta.setAttribute('content', color);
-  });
-}
+export type { ThemeMode };
 
 function createUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -162,11 +163,15 @@ export function App() {
   );
 
   const [pendingCheckInYm, setPendingCheckInYm] = useState<string | null>(null);
-  const [theme, setTheme] = useState<ThemeMode>(readStoredTheme);
-  const [privacyMask, setPrivacyMask] = useState<boolean>(readStoredPrivacyMask);
-  const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== 'undefined' ? navigator.onLine : true,
-  );
+  const {
+    theme,
+    setTheme,
+    cycleTheme,
+    privacyMask,
+    setPrivacyMask,
+    togglePrivacyMask,
+    isOnline,
+  } = useValoraThemeAndPrivacy();
 
   // DB & Reactive State
   const [storageBackend, setStorageBackend] = useState<StorageBackend | null>(
@@ -195,8 +200,6 @@ export function App() {
   } | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [syncMeta, setSyncMeta] = useState<Record<string, string>>({});
-  const [restoreSyncBusy, setRestoreSyncBusy] = useState(false);
-  const [restoreSyncError, setRestoreSyncError] = useState<string | null>(null);
 
   const backupManager = useMemo(
     () =>
@@ -216,7 +219,6 @@ export function App() {
   const [addEtfOpen, setAddEtfOpen] = useState(false);
   const [editingHolding, setEditingHolding] = useState<Holding | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const pendingLedgerSearchFocusRef = useRef(false);
   const [toast, setToast] = useState<ToastItem | null>(null);
   const toastSeqRef = useRef(0);
 
@@ -251,45 +253,6 @@ export function App() {
   const [unlockBusy, setUnlockBusy] = useState(false);
 
   const ledgerSearchRef = useRef<HTMLInputElement | null>(null);
-
-  // Apply & persist theme
-  useEffect(() => {
-    applyThemeToDocument(theme);
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // ignore
-    }
-    if (theme !== 'system' || typeof window === 'undefined') return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const listener = () => applyThemeToDocument('system');
-    mq.addEventListener('change', listener);
-    return () => mq.removeEventListener('change', listener);
-  }, [theme]);
-
-  const togglePrivacyMask = useCallback(() => {
-    setPrivacyMask((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(PRIVACY_MASK_STORAGE_KEY, next ? '1' : '0');
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
-  // Online / Offline listeners
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
 
   // Load all data from SQLite worker
   const loadAllData = useCallback(async () => {
@@ -566,6 +529,12 @@ export function App() {
     return backupManager.schedulePostReadyBackup(3000);
   }, [dbReady, backupManager]);
 
+  // Low-priority idle prefetch of Quick-Add & Ledger chunks after initial render
+  useEffect(() => {
+    if (!dbReady) return;
+    return scheduleIdlePrefetch();
+  }, [dbReady]);
+
   // Auto-sync once on app open (after DB ready & PIN unlocked)
   useEffect(() => {
     if (!dbReady || !pinUnlocked || startupSyncAttemptedRef.current) return;
@@ -587,103 +556,30 @@ export function App() {
     }
   }, [dbReady, pinUnlocked]);
 
-  // Desktop keyboard shortcuts: 'N' -> Quick-Add, '/' -> focus Ledger search
-  useEffect(() => {
-    if (activeTab !== 'ledger' || !pendingLedgerSearchFocusRef.current) return;
-    let cancelled = false;
-    let attempts = 0;
-    const tryFocus = () => {
-      if (cancelled || !pendingLedgerSearchFocusRef.current) return;
-      if (ledgerSearchRef.current) {
-        pendingLedgerSearchFocusRef.current = false;
-        ledgerSearchRef.current.focus();
-        return;
-      }
-      attempts += 1;
-      if (attempts < 40) {
-        window.requestAnimationFrame(tryFocus);
-      } else {
-        pendingLedgerSearchFocusRef.current = false;
-      }
-    };
-    window.requestAnimationFrame(tryFocus);
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab]);
+  const openQuickAddCreate = useCallback(() => {
+    setTxModalMode('create');
+    setEditingTx(null);
+    setQuickAddOpen(true);
+  }, []);
 
-  useEffect(() => {
-    const TAB_BY_DIGIT: Record<string, NavTab> = {
-      '1': 'home',
-      '2': 'ledger',
-      '3': 'portfolio',
-      '4': 'snapshots',
-      '5': 'insights',
-      '6': 'vault',
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!dbReady || !pinUnlocked) return;
-      if (
-        quickAddOpen ||
-        manageCategoriesOpen ||
-        addAccountOpen ||
-        addEtfOpen ||
-        Boolean(editingHolding) ||
-        shortcutsOpen ||
-        conflictModalOpen ||
-        Boolean(retireTarget) ||
-        hasOpenModal() ||
-        Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
-      ) {
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      const isTyping =
-        tag === 'input' ||
-        tag === 'textarea' ||
-        tag === 'select' ||
-        Boolean(target?.isContentEditable);
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === 'n' || e.key === 'N') {
-        e.preventDefault();
-        setTxModalMode('create');
-        setEditingTx(null);
-        setQuickAddOpen(true);
-      } else if (e.key === '/') {
-        e.preventDefault();
-        pendingLedgerSearchFocusRef.current = true;
-        setActiveTab('ledger');
-        if (ledgerSearchRef.current) {
-          pendingLedgerSearchFocusRef.current = false;
-          ledgerSearchRef.current.focus();
-        }
-      } else if (e.key === 'p' || e.key === 'P') {
-        e.preventDefault();
-        setPrivacyMask((prev) => !prev);
-      } else if (e.key === '?') {
-        e.preventDefault();
-        setShortcutsOpen(true);
-      } else if (TAB_BY_DIGIT[e.key]) {
-        e.preventDefault();
-        setActiveTab(TAB_BY_DIGIT[e.key]);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    dbReady,
-    pinUnlocked,
-    quickAddOpen,
-    manageCategoriesOpen,
-    addAccountOpen,
-    addEtfOpen,
-    editingHolding,
-    shortcutsOpen,
-    conflictModalOpen,
-    retireTarget,
-  ]);
+  useValoraKeyboardShortcuts({
+    enabled: dbReady && pinUnlocked,
+    isModalOpen:
+      quickAddOpen ||
+      manageCategoriesOpen ||
+      addAccountOpen ||
+      addEtfOpen ||
+      Boolean(editingHolding) ||
+      shortcutsOpen ||
+      conflictModalOpen ||
+      Boolean(retireTarget),
+    activeTab,
+    ledgerSearchRef,
+    onSelectTab: setActiveTab,
+    onOpenQuickAdd: openQuickAddCreate,
+    onTogglePrivacy: togglePrivacyMask,
+    onOpenShortcuts: useCallback(() => setShortcutsOpen(true), []),
+  });
 
   const currency = settings.currency_symbol || '€';
 
@@ -1150,7 +1046,6 @@ export function App() {
       })),
     );
     await client.syncMeta.setLocalDirty(true);
-    await loadAllData();
     showToast({
       message: `Purged ${ids.length} old Trash ${ids.length === 1 ? 'item' : 'items'}`,
       tone: 'success',
@@ -1251,7 +1146,6 @@ export function App() {
 
     await client.executeBatch(statements);
     await client.syncMeta.setLocalDirty(true);
-    await loadAllData();
     showToast({
       message: `Merged ${source.primary_name} into ${target.primary_name}`,
       tone: 'success',
@@ -1438,6 +1332,9 @@ export function App() {
     ).sort((a, b) => a.localeCompare(b));
 
     let runningSnapshots = freshSnapshots;
+    const now = Date.now();
+    const statements: { sql: string; bind: (string | number | null)[] }[] = [];
+
     for (const ym of affectedMonths) {
       const snapPayload = computeSnapshotAfterTrade({
         holdingId,
@@ -1450,18 +1347,56 @@ export function App() {
             t.deleted_at_ms === null,
         ),
       });
-      const updated = await client.snapshots.upsertHoldingSnapshot(
-        snapPayload.year_month,
-        snapPayload.holding_id,
-        snapPayload.shares,
-        snapPayload.unit_price,
+      statements.push(
+        {
+          sql: `INSERT INTO monthly_snapshots
+                  (id, year_month, override_income, override_expenses, notes, updated_at_ms, deleted_at_ms)
+                VALUES (?, ?, NULL, NULL, '', ?, NULL)
+                ON CONFLICT(year_month) DO UPDATE SET
+                  deleted_at_ms = NULL,
+                  updated_at_ms = CASE WHEN monthly_snapshots.deleted_at_ms IS NOT NULL THEN excluded.updated_at_ms ELSE monthly_snapshots.updated_at_ms END`,
+          bind: [snapPayload.year_month, snapPayload.year_month, now],
+        },
+        {
+          sql: `INSERT INTO holding_snapshots
+                  (id, year_month, holding_id, shares, unit_price, updated_at_ms, deleted_at_ms)
+                VALUES (?, ?, ?, ?, ?, ?, NULL)
+                ON CONFLICT(year_month, holding_id) DO UPDATE SET
+                  shares = excluded.shares,
+                  unit_price = excluded.unit_price,
+                  updated_at_ms = excluded.updated_at_ms,
+                  deleted_at_ms = NULL`,
+          bind: [
+            `${snapPayload.year_month}:${snapPayload.holding_id}`,
+            snapPayload.year_month,
+            snapPayload.holding_id,
+            snapPayload.shares,
+            snapPayload.unit_price,
+            now,
+          ],
+        },
       );
+
+      const syntheticSnap: HoldingSnapshot = {
+        id: `${snapPayload.year_month}:${snapPayload.holding_id}`,
+        year_month: snapPayload.year_month,
+        holding_id: snapPayload.holding_id,
+        shares: snapPayload.shares,
+        unit_price: snapPayload.unit_price,
+        updated_at_ms: now,
+        deleted_at_ms: null,
+      };
       runningSnapshots = [
         ...runningSnapshots.filter(
           (s) => !(s.holding_id === holdingId && s.year_month === ym),
         ),
-        updated,
+        syntheticSnap,
       ];
+    }
+
+    if (statements.length > 0) {
+      await client.executeBatch(statements);
+      await client.syncMeta.setLocalDirty(true);
     }
   };
 
@@ -1588,12 +1523,6 @@ export function App() {
     });
   };
 
-  const cycleTheme = () => {
-    setTheme((prev) =>
-      prev === 'system' ? 'light' : prev === 'light' ? 'dark' : 'system',
-    );
-  };
-
   const existingPortfolioGroups = useMemo(
     () =>
       Array.from(
@@ -1687,6 +1616,7 @@ export function App() {
       <AppSidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        onPrefetchTab={prefetchScreen}
         onAddTransaction={() => {
           setTxModalMode('create');
           setEditingTx(null);
@@ -1717,134 +1647,15 @@ export function App() {
           </div>
         ) : (
           <>
-            {syncState.syncPausedReason === 'restore' && (
-              <div
-                data-testid="restore-sync-paused-banner"
-                role="status"
-                className="mb-4 rounded-2xl px-4 py-3 bg-amber-pastel/12 border border-amber-pastel/35 space-y-2 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CloudOff className="w-4 h-4 text-amber-pastel shrink-0" />
-                    <span className="font-medium text-ink-light dark:text-ink-dark">
-                      Restored local database — Google Drive auto-sync is paused so cloud data won&apos;t overwrite your restore.
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={restoreSyncBusy}
-                      data-testid="restore-banner-force-push-btn"
-                      onClick={async () => {
-                        setRestoreSyncBusy(true);
-                        setRestoreSyncError(null);
-                        try {
-                          await syncOrchestrator.forcePushToDrive();
-                          await loadAllData();
-                        } catch (err) {
-                          setRestoreSyncError(
-                            err instanceof Error
-                              ? err.message
-                              : 'Failed to push restored database to Google Drive.',
-                          );
-                        } finally {
-                          setRestoreSyncBusy(false);
-                        }
-                      }}
-                      className="rounded-full px-3 py-1 text-[11px] font-semibold bg-pine text-white hover:bg-pine-deep transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      {restoreSyncBusy ? 'Working…' : 'Push to Drive'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={restoreSyncBusy}
-                      data-testid="restore-banner-unlink-btn"
-                      onClick={async () => {
-                        setRestoreSyncBusy(true);
-                        setRestoreSyncError(null);
-                        try {
-                          await syncOrchestrator.unlinkDrive();
-                          await loadAllData();
-                        } catch (err) {
-                          setRestoreSyncError(
-                            err instanceof Error
-                              ? err.message
-                              : 'Failed to unlink Google Drive.',
-                          );
-                        } finally {
-                          setRestoreSyncBusy(false);
-                        }
-                      }}
-                      className="rounded-full px-3 py-1 text-[11px] font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-50"
-                    >
-                      Unlink Drive
-                    </button>
-                    <button
-                      type="button"
-                      disabled={restoreSyncBusy}
-                      data-testid="restore-banner-resume-btn"
-                      onClick={async () => {
-                        setRestoreSyncBusy(true);
-                        setRestoreSyncError(null);
-                        try {
-                          await syncOrchestrator.resumeSyncAfterRestore();
-                          await loadAllData();
-                        } catch (err) {
-                          setRestoreSyncError(
-                            err instanceof Error
-                              ? err.message
-                              : 'Failed to resume Google Drive sync.',
-                          );
-                        } finally {
-                          setRestoreSyncBusy(false);
-                        }
-                      }}
-                      className="rounded-full px-3 py-1 text-[11px] font-medium text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark cursor-pointer disabled:opacity-50"
-                    >
-                      Resume Sync
-                    </button>
-                  </div>
-                </div>
-                {restoreSyncError && (
-                  <p role="alert" className="text-[11px] text-coral font-medium">
-                    {restoreSyncError}
-                  </p>
-                )}
-              </div>
-            )}
-            {syncState.status === 'NEEDS_RECONNECT' &&
-              (syncState.pendingChanges || syncMeta.local_dirty === '1') &&
-              isOnline &&
-              !reconnectBannerDismissed && (
-                <div
-                  data-testid="reconnect-unsaved-banner"
-                  className="mb-4 rounded-2xl px-4 py-2.5 bg-coral/12 border border-coral/30 flex flex-wrap items-center justify-between gap-2 text-xs"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CloudOff className="w-4 h-4 text-coral shrink-0" />
-                    <span className="font-medium">
-                      You have unsaved local changes — reconnect Google Drive to sync.
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleSyncPillClick}
-                      className="rounded-full px-3 py-1 text-[11px] font-semibold bg-coral text-white hover:opacity-90 cursor-pointer"
-                    >
-                      Reconnect &amp; Sync
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Dismiss reconnect notice"
-                      onClick={() => setReconnectBannerDismissed(true)}
-                      className="p-1 rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
+            <RestoreSyncBanner
+              syncState={syncState}
+              hasLocalDirty={Boolean(syncState.pendingChanges || syncMeta.local_dirty === '1')}
+              isOnline={isOnline}
+              reconnectBannerDismissed={reconnectBannerDismissed}
+              onDismissReconnectBanner={() => setReconnectBannerDismissed(true)}
+              onReconnectClick={handleSyncPillClick}
+              onDataReload={loadAllData}
+            />
             {activeTab === 'home' && (
               <HomeScreen
                 monthlySnapshots={monthlySnapshots}
@@ -2048,92 +1859,103 @@ export function App() {
               )}
             </React.Suspense>
 
-            {retireTarget && (
-              <RetireEntityModal
-                open={true}
-                onClose={() => setRetireTarget(null)}
-                entity={
-                  retireTarget.kind === 'holding'
-                    ? { kind: 'holding', holding: retireTarget.entity as Holding }
-                    : { kind: 'account', account: retireTarget.entity as Account }
-                }
-                onSave={async (nextMetadataJson) => {
-                  if (retireTarget.kind === 'holding') {
-                    await handleUpdateHoldingMetadata(
-                      retireTarget.entity.id,
-                      nextMetadataJson,
-                    );
-                  } else {
-                    await handleUpdateAccountMetadata(
-                      retireTarget.entity.id,
-                      nextMetadataJson,
-                    );
+            <React.Suspense fallback={null}>
+              {retireTarget && (
+                <RetireEntityModal
+                  open={true}
+                  onClose={() => setRetireTarget(null)}
+                  entity={
+                    retireTarget.kind === 'holding'
+                      ? { kind: 'holding', holding: retireTarget.entity as Holding }
+                      : { kind: 'account', account: retireTarget.entity as Account }
                   }
-                  setRetireTarget(null);
-                }}
-              />
-            )}
+                  onSave={async (nextMetadataJson) => {
+                    if (retireTarget.kind === 'holding') {
+                      await handleUpdateHoldingMetadata(
+                        retireTarget.entity.id,
+                        nextMetadataJson,
+                      );
+                    } else {
+                      await handleUpdateAccountMetadata(
+                        retireTarget.entity.id,
+                        nextMetadataJson,
+                      );
+                    }
+                    setRetireTarget(null);
+                  }}
+                />
+              )}
+            </React.Suspense>
           </>
         )}
       </AppSidebar>
 
-      {/* Global Quick-Add / Edit Transaction Modal */}
-      <QuickAddTransactionModal
-        open={quickAddOpen}
-        onClose={() => {
-          setQuickAddOpen(false);
-          setEditingTx(null);
-          setTxModalMode('create');
-        }}
-        categories={categories}
-        transactions={transactions}
-        currency={currency}
-        privacyMask={privacyMask}
-        settings={settings}
-        onSaveSetting={handleSaveSetting}
-        initialTransaction={editingTx}
-        initialSplits={editingSplits}
-        mode={txModalMode}
-        onSubmit={handleSubmitTransaction}
-        onDelete={handleDeleteTransaction}
-        onDuplicate={(tx) => {
-          setTxModalMode('duplicate');
-          setEditingTx(tx);
-        }}
-        onCreateCategory={handleCreateCategory}
-      />
+      <React.Suspense fallback={null}>
+        {/* Global Quick-Add / Edit Transaction Modal */}
+        {quickAddOpen && (
+          <QuickAddTransactionModal
+            open={quickAddOpen}
+            onClose={() => {
+              setQuickAddOpen(false);
+              setEditingTx(null);
+              setTxModalMode('create');
+            }}
+            categories={categories}
+            transactions={transactions}
+            currency={currency}
+            privacyMask={privacyMask}
+            settings={settings}
+            onSaveSetting={handleSaveSetting}
+            initialTransaction={editingTx}
+            initialSplits={editingSplits}
+            mode={txModalMode}
+            onSubmit={handleSubmitTransaction}
+            onDelete={handleDeleteTransaction}
+            onDuplicate={(tx) => {
+              setTxModalMode('duplicate');
+              setEditingTx(tx);
+            }}
+            onCreateCategory={handleCreateCategory}
+          />
+        )}
 
-      {/* Category Management Modal */}
-      <ManageCategoriesModal
-        open={manageCategoriesOpen}
-        onClose={() => setManageCategoriesOpen(false)}
-        categories={categories}
-        onCreateCategory={handleCreateCategory}
-        onToggleArchiveCategory={handleToggleArchiveCategory}
-      />
+        {/* Category Management Modal */}
+        {manageCategoriesOpen && (
+          <ManageCategoriesModal
+            open={manageCategoriesOpen}
+            onClose={() => setManageCategoriesOpen(false)}
+            categories={categories}
+            onCreateCategory={handleCreateCategory}
+            onToggleArchiveCategory={handleToggleArchiveCategory}
+          />
+        )}
 
-      {/* Home Onboarding Modals */}
-      <AddAccountModal
-        open={addAccountOpen}
-        onClose={() => setAddAccountOpen(false)}
-        defaultCurrency={settings.currency_code || 'EUR'}
-        onSubmit={handleAddAccount}
-      />
+        {/* Home Onboarding Modals */}
+        {addAccountOpen && (
+          <AddAccountModal
+            open={addAccountOpen}
+            onClose={() => setAddAccountOpen(false)}
+            defaultCurrency={settings.currency_code || 'EUR'}
+            onSubmit={handleAddAccount}
+          />
+        )}
 
-      <AddEtfModal
-        open={addEtfOpen}
-        onClose={() => setAddEtfOpen(false)}
-        defaultCurrency={settings.currency_code || 'EUR'}
-        existingPortfolioGroups={existingPortfolioGroups}
-        onSubmit={handleAddEtf}
-      />
+        {addEtfOpen && (
+          <AddEtfModal
+            open={addEtfOpen}
+            onClose={() => setAddEtfOpen(false)}
+            defaultCurrency={settings.currency_code || 'EUR'}
+            existingPortfolioGroups={existingPortfolioGroups}
+            onSubmit={handleAddEtf}
+          />
+        )}
 
-      <EditEtfPositionModal
-        open={editingHolding !== null}
-        holding={editingHolding}
-        latestSnapshot={
-          editingHolding
-            ? holdingSnapshots
+        {editingHolding !== null && (
+          <EditEtfPositionModal
+            open={true}
+            holding={editingHolding}
+            latestSnapshot={
+              holdingSnapshots
                 .filter(
                   (s) =>
                     s.deleted_at_ms === null &&
@@ -2141,93 +1963,97 @@ export function App() {
                 )
                 .sort((a, b) => b.year_month.localeCompare(a.year_month))[0] ??
               null
-            : null
-        }
-        currency={currency}
-        onClose={() => setEditingHolding(null)}
-        onSave={async (holding, newShares, newUnitPrice) => {
-          const ym = new Date().toISOString().slice(0, 7);
-          const client = getDbClient();
-          await client.snapshots.upsertHoldingSnapshot(
-            ym,
-            holding.id,
-            newShares,
-            newUnitPrice,
-          );
-          await loadAllData();
-          setEditingHolding(null);
-          showToast({
-            message: `Updated ${holding.symbol} position`,
-            tone: 'success',
-          });
-        }}
-      />
+            }
+            currency={currency}
+            onClose={() => setEditingHolding(null)}
+            onSave={async (holding, newShares, newUnitPrice) => {
+              const ym = new Date().toISOString().slice(0, 7);
+              const client = getDbClient();
+              await client.snapshots.upsertHoldingSnapshot(
+                ym,
+                holding.id,
+                newShares,
+                newUnitPrice,
+              );
+              setEditingHolding(null);
+              showToast({
+                message: `Updated ${holding.symbol} position`,
+                tone: 'success',
+              });
+            }}
+          />
+        )}
 
-      <KeyboardShortcutsModal
-        open={shortcutsOpen}
-        onClose={() => setShortcutsOpen(false)}
-      />
+        {shortcutsOpen && (
+          <KeyboardShortcutsModal
+            open={shortcutsOpen}
+            onClose={() => setShortcutsOpen(false)}
+          />
+        )}
 
-      {/* Smart Row-Level Sync Conflict Resolution Modal */}
-      <SyncConflictModal
-        open={conflictModalOpen}
-        conflicts={syncState.conflicts}
-        choices={conflictChoices}
-        currency={currency}
-        privacyMask={privacyMask}
-        busy={conflictActionBusy}
-        error={conflictError}
-        onClose={() => {
-          setConflictError(null);
-          setConflictModalOpen(false);
-        }}
-        onChangeChoice={(key, opt) =>
-          setConflictChoices((prev) => ({ ...prev, [key]: opt }))
-        }
-        onSelectAll={(choice) => {
-          const next: Record<string, ConflictResolutionChoice> = {};
-          for (const c of syncState.conflicts) {
-            next[`${c.table}::${c.rowId}`] = choice;
-          }
-          setConflictChoices(next);
-        }}
-        onApplyResolutions={handleResolveAllConflicts}
-        onForcePullDrive={async () => {
-          setConflictError(null);
-          setConflictActionBusy(true);
-          try {
-            await syncOrchestrator.forcePullFromDrive();
-            await loadAllData();
-            setConflictModalOpen(false);
-            setConflictChoices({});
-          } catch (err) {
-            setConflictError(
-              err instanceof Error
-                ? err.message
-                : 'Failed to pull database from Drive.',
-            );
-          } finally {
-            setConflictActionBusy(false);
-          }
-        }}
-        onForcePushLocal={async () => {
-          setConflictError(null);
-          setConflictActionBusy(true);
-          try {
-            await syncOrchestrator.forcePushToDrive();
-            setConflictModalOpen(false);
-            setConflictChoices({});
-          } catch (err) {
-            setConflictError(
-              err instanceof Error
-                ? err.message
-                : 'Failed to push database to Drive.',
-            );
-          } finally {
-            setConflictActionBusy(false);
-          }
-        }}
-      />
+        {/* Smart Row-Level Sync Conflict Resolution Modal */}
+        {conflictModalOpen && (
+          <SyncConflictModal
+            open={conflictModalOpen}
+            conflicts={syncState.conflicts}
+            choices={conflictChoices}
+            currency={currency}
+            privacyMask={privacyMask}
+            busy={conflictActionBusy}
+            error={conflictError}
+            onClose={() => {
+              setConflictError(null);
+              setConflictModalOpen(false);
+            }}
+            onChangeChoice={(key, opt) =>
+              setConflictChoices((prev) => ({ ...prev, [key]: opt }))
+            }
+            onSelectAll={(choice) => {
+              const next: Record<string, ConflictResolutionChoice> = {};
+              for (const c of syncState.conflicts) {
+                next[`${c.table}::${c.rowId}`] = choice;
+              }
+              setConflictChoices(next);
+            }}
+            onApplyResolutions={handleResolveAllConflicts}
+            onForcePullDrive={async () => {
+              setConflictError(null);
+              setConflictActionBusy(true);
+              try {
+                await syncOrchestrator.forcePullFromDrive();
+                await loadAllData();
+                setConflictModalOpen(false);
+                setConflictChoices({});
+              } catch (err) {
+                setConflictError(
+                  err instanceof Error
+                    ? err.message
+                    : 'Failed to pull database from Drive.',
+                );
+              } finally {
+                setConflictActionBusy(false);
+              }
+            }}
+            onForcePushLocal={async () => {
+              setConflictError(null);
+              setConflictActionBusy(true);
+              try {
+                await syncOrchestrator.forcePushToDrive();
+                setConflictModalOpen(false);
+                setConflictChoices({});
+              } catch (err) {
+                setConflictError(
+                  err instanceof Error
+                    ? err.message
+                    : 'Failed to push database to Drive.',
+                );
+              } finally {
+                setConflictActionBusy(false);
+              }
+            }}
+          />
+        )}
+      </React.Suspense>
       <ToastHost
         toast={toast}
         onDismiss={(id) => setToast((curr) => (curr?.id === id ? null : curr))}

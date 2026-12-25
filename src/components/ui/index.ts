@@ -40,7 +40,4 @@ export {
   ScreenSkeleton,
   type ScreenSkeletonProps,
 } from './ScreenSkeleton';
-export {
-  KeyboardShortcutsModal,
-  type KeyboardShortcutsModalProps,
-} from './KeyboardShortcutsModal';
+export type { KeyboardShortcutsModalProps } from './KeyboardShortcutsModal';

@@ -25,26 +25,44 @@ import type {
   MonthlySnapshot,
   Transaction,
 } from '../types/models';
+import { BalanceTrendWidget } from '../components/dashboard/BalanceTrendWidget';
+import { CashAdvisorWidget } from '../components/dashboard/CashAdvisorWidget';
+import { CashFlowWidget } from '../components/dashboard/CashFlowWidget';
+import { CategoriesWatchlistWidget } from '../components/dashboard/CategoriesWatchlistWidget';
+import { CreditUtilizationWidget } from '../components/dashboard/CreditUtilizationWidget';
+import { ExpensesStructureWidget } from '../components/dashboard/ExpensesStructureWidget';
+import { LatestTransactionsWidget } from '../components/dashboard/LatestTransactionsWidget';
+import { SpendingPaceWidget } from '../components/dashboard/SpendingPaceWidget';
 import {
-  BalanceTrendWidget,
-  CashAdvisorWidget,
-  CashFlowWidget,
-  CategoriesWatchlistWidget,
-  CreditUtilizationWidget,
-  CustomizeDashboardDrawer,
-  ExpensesStructureWidget,
-  LatestTransactionsWidget,
-  NetWorthBreakdownSheet,
   parseDashboardLayout,
   serializeDashboardLayout,
-  SpendingPaceWidget,
   type DashboardPeriod,
   type DashboardPeriodMode,
   type DashboardWidgetConfig,
   type DashboardWidgetId,
-} from '../components/dashboard';
+} from '../components/dashboard/types';
 import { MonthlyCheckInBanner } from '../components/snapshots/MonthlyCheckInBanner';
 import { SegmentedControl } from '../components/ui';
+
+const CustomizeDashboardDrawer = React.lazy(() =>
+  import('../components/dashboard/CustomizeDashboardDrawer').then((m) => ({
+    default: m.CustomizeDashboardDrawer,
+  })),
+);
+const NetWorthBreakdownSheet = React.lazy(() =>
+  import('../components/dashboard/NetWorthBreakdownSheet').then((m) => ({
+    default: m.NetWorthBreakdownSheet,
+  })),
+);
+
+const MemoBalanceTrendWidget = React.memo(BalanceTrendWidget);
+const MemoCashAdvisorWidget = React.memo(CashAdvisorWidget);
+const MemoCashFlowWidget = React.memo(CashFlowWidget);
+const MemoCategoriesWatchlistWidget = React.memo(CategoriesWatchlistWidget);
+const MemoCreditUtilizationWidget = React.memo(CreditUtilizationWidget);
+const MemoExpensesStructureWidget = React.memo(ExpensesStructureWidget);
+const MemoLatestTransactionsWidget = React.memo(LatestTransactionsWidget);
+const MemoSpendingPaceWidget = React.memo(SpendingPaceWidget);
 
 export interface HomeScreenProps {
   monthlySnapshots: readonly MonthlySnapshot[];
@@ -126,13 +144,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
 
-  const handleLayoutChange = (next: DashboardWidgetConfig[]) => {
-    setLayout(next);
-    void onSaveSetting?.(
-      'dashboard_layout_json',
-      serializeDashboardLayout(next),
-    );
-  };
+  const handleLayoutChange = React.useCallback(
+    (next: DashboardWidgetConfig[]) => {
+      setLayout(next);
+      void onSaveSetting?.(
+        'dashboard_layout_json',
+        serializeDashboardLayout(next),
+      );
+    },
+    [onSaveSetting],
+  );
+
+  const handleOpenSnapshots = React.useCallback(() => {
+    onNavigate?.('snapshots');
+  }, [onNavigate]);
+
+  const handleOpenLedger = React.useCallback(() => {
+    onNavigate?.('ledger');
+  }, [onNavigate]);
+
+  const handleOpenBreakdown = React.useCallback(() => {
+    setBreakdownOpen(true);
+  }, []);
 
   const timeline = useMemo(() => {
     const raw = buildNetWorthTimeline(monthlySnapshots, transactions, {
@@ -157,7 +190,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     [timeline],
   );
 
-  const stepPeriod = (delta: -1 | 1) => {
+  const stepPeriod = React.useCallback((delta: -1 | 1) => {
     setPeriod((prev) => {
       if (prev.mode === 'month') {
         const nextYm = addMonthsToYearMonth(prev.yearMonth, delta);
@@ -173,11 +206,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }
       return prev;
     });
-  };
+  }, []);
 
-  const setPeriodMode = (mode: DashboardPeriodMode) => {
+  const setPeriodMode = React.useCallback((mode: DashboardPeriodMode) => {
     setPeriod((prev) => ({ ...prev, mode }));
-  };
+  }, []);
 
   const periodDisplayLabel =
     period.mode === 'month'
@@ -190,7 +223,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     switch (id) {
       case 'balance_trend':
         return (
-          <BalanceTrendWidget
+          <MemoBalanceTrendWidget
             timeline={timeline}
             projection12m={projection12m}
             accounts={accounts}
@@ -200,13 +233,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             period={period}
             currency={currency}
             privacyMask={privacyMask}
-            onAddSnapshot={onNavigate ? () => onNavigate('snapshots') : undefined}
-            onOpenBreakdown={() => setBreakdownOpen(true)}
+            onAddSnapshot={onNavigate ? handleOpenSnapshots : undefined}
+            onOpenBreakdown={handleOpenBreakdown}
           />
         );
       case 'latest_transactions':
         return (
-          <LatestTransactionsWidget
+          <MemoLatestTransactionsWidget
             transactions={transactions}
             categories={categories}
             period={period}
@@ -214,12 +247,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             privacyMask={privacyMask}
             onAddTransaction={onAddTransaction}
             onEditTransaction={onEditTransaction}
-            onViewAll={onNavigate ? () => onNavigate('ledger') : undefined}
+            onViewAll={onNavigate ? handleOpenLedger : undefined}
           />
         );
       case 'cash_flow':
         return (
-          <CashFlowWidget
+          <MemoCashFlowWidget
             transactions={transactions}
             period={period}
             currency={currency}
@@ -228,7 +261,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         );
       case 'expenses_structure':
         return (
-          <ExpensesStructureWidget
+          <MemoExpensesStructureWidget
             transactions={transactions}
             period={period}
             currency={currency}
@@ -237,7 +270,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         );
       case 'categories_watchlist':
         return (
-          <CategoriesWatchlistWidget
+          <MemoCategoriesWatchlistWidget
             transactions={transactions}
             categories={categories}
             categoryBudgets={categoryBudgets}
@@ -253,7 +286,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         );
       case 'spending_pace':
         return (
-          <SpendingPaceWidget
+          <MemoSpendingPaceWidget
             transactions={transactions}
             period={period}
             currency={currency}
@@ -262,7 +295,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         );
       case 'cash_advisor':
         return (
-          <CashAdvisorWidget
+          <MemoCashAdvisorWidget
             transactions={transactions}
             accounts={accounts}
             accountSnapshots={accountSnapshots}
@@ -272,12 +305,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             currency={currency}
             privacyMask={privacyMask}
             asOfYearMonth={currentYm}
-            onAddSnapshot={onNavigate ? () => onNavigate('snapshots') : undefined}
+            onAddSnapshot={onNavigate ? handleOpenSnapshots : undefined}
           />
         );
       case 'credit_utilization':
         return (
-          <CreditUtilizationWidget
+          <MemoCreditUtilizationWidget
             accounts={accounts}
             holdings={holdings}
             accountSnapshots={accountSnapshots}
@@ -290,7 +323,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   };
 
-  const visibleWidgets = layout.filter((w) => w.visible);
+  const visibleWidgets = useMemo(() => layout.filter((w) => w.visible), [layout]);
 
   return (
     <div className="space-y-5" data-testid="home-screen">
@@ -424,26 +457,32 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       )}
 
-      <CustomizeDashboardDrawer
-        open={customizeOpen}
-        onClose={() => setCustomizeOpen(false)}
-        layout={layout}
-        onChangeLayout={handleLayoutChange}
-      />
+      <React.Suspense fallback={null}>
+        {customizeOpen && (
+          <CustomizeDashboardDrawer
+            open={customizeOpen}
+            onClose={() => setCustomizeOpen(false)}
+            layout={layout}
+            onChangeLayout={handleLayoutChange}
+          />
+        )}
 
-      <NetWorthBreakdownSheet
-        open={breakdownOpen}
-        onClose={() => setBreakdownOpen(false)}
-        timeline={timeline}
-        monthlySnapshots={monthlySnapshots}
-        accounts={accounts}
-        holdings={holdings}
-        accountSnapshots={accountSnapshots}
-        holdingSnapshots={holdingSnapshots}
-        holdingTrades={holdingTrades}
-        currency={currency}
-        privacyMask={privacyMask}
-      />
+        {breakdownOpen && (
+          <NetWorthBreakdownSheet
+            open={breakdownOpen}
+            onClose={() => setBreakdownOpen(false)}
+            timeline={timeline}
+            monthlySnapshots={monthlySnapshots}
+            accounts={accounts}
+            holdings={holdings}
+            accountSnapshots={accountSnapshots}
+            holdingSnapshots={holdingSnapshots}
+            holdingTrades={holdingTrades}
+            currency={currency}
+            privacyMask={privacyMask}
+          />
+        )}
+      </React.Suspense>
     </div>
   );
 };

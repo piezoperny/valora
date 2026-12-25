@@ -4,7 +4,19 @@ import sqlite3InitModule, {
   type Sqlite3Static,
   type SqlValue,
 } from '@sqlite.org/sqlite-wasm';
-import { detectSchemaVersion, migrateV1ToV2, migrateV2ToV3, migrateV3ToV4 } from './migrations';
+import {
+  DatabaseIntegrityError,
+  OpfsTabLockError,
+  type DatabaseStats,
+  type StorageBackend,
+} from './errors';
+import {
+  detectSchemaVersion,
+  ensurePerformanceIndexes,
+  migrateV1ToV2,
+  migrateV2ToV3,
+  migrateV3ToV4,
+} from './migrations';
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS_ENTRIES,
@@ -14,7 +26,7 @@ import {
   V2_REQUIRED_TABLES,
 } from './schema.sql';
 
-export type StorageBackend = 'opfs-sahpool' | 'idb' | 'memory';
+export { DatabaseIntegrityError, OpfsTabLockError, type DatabaseStats, type StorageBackend };
 
 export interface SqliteEngineOptions {
   /** Force a specific backend (e.g. 'memory' in Node tests). Auto-detected if omitted. */
@@ -25,21 +37,7 @@ export interface SqliteEngineOptions {
   idbName?: string;
 }
 
-export class DatabaseIntegrityError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'DatabaseIntegrityError';
-  }
-}
-
-export class OpfsTabLockError extends Error {
-  constructor(
-    message = 'Valora database is already open in another tab. Please close the other tab and reload.',
-  ) {
-    super(message);
-    this.name = 'OpfsTabLockError';
-  }
-}
+const MIN_SAH_POOL_CAPACITY = 12;
 
 const SQLITE_HEADER_BYTES = new Uint8Array([
   0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00,
@@ -236,7 +234,7 @@ export class SqliteEngine {
 
   private openMemoryDb(): void {
     const sqlite3 = this.getSqlite3();
-    this.db = new sqlite3.oo1.DB(':memory:', 'ct');
+    this.db = new sqlite3.oo1.DB(':memory:', 'c');
   }
 
   private async openOpfsSahPoolDb(): Promise<void> {
@@ -245,15 +243,33 @@ export class SqliteEngine {
       this.poolUtil = await sqlite3.installOpfsSAHPoolVfs({
         name: 'opfs-sahpool',
         directory: this.opfsDirectory,
-        initialCapacity: 8,
+        initialCapacity: MIN_SAH_POOL_CAPACITY,
         preserveOnInitFailure: true,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (/NoModificationAllowedError|AccessHandle|lock|another|already/i.test(msg)) {
+      const isLockError =
+        (typeof DOMException !== 'undefined' &&
+          err instanceof DOMException &&
+          err.name === 'NoModificationAllowedError') ||
+        /NoModificationAllowedError|AccessHandle|lock|another|already/i.test(msg);
+      if (isLockError) {
         throw new OpfsTabLockError();
       }
       throw err;
+    }
+
+    // Ensure enough SAHPool file slots exist for live DB, .bak files, migrations, and VACUUM/merge
+    try {
+      if (
+        typeof this.poolUtil.getCapacity === 'function' &&
+        typeof this.poolUtil.reserveMinimumCapacity === 'function' &&
+        this.poolUtil.getCapacity() < MIN_SAH_POOL_CAPACITY
+      ) {
+        await this.poolUtil.reserveMinimumCapacity(MIN_SAH_POOL_CAPACITY);
+      }
+    } catch {
+      // Non-fatal if browser quota prevents immediate expansion; pool remains usable
     }
 
     // Sweep any orphaned temporary merge files from prior crashed sessions so SAHPool slots never exhaust
@@ -430,6 +446,13 @@ export class SqliteEngine {
         settingStmt.finalize();
       }
     });
+
+    ensurePerformanceIndexes(db);
+    try {
+      db.exec('PRAGMA optimize;');
+    } catch {
+      // Non-fatal query planner hint
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -499,6 +522,50 @@ export class SqliteEngine {
     }
   }
 
+  /**
+   * Executes a batch of SQL statements inside a single SQLite transaction,
+   * reusing compiled prepared statements for identical SQL strings so multi-thousand-row
+   * merges and CSV imports execute at near-native speed.
+   */
+  executeBatch(
+    statements: readonly { sql: string; bind?: SqlValue[] | Record<string, SqlValue> }[],
+  ): { changes: number } {
+    if (statements.length === 0) return { changes: 0 };
+    const db = this.getRawDb();
+    let totalChanges = 0;
+
+    this.transaction(() => {
+      const stmtCache = new Map<string, ReturnType<Database['prepare']>>();
+      try {
+        for (const item of statements) {
+          // PRAGMA or statements without bindings execute directly via db.exec
+          if (!item.bind || (Array.isArray(item.bind) && item.bind.length === 0)) {
+            db.exec(item.sql);
+            totalChanges += db.changes();
+            continue;
+          }
+          let stmt = stmtCache.get(item.sql);
+          if (!stmt) {
+            stmt = db.prepare(item.sql);
+            stmtCache.set(item.sql, stmt);
+          }
+          stmt.bind(item.bind as unknown as Parameters<typeof stmt.bind>[0]).stepReset();
+          totalChanges += db.changes();
+        }
+      } finally {
+        for (const stmt of stmtCache.values()) {
+          try {
+            stmt.finalize();
+          } catch {
+            // ignore finalize errors
+          }
+        }
+      }
+    });
+
+    return { changes: totalChanges };
+  }
+
   private scheduleIdbPersist(): void {
     if (this.backend !== 'idb') return;
     if (this.idbPersistTimer !== null) {
@@ -550,6 +617,72 @@ export class SqliteEngine {
     }
   }
 
+  getDatabaseStats(): DatabaseStats {
+    const db = this.getRawDb();
+    const pageCount = Number(db.selectValue('PRAGMA page_count;') ?? 0);
+    const pageSize = Number(db.selectValue('PRAGMA page_size;') ?? 4096);
+    const freelistCount = Number(db.selectValue('PRAGMA freelist_count;') ?? 0);
+    const dbSizeBytes = pageCount * pageSize;
+    const freelistBytes = freelistCount * pageSize;
+    const freelistRatio = pageCount > 0 ? freelistCount / pageCount : 0;
+
+    let sahPoolCapacity: number | undefined;
+    let sahPoolUsed: number | undefined;
+    if (this.backend === 'opfs-sahpool' && this.poolUtil) {
+      try {
+        if (typeof this.poolUtil.getCapacity === 'function') {
+          sahPoolCapacity = this.poolUtil.getCapacity();
+        }
+        if (typeof this.poolUtil.getFileCount === 'function') {
+          sahPoolUsed = this.poolUtil.getFileCount();
+        } else if (typeof this.poolUtil.getFileNames === 'function') {
+          sahPoolUsed = this.poolUtil.getFileNames().length;
+        }
+      } catch {
+        // ignore optional pool stats errors
+      }
+    }
+
+    return {
+      pageCount,
+      pageSize,
+      freelistCount,
+      dbSizeBytes,
+      freelistBytes,
+      freelistRatio,
+      storageBackend: this.backend,
+      ...(sahPoolCapacity !== undefined ? { sahPoolCapacity } : {}),
+      ...(sahPoolUsed !== undefined ? { sahPoolUsed } : {}),
+    };
+  }
+
+  async optimizeAndCompact(options: { vacuum?: boolean } = {}): Promise<DatabaseStats> {
+    const db = this.getRawDb();
+    if (!this.inTransaction) {
+      try {
+        db.exec('PRAGMA optimize;');
+      } catch {
+        // ignore optimize errors
+      }
+      if (options.vacuum === true || this.shouldVacuumByFreelist(db)) {
+        db.exec('VACUUM;');
+      } else {
+        try {
+          const autoVacuum = Number(db.selectValue('PRAGMA auto_vacuum;') ?? 0);
+          if (autoVacuum === 2) {
+            db.exec('PRAGMA incremental_vacuum;');
+          }
+        } catch {
+          // ignore incremental_vacuum errors
+        }
+      }
+      if (this.backend === 'idb') {
+        await this.flush();
+      }
+    }
+    return this.getDatabaseStats();
+  }
+
   // -------------------------------------------------------------------------
   // Export & Integrity-Gated Import with .bak Rollback
   // -------------------------------------------------------------------------
@@ -576,7 +709,7 @@ export class SqliteEngine {
     }
 
     const sqlite3 = this.getSqlite3();
-    const tempDb = new sqlite3.oo1.DB(':memory:', 'ct');
+    const tempDb = new sqlite3.oo1.DB(':memory:', 'c');
     try {
       this.deserializeIntoDb(tempDb, 'main', bytes);
 
@@ -660,9 +793,15 @@ export class SqliteEngine {
         await this.ensureSchemaAndSeed();
       } else {
         liveDb.exec(SCHEMA_DDL);
+        ensurePerformanceIndexes(liveDb);
         const currentUserVersion = Number(liveDb.selectValue('PRAGMA user_version;') ?? 0);
         if (currentUserVersion < 4) {
           liveDb.exec('PRAGMA user_version = 4;');
+        }
+        try {
+          liveDb.exec('PRAGMA optimize;');
+        } catch {
+          // Non-fatal
         }
       }
 
@@ -750,6 +889,13 @@ export class SqliteEngine {
     if (this.idbPersistTimer !== null) {
       clearTimeout(this.idbPersistTimer);
       this.idbPersistTimer = null;
+    }
+    if (this.db) {
+      try {
+        this.db.exec('PRAGMA optimize;');
+      } catch {
+        // ignore optimize errors on close
+      }
     }
     if (this.backend === 'idb' && this.db) {
       await this.persistToIdb();

@@ -42,9 +42,10 @@ import { REQUIRED_TABLES } from './schema.sql';
 import {
   DatabaseIntegrityError,
   OpfsTabLockError,
-  SqliteEngine,
+  type DatabaseStats,
   type StorageBackend,
-} from './sqliteEngine';
+} from './errors';
+import type { SqliteEngine } from './sqliteEngine';
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -115,15 +116,17 @@ export class ValoraDbClient {
   private worker: Worker | null = null;
   private directEngine: SqliteEngine | null = null;
   private directRepos: Repositories | null = null;
+  private readonly forceMemoryFallback: boolean;
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
   private initPromise: Promise<StorageBackend> | null = null;
   private mutationListeners = new Set<DbMutationListener>();
 
-  constructor(options: { engine?: SqliteEngine } = {}) {
+  constructor(options: { engine?: SqliteEngine; forceMemoryFallback?: boolean } = {}) {
     if (options.engine) {
       this.directEngine = options.engine;
     }
+    this.forceMemoryFallback = options.forceMemoryFallback === true;
   }
 
   onMutate(listener: DbMutationListener): () => void {
@@ -161,8 +164,9 @@ export class ValoraDbClient {
       return backend;
     }
 
-    if (typeof Worker === 'undefined') {
-      this.directEngine = new SqliteEngine({ storageMode: 'memory' });
+    if (this.forceMemoryFallback || typeof Worker === 'undefined') {
+      const { SqliteEngine: EngineClass } = await import('./sqliteEngine');
+      this.directEngine = new EngineClass({ storageMode: 'memory' });
       const backend = await this.directEngine.init();
       this.directRepos = createRepositories(this.directEngine);
       return backend;
@@ -275,6 +279,25 @@ export class ValoraDbClient {
     return (await this.sendWorkerRequest({ type: 'getStorageBackend' })) as StorageBackend;
   }
 
+  async getDatabaseStats(): Promise<DatabaseStats> {
+    await this.init();
+    if (this.directEngine) {
+      return this.directEngine.getDatabaseStats();
+    }
+    return (await this.sendWorkerRequest({ type: 'getDatabaseStats' })) as DatabaseStats;
+  }
+
+  async optimizeDatabase(options: { vacuum?: boolean } = {}): Promise<DatabaseStats> {
+    await this.init();
+    if (this.directEngine) {
+      return this.directEngine.optimizeAndCompact(options);
+    }
+    return (await this.sendWorkerRequest({
+      type: 'optimizeDatabase',
+      vacuum: options.vacuum,
+    })) as DatabaseStats;
+  }
+
   async query<T extends Record<string, SqlValue> = Record<string, SqlValue>>(
     sql: string,
     bind?: SqlValue[] | Record<string, SqlValue>,
@@ -312,17 +335,12 @@ export class ValoraDbClient {
     await this.init();
     const changedTables = extractTablesFromSql(statements.map((s) => s.sql));
     if (this.directEngine) {
-      let totalChanges = 0;
-      this.directEngine.transaction(() => {
-        for (const stmt of statements) {
-          totalChanges += this.directEngine!.execute(stmt.sql, stmt.bind).changes;
-        }
-      });
+      const res = this.directEngine.executeBatch(statements);
       await this.directEngine.flush();
       if (changedTables.length > 0) {
         this.emitMutate(changedTables);
       }
-      return { changes: totalChanges };
+      return res;
     }
     const res = (await this.sendWorkerRequest({
       type: 'executeBatch',
@@ -460,6 +478,12 @@ export class ValoraDbClient {
   readonly transactions = {
     list: (filter?: TransactionFilter) =>
       this.callRepo<Transaction[]>('transactions', 'list', [filter]),
+    count: (filter?: TransactionFilter) =>
+      this.callRepo<number>('transactions', 'count', [filter]),
+    getMonthlySummary: (yearMonth?: string) =>
+      this.callRepo<
+        Array<{ year_month: string; income: number; expenses: number; tx_count: number }>
+      >('transactions', 'getMonthlySummary', [yearMonth]),
     getById: (id: string) => this.callRepo<Transaction | null>('transactions', 'getById', [id]),
     create: (input: CreateTransactionInput) =>
       this.callRepo<Transaction>('transactions', 'create', [input]),
@@ -561,5 +585,7 @@ export function getDbClient(): ValoraDbClient {
 }
 
 export function createDirectDbClient(engine?: SqliteEngine): ValoraDbClient {
-  return new ValoraDbClient({ engine: engine ?? new SqliteEngine({ storageMode: 'memory' }) });
+  return engine
+    ? new ValoraDbClient({ engine })
+    : new ValoraDbClient({ forceMemoryFallback: true });
 }

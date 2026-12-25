@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, BookmarkPlus, Eye, Pencil, X } from 'lucide-react';
 import { computeCategoriesWatchlist } from '../../domain/paceAndWatchlist';
-import { getDbClient } from '../../db';
+import { getDbClient } from '../../db/dbClient';
 import type {
   Category,
   CategoryBudget,

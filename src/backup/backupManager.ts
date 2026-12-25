@@ -109,8 +109,8 @@ export class BackupManager {
     const tiersToWrite: BackupTier[] = [];
     for (const tier of BACKUP_TIERS) {
       const targetName = formatBackupFileName(tier, now);
-      const exists = existingByTier[tier].some((b) => b.fileName === targetName);
-      if (force || !exists) {
+      const existingNames = new Set(existingByTier[tier].map((b) => b.fileName));
+      if (force || !existingNames.has(targetName)) {
         tiersToWrite.push(tier);
       }
     }
@@ -155,10 +155,10 @@ export class BackupManager {
       );
       if (list.length > limit) {
         const expired = list.slice(limit);
-        for (const item of expired) {
-          await this.store.deleteBackup(tier, item.fileName);
-          pruned.push(item);
-        }
+        await Promise.all(
+          expired.map((item) => this.store.deleteBackup(tier, item.fileName)),
+        );
+        pruned.push(...expired);
       }
     }
 

@@ -67,19 +67,36 @@ export function useSvgChartScrub({
 }: UseSvgChartScrubOptions): UseSvgChartScrubResult {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [activeIndex, setActiveIndexState] = useState<number | null>(null);
+  const activeIndexRef = useRef<number | null>(null);
   const draggingRef = useRef(false);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingCoordsRef = useRef<{ x: number; y: number } | null>(null);
   const onChangeRef = useRef(onChangeIndex);
   onChangeRef.current = onChangeIndex;
 
   const setActiveIndex = useCallback((idx: number | null) => {
+    if (activeIndexRef.current === idx) return;
+    activeIndexRef.current = idx;
     setActiveIndexState(idx);
     onChangeRef.current?.(idx);
   }, []);
 
+  const cancelPendingRaf = useCallback(() => {
+    if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafIdRef.current);
+    }
+    rafIdRef.current = null;
+    pendingCoordsRef.current = null;
+  }, []);
+
   useEffect(() => {
+    cancelPendingRaf();
+    activeIndexRef.current = null;
     setActiveIndexState(null);
     onChangeRef.current?.(null);
-  }, [resetKey, pointXs.length]);
+  }, [resetKey, pointXs.length, cancelPendingRaf]);
+
+  useEffect(() => cancelPendingRaf, [cancelPendingRaf]);
 
   const resolveNearestIndex = useCallback(
     (clientX: number, clientY: number): number | null => {
@@ -111,18 +128,38 @@ export function useSvgChartScrub({
           // Ignore pointer capture errors in synthetic test environments
         }
       }
+      cancelPendingRaf();
       const idx = resolveNearestIndex(e.clientX, e.clientY);
       if (idx !== null) setActiveIndex(idx);
     },
-    [pointXs.length, resolveNearestIndex, setActiveIndex],
+    [pointXs.length, resolveNearestIndex, setActiveIndex, cancelPendingRaf],
   );
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       if (pointXs.length === 0) return;
       if ((e.pointerType === 'touch' || e.pointerType === 'pen') && !draggingRef.current) return;
-      const idx = resolveNearestIndex(e.clientX, e.clientY);
-      if (idx !== null) setActiveIndex(idx);
+      if (typeof requestAnimationFrame !== 'function') {
+        const idx = resolveNearestIndex(e.clientX, e.clientY);
+        if (idx !== null) setActiveIndex(idx);
+        return;
+      }
+      if (rafIdRef.current === null) {
+        // Leading-edge update for zero-latency response, then throttle subsequent
+        // high-frequency moves to at most once per animation frame.
+        const idx = resolveNearestIndex(e.clientX, e.clientY);
+        if (idx !== null) setActiveIndex(idx);
+        rafIdRef.current = requestAnimationFrame(() => {
+          rafIdRef.current = null;
+          const coords = pendingCoordsRef.current;
+          pendingCoordsRef.current = null;
+          if (!coords) return;
+          const trailingIdx = resolveNearestIndex(coords.x, coords.y);
+          if (trailingIdx !== null) setActiveIndex(trailingIdx);
+        });
+      } else {
+        pendingCoordsRef.current = { x: e.clientX, y: e.clientY };
+      }
     },
     [pointXs.length, resolveNearestIndex, setActiveIndex],
   );
@@ -142,8 +179,9 @@ export function useSvgChartScrub({
 
   const clear = useCallback(() => {
     draggingRef.current = false;
+    cancelPendingRaf();
     setActiveIndex(null);
-  }, [setActiveIndex]);
+  }, [setActiveIndex, cancelPendingRaf]);
 
   return {
     svgRef,

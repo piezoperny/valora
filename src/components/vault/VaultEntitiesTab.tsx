@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Archive, Eye, Plus } from 'lucide-react';
-import { getDbClient } from '../../db';
+import { getDbClient } from '../../db/dbClient';
 import { getCurrentYearMonth } from '../../domain/analytics';
 import { parseLifecycleMeta } from '../../domain/wealth';
 import { RetireEntityModal, type RetireEntityTarget } from '../forms';

@@ -23,19 +23,17 @@ import {
 } from '../domain/monthlyCheckIn';
 import { getHoldingSharesAtMonth } from '../domain/portfolio';
 import {
-  getEffectiveActiveFromYm,
   isEntityActiveInYear,
   parseLifecycleMeta,
 } from '../domain/wealth';
-import {
-  LIABILITY_GROUP_TYPES,
-  type Account,
-  type AccountSnapshot,
-  type Holding,
-  type HoldingSnapshot,
-  type HoldingTrade,
-  type MonthlySnapshot,
-  type Transaction,
+import type {
+  Account,
+  AccountSnapshot,
+  Holding,
+  HoldingSnapshot,
+  HoldingTrade,
+  MonthlySnapshot,
+  Transaction,
 } from '../types/models';
 import {
   BottomSheetOrModal,
@@ -54,6 +52,17 @@ import {
 } from '../components/forms';
 import { GuidedCheckInModal } from '../components/snapshots/GuidedCheckInModal';
 import { MonthlyCheckInBanner } from '../components/snapshots/MonthlyCheckInBanner';
+import {
+  CASH_SAVINGS_GROUPS,
+  CURRENCY_CODE_BY_SYMBOL,
+  formatShareQty,
+  getCurrentYearMonth,
+  isActiveInCol,
+  isLiabilityAccount,
+  MONTH_LABELS,
+  OTHER_ASSET_GROUPS,
+  type MatrixViewMode,
+} from '../components/snapshots/snapshotsMatrixHelpers';
 
 export interface SnapshotsMatrixScreenProps {
   accounts: readonly Account[];
@@ -101,58 +110,6 @@ export interface SnapshotsMatrixScreenProps {
   ) => Promise<void> | void;
   initialOpenCheckInYm?: string | null;
   onConsumeInitialOpenCheckIn?: () => void;
-}
-
-type MatrixViewMode = 'CURRENT_1M' | 'ROLLING_6M' | 'FULL_YEAR';
-
-const MONTH_LABELS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const;
-
-const CASH_SAVINGS_GROUPS = new Set(['cash_liquidity', 'savings', 'cash_on_hand']);
-const OTHER_ASSET_GROUPS = new Set(['real_estate', 'vehicle', 'venture', 'pension']);
-const CURRENCY_CODE_BY_SYMBOL: Record<string, string> = {
-  '€': 'EUR',
-  '$': 'USD',
-  '£': 'GBP',
-  CHF: 'CHF',
-};
-
-function getCurrentYearMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function formatShareQty(n: number): string {
-  if (!Number.isFinite(n)) return '0';
-  return String(Number(n.toFixed(6)));
-}
-
-function isLiabilityAccount(acc: Account): boolean {
-  return acc.is_liability === 1 || LIABILITY_GROUP_TYPES.has(acc.group_type);
-}
-
-function isActiveInCol(
-  metadataJson: string,
-  colYm: string,
-  inferredStartYm: string | null,
-): boolean {
-  const { retiredAfterYm } = parseLifecycleMeta(metadataJson);
-  const start = getEffectiveActiveFromYm(metadataJson, inferredStartYm);
-  if (start && colYm < start) return false;
-  if (retiredAfterYm && colYm > retiredAfterYm) return false;
-  return true;
 }
 
 const EMPTY_HOLDING_SNAPSHOTS: readonly HoldingSnapshot[] = [];

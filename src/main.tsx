@@ -2,8 +2,15 @@ import React, { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/index.css';
 import App from './App';
-import { getDbClient } from './db';
+import { getDbClient } from './db/dbClient';
 import { Card, ValoraLogo, ValoraWordmark } from './components/ui';
+
+// Pre-warm SQLite Web Worker boot in parallel with initial React mount
+if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
+  void getDbClient().init().catch(() => {
+    // Error handling is surfaced by App.tsx when it awaits init()
+  });
+}
 
 interface ErrorBoundaryState {
   hasError: boolean;
