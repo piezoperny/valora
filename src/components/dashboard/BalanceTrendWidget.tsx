@@ -42,10 +42,10 @@ interface SeriesPoint {
 }
 
 const DEFAULT_CHART_WIDTH = 680;
-const CHART_HEIGHT = 204;
+const CHART_HEIGHT = 224;
 const PAD_X = 20;
-const PAD_TOP = 18;
-const PAD_BOTTOM = 28;
+const PAD_TOP = 24;
+const PAD_BOTTOM = 30;
 
 export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
   timeline,
@@ -338,7 +338,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               onChange={(e) => setFilter(e.target.value as BalanceTrendFilter)}
               aria-label="Balance trend series filter"
               data-testid="balance-trend-filter"
-              className="text-xs font-medium rounded-full px-3 py-1 bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-ink-dark border border-black/[0.06] dark:border-white/[0.06] cursor-pointer"
+              className="text-xs font-medium rounded-full px-3 py-1 bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-ink-dark cursor-pointer"
             >
               <option value="net_worth">Total Net Worth</option>
               <option value="bank_cash">Bank & Cash</option>
@@ -363,7 +363,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               : filterLabel}
           </span>
 
-          <div className="mt-1 sm:mt-1.5 flex flex-wrap items-baseline gap-2.5">
+          <div className="mt-2 flex flex-wrap items-baseline gap-2.5">
             {onOpenBreakdown ? (
               <button
                 type="button"
@@ -374,7 +374,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                 className="text-left rounded-xl -mx-1 px-1 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
               >
                 {privacyMask ? (
-                  <span className="text-3xl font-bold tracking-[-0.02em] tabular-nums">
+                  <span className="text-3xl sm:text-[38px] leading-[1.08] font-bold kpi-figure">
                     {currency}••••
                   </span>
                 ) : (
@@ -382,12 +382,12 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                     amount={activePoint?.value ?? 0}
                     currency={currency}
                     mutedDecimals
-                    className="text-3xl font-bold tracking-[-0.02em]"
+                    className="text-3xl sm:text-[38px] leading-[1.08] font-bold kpi-figure"
                   />
                 )}
               </button>
             ) : privacyMask ? (
-              <span className="text-3xl font-bold tracking-[-0.02em] tabular-nums">
+              <span className="text-3xl sm:text-[38px] leading-[1.08] font-bold kpi-figure">
                 {currency}••••
               </span>
             ) : (
@@ -395,7 +395,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                 amount={activePoint?.value ?? 0}
                 currency={currency}
                 mutedDecimals
-                className="text-3xl font-bold tracking-[-0.02em]"
+                className="text-3xl sm:text-[38px] leading-[1.08] font-bold kpi-figure"
               />
             )}
 
@@ -433,10 +433,10 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               onClick={() => setShowProjection((v) => !v)}
               title="12-month projected Net Worth (trailing savings + 5% real return)"
               className={[
-                'text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer hidden sm:inline-flex',
+                'text-xs font-medium px-3 py-1.5 rounded-full transition-colors cursor-pointer hidden sm:inline-flex',
                 showProjection
-                  ? 'bg-surface-muted-light dark:bg-surface-muted-dark border-black/[0.1] dark:border-white/[0.1] text-ink-light dark:text-white'
-                  : 'border-black/[0.08] dark:border-white/[0.06] text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                  ? 'bg-surface-elevated-light dark:bg-surface-elevated-dark text-ink-light dark:text-ink-dark font-semibold'
+                  : 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
               ].join(' ')}
             >
               12M projection
@@ -449,7 +449,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               data-testid="balance-trend-breakdown-btn"
               aria-label="Open Net Worth breakdown"
               title="View asset class breakdown & Saved vs. Grown"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-pine/12 dark:bg-pine-text/15 border border-pine/25 dark:border-pine-text/30 text-pine dark:text-pine-text text-xs font-semibold hover:bg-pine/20 dark:hover:bg-pine-text/22 active:scale-[0.98] transition-all cursor-pointer shadow-2xs"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sage-mint/14 text-pine-text text-xs font-semibold hover:bg-sage-mint/22 active:scale-[0.98] transition-all ease-snappy cursor-pointer"
             >
               <ChartColumnStacked className="w-3.5 h-3.5 shrink-0" />
               <span>Breakdown</span>
@@ -465,10 +465,10 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             onClick={() => setShowProjection((v) => !v)}
             title="12-month projected Net Worth (trailing savings + 5% real return)"
             className={[
-              'text-xs font-medium px-3 py-1 rounded-full border transition-colors cursor-pointer',
+              'text-xs font-medium px-3 py-1 rounded-full transition-colors cursor-pointer',
               showProjection
-                ? 'bg-surface-muted-light dark:bg-surface-muted-dark border-black/[0.1] dark:border-white/[0.1] text-ink-light dark:text-white'
-                : 'border-black/[0.08] dark:border-white/[0.06] text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                ? 'bg-surface-elevated-light dark:bg-surface-elevated-dark text-ink-light dark:text-ink-dark font-semibold'
+                : 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
             ].join(' ')}
           >
             12M projection
@@ -476,7 +476,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
         </div>
       ) : null}
 
-      <div ref={chartContainerRef} className="w-full">
+      <div ref={chartContainerRef} className="w-full pt-1">
       {series.length === 0 ? (
         <div className="h-44 flex flex-col items-center justify-center text-center gap-2 rounded-2xl bg-surface-muted-light/50 dark:bg-surface-muted-dark/40 p-4">
           <p className="text-sm font-medium text-ink-light dark:text-ink-dark">
@@ -508,13 +508,18 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop
                 offset="0%"
-                stopColor={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
-                stopOpacity={0.22}
+                stopColor={filter === 'liabilities' ? '#E57373' : '#34B37E'}
+                stopOpacity={0.24}
+              />
+              <stop
+                offset="65%"
+                stopColor={filter === 'liabilities' ? '#E57373' : '#34B37E'}
+                stopOpacity={0.05}
               />
               <stop
                 offset="100%"
-                stopColor={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
-                stopOpacity={0.01}
+                stopColor={filter === 'liabilities' ? '#E57373' : '#34B37E'}
+                stopOpacity={0}
               />
             </linearGradient>
           </defs>
@@ -525,8 +530,8 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             <path
               d={linePath}
               fill="none"
-              stroke={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
-              strokeWidth={2.5}
+              stroke={filter === 'liabilities' ? '#E57373' : '#34B37E'}
+              strokeWidth={2.75}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -548,10 +553,10 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
             <circle
               cx={coords[0].x}
               cy={coords[0].y}
-              r={4}
-              fill={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
+              r={4.5}
+              fill={filter === 'liabilities' ? '#E57373' : '#34B37E'}
               className="stroke-surface-light dark:stroke-surface-dark"
-              strokeWidth={1.75}
+              strokeWidth={2}
               data-testid="single-point-dot"
             />
           ) : null}
@@ -562,9 +567,9 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               cx={coords[maxIdx].x}
               cy={coords[maxIdx].y}
               r={3.5}
-              fill={filter === 'liabilities' ? '#E57373' : '#2D7A59'}
+              fill={filter === 'liabilities' ? '#E57373' : '#34B37E'}
               className="stroke-surface-light dark:stroke-surface-dark"
-              strokeWidth={1.5}
+              strokeWidth={1.75}
               data-testid="balance-trend-max-dot"
             />
           ) : null}
@@ -575,7 +580,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               r={3.5}
               fill={filter === 'liabilities' ? '#2D7A59' : '#E6A23C'}
               className="stroke-surface-light dark:stroke-surface-dark"
-              strokeWidth={1.5}
+              strokeWidth={1.75}
               data-testid="balance-trend-min-dot"
             />
           ) : null}
@@ -588,22 +593,22 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                 x2={coords[hoveredIdx].x}
                 y2={effectiveHeight - PAD_BOTTOM}
                 stroke="currentColor"
-                strokeOpacity={0.18}
+                strokeOpacity={0.16}
                 strokeDasharray="2 3"
               />
               <circle
                 cx={coords[hoveredIdx].x}
                 cy={coords[hoveredIdx].y}
-                r={4.5}
+                r={5}
                 fill={
                   coords[hoveredIdx].pt.isProjection
                     ? '#6089A8'
                     : filter === 'liabilities'
                       ? '#E57373'
-                      : '#2D7A59'
+                      : '#34B37E'
                 }
                 className="stroke-surface-light dark:stroke-surface-dark"
-                strokeWidth={1.5}
+                strokeWidth={2}
               />
             </g>
           ) : null}
@@ -641,7 +646,8 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                     x={c.x}
                     y={effectiveHeight - 8}
                     textAnchor={textAnchor}
-                    fontSize="11"
+                    fontSize="10.5"
+                    fillOpacity={0.65}
                     className="fill-ink-muted-light dark:fill-ink-muted-dark tabular-nums"
                   >
                     {c.pt.yearMonth.slice(2)}

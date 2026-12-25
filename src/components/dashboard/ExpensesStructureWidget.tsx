@@ -6,6 +6,7 @@ import {
 import type { Transaction } from '../../types/models';
 import { CategoryDonutChart } from '../charts/CategoryDonutChart';
 import { Card, PillBadge, SegmentedControl, TabularAmount } from '../ui';
+import { formatCategoryLabel } from '../ui/categoryLabel';
 import type { DashboardPeriod } from './types';
 import { formatPctDelta } from './types';
 
@@ -60,9 +61,9 @@ export const ExpensesStructureWidget: React.FC<ExpensesStructureWidgetProps> = (
           <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
             Expenses structure
           </p>
-          <div className="flex items-baseline gap-2 mt-0.5">
+          <div className="flex items-baseline gap-2.5 mt-1">
             {privacyMask ? (
-              <span className="text-2xl font-bold tracking-tight tabular-nums">
+              <span className="text-2xl sm:text-[28px] font-bold kpi-figure">
                 {currency}••••
               </span>
             ) : (
@@ -70,7 +71,7 @@ export const ExpensesStructureWidget: React.FC<ExpensesStructureWidgetProps> = (
                 amount={current.totalExpenses}
                 currency={currency}
                 decimals={0}
-                className="text-2xl font-bold tracking-tight"
+                className="text-2xl sm:text-[28px] font-bold kpi-figure"
               />
             )}
             {pctVsPrev !== null ? (
@@ -109,8 +110,8 @@ export const ExpensesStructureWidget: React.FC<ExpensesStructureWidgetProps> = (
           {current.categories.slice(0, 7).map((cat) => (
             <div key={cat.primaryCategory} className="space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium capitalize truncate pr-2">
-                  {cat.primaryCategory}
+                <span className="font-medium truncate pr-2">
+                  {formatCategoryLabel(cat.primaryCategory)}
                 </span>
                 <div className="flex items-center gap-2 shrink-0 tabular-nums">
                   <span className="text-ink-muted-light dark:text-ink-muted-dark">

@@ -225,7 +225,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   dirtyCount = 0,
   lastSyncedAtMs = null,
   onSyncPillClick,
-  storageBackend,
+  storageBackend: _storageBackend,
   children,
 }) => {
   const handleSyncPillClick = onSyncPillClick ?? (() => onSelectTab('vault'));
@@ -253,6 +253,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     assets: false,
     liabilities: false,
   });
+  const [showZeroGroups, setShowZeroGroups] = useState<Record<string, boolean>>({});
+
+  const toggleZeroGroup = (key: string) => {
+    setShowZeroGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const toggleCollapsed = () => {
     const next = !collapsed;
@@ -355,6 +360,53 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     );
   };
 
+  const renderAccountRows = (
+    groupKey: string,
+    items: typeof bankItems,
+    opts?: { negativeWhenPositive?: boolean },
+  ) => {
+    const activeItems = items.filter((item) => Math.abs(item.balance) >= 0.005);
+    const zeroItems = items.filter((item) => Math.abs(item.balance) < 0.005);
+    const showZero = Boolean(showZeroGroups[groupKey]);
+    const visibleItems = showZero ? [...activeItems, ...zeroItems] : activeItems;
+
+    return (
+      <div className="pl-6 pr-2 py-0.5 space-y-1">
+        {visibleItems.map((item) => {
+          const isZero = Math.abs(item.balance) < 0.005;
+          return (
+            <div
+              key={item.account.id}
+              className={[
+                'flex items-center justify-between text-[11px]',
+                isZero
+                  ? 'text-ink-muted-light/65 dark:text-ink-muted-dark/60'
+                  : 'text-ink-muted-light dark:text-ink-muted-dark',
+              ].join(' ')}
+            >
+              <span className="truncate pr-2">{item.account.name}</span>
+              {renderAmount(item.balance, {
+                negative: Boolean(opts?.negativeWhenPositive && item.balance > 0),
+              })}
+            </div>
+          );
+        })}
+        {zeroItems.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => toggleZeroGroup(groupKey)}
+            data-testid={`sidebar-zero-toggle-${groupKey}`}
+            className="text-[10px] font-medium text-ink-muted-light/75 dark:text-ink-muted-dark/70 hover:text-ink-light dark:hover:text-ink-dark transition-colors pt-0.5 cursor-pointer"
+          >
+            {showZero
+              ? 'Hide zero-balance'
+              : `+${zeroItems.length} zero-balance`}
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderWealthTree = (onActionComplete?: () => void) => (
     <div className="space-y-1.5 text-xs">
       <div className="flex items-center justify-between px-2 py-1">
@@ -368,7 +420,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
       {/* Bank & Cash */}
       <div>
-        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04]">
+        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors">
           <button
             type="button"
             onClick={() => toggleGroup('bank')}
@@ -379,7 +431,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             ) : (
               <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
             )}
-            <Landmark className="w-3.5 h-3.5 text-sage-mint shrink-0" />
+            <Landmark className="w-3.5 h-3.5 text-pine-text shrink-0" />
             <span className="truncate font-medium">Bank & Cash</span>
           </button>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -399,24 +451,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             ) : null}
           </div>
         </div>
-        {openGroups.bank && bankItems.length > 0 ? (
-          <div className="pl-6 pr-2 py-0.5 space-y-1">
-            {bankItems.map((item) => (
-              <div
-                key={item.account.id}
-                className="flex items-center justify-between text-[11px] text-ink-muted-light dark:text-ink-muted-dark"
-              >
-                <span className="truncate pr-2">{item.account.name}</span>
-                {renderAmount(item.balance)}
-              </div>
-            ))}
-          </div>
-        ) : null}
+        {openGroups.bank && bankItems.length > 0
+          ? renderAccountRows('bank', bankItems)
+          : null}
       </div>
 
       {/* Portfolios */}
       <div>
-        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04]">
+        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors">
           <button
             type="button"
             onClick={() => toggleGroup('portfolios')}
@@ -427,7 +469,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             ) : (
               <ChevronRight className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark shrink-0" />
             )}
-            <TrendingUp className="w-3.5 h-3.5 text-sage-mint shrink-0" />
+            <TrendingUp className="w-3.5 h-3.5 text-pine-text shrink-0" />
             <span className="truncate font-medium">Portfolios</span>
           </button>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -480,7 +522,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
       {/* Other Assets */}
       <div>
-        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04]">
+        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors">
           <button
             type="button"
             onClick={() => toggleGroup('assets')}
@@ -511,24 +553,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             ) : null}
           </div>
         </div>
-        {openGroups.assets && assetItems.length > 0 ? (
-          <div className="pl-6 pr-2 py-0.5 space-y-1">
-            {assetItems.map((item) => (
-              <div
-                key={item.account.id}
-                className="flex items-center justify-between text-[11px] text-ink-muted-light dark:text-ink-muted-dark"
-              >
-                <span className="truncate pr-2">{item.account.name}</span>
-                {renderAmount(item.balance)}
-              </div>
-            ))}
-          </div>
-        ) : null}
+        {openGroups.assets && assetItems.length > 0
+          ? renderAccountRows('assets', assetItems)
+          : null}
       </div>
 
       {/* Loans & Cards */}
       <div>
-        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04]">
+        <div className="flex items-center justify-between px-2 py-1 rounded-xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors">
           <button
             type="button"
             onClick={() => toggleGroup('liabilities')}
@@ -561,19 +593,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             ) : null}
           </div>
         </div>
-        {openGroups.liabilities && liabilityItems.length > 0 ? (
-          <div className="pl-6 pr-2 py-0.5 space-y-1">
-            {liabilityItems.map((item) => (
-              <div
-                key={item.account.id}
-                className="flex items-center justify-between text-[11px] text-ink-muted-light dark:text-ink-muted-dark"
-              >
-                <span className="truncate pr-2">{item.account.name}</span>
-                {renderAmount(item.balance, { negative: item.balance > 0 })}
-              </div>
-            ))}
-          </div>
-        ) : null}
+        {openGroups.liabilities && liabilityItems.length > 0
+          ? renderAccountRows('liabilities', liabilityItems, {
+              negativeWhenPositive: true,
+            })
+          : null}
       </div>
     </div>
   );
@@ -586,7 +610,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       <aside
         data-testid="desktop-sidebar"
         className={[
-          'hidden lg:flex lg:flex-col lg:shrink-0 border-r border-black/[0.06] dark:border-white/[0.08] bg-surface-light/80 dark:bg-surface-dark/80 backdrop-blur-md sticky top-0 h-screen transition-[width] duration-200',
+          'hidden lg:flex lg:flex-col lg:shrink-0 border-r border-black/[0.04] dark:border-white/[0.04] bg-surface-light/85 dark:bg-surface-dark/85 backdrop-blur-xl sticky top-0 h-screen transition-[width] duration-200 ease-snappy',
           collapsed ? 'lg:w-[68px] p-2.5' : 'lg:w-[264px] p-4',
         ].join(' ')}
       >
@@ -601,12 +625,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <div className="flex items-center gap-2.5 min-w-0">
               <ValoraLogo variant="tile" size={36} />
               {!collapsed ? (
-                <div className="min-w-0">
-                  <ValoraWordmark className="text-base block leading-none" />
-                  <span className="text-[10px] text-ink-muted-light dark:text-ink-muted-dark truncate block mt-0.5">
-                    {storageBackend ? `SQLite (${storageBackend})` : 'Local vault'}
-                  </span>
-                </div>
+                <ValoraWordmark className="text-[17px] block leading-none tracking-[-0.02em]" />
               ) : null}
             </div>
           </div>
@@ -618,8 +637,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             aria-label={collapsed ? 'Add transaction' : undefined}
             title="Add transaction (N)"
             className={[
-              'w-full flex items-center rounded-2xl text-sm font-semibold bg-pine text-white hover:bg-pine-deep active:scale-[0.99] transition-all cursor-pointer shadow-xs',
-              collapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5',
+              'w-full flex items-center rounded-full text-sm font-semibold bg-pine text-white hover:bg-pine-deep active:scale-[0.98] transition-all duration-200 ease-spring cursor-pointer shadow-[0_2px_10px_-3px_rgba(45,122,89,0.45)]',
+              collapsed ? 'justify-center p-2.5' : 'justify-between px-4 py-2.5',
             ].join(' ')}
           >
             <span className="inline-flex items-center gap-2">
@@ -627,7 +646,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               {!collapsed ? <span>Add transaction</span> : null}
             </span>
             {!collapsed ? (
-              <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white/20 font-mono">
+              <kbd className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/20 font-mono">
                 N
               </kbd>
             ) : null}
@@ -647,11 +666,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   aria-current={active ? 'page' : undefined}
                   title={collapsed ? item.label : undefined}
                   className={[
-                    'w-full flex items-center rounded-2xl text-sm font-medium transition-colors cursor-pointer',
+                    'w-full flex items-center rounded-full text-sm transition-all duration-200 ease-spring active:scale-[0.98] cursor-pointer focus:outline-none focus-visible:outline-2 focus-visible:outline-pine-text',
                     collapsed ? 'justify-center p-2.5' : 'gap-3 px-3.5 py-2.5',
                     active
-                      ? 'bg-sage-mint/14 text-pine-deep dark:bg-sage-mint/20 dark:text-pine-text'
-                      : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-ink-light dark:hover:text-ink-dark',
+                      ? 'bg-sage-mint/14 text-pine-deep dark:bg-sage-mint/18 dark:text-pine-text font-semibold shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]'
+                      : 'font-medium text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-muted-light/70 dark:hover:bg-surface-muted-dark/70 hover:text-ink-light dark:hover:text-ink-dark',
                   ].join(' ')}
                 >
                   {item.icon}

@@ -24,8 +24,8 @@ export interface PortfolioPerformanceChartProps {
 const DEFAULT_CHART_WIDTH = 680;
 const PAD_X = 20;
 const PAD_LEFT_RETURN = 44;
-const PAD_TOP = 18;
-const PAD_BOTTOM = 28;
+const PAD_TOP = 24;
+const PAD_BOTTOM = 30;
 const NICE_PCT_STEPS = [2, 5, 10, 20, 25, 50, 100, 200] as const;
 
 export function computeNicePctTicks(
@@ -329,7 +329,7 @@ export const PortfolioPerformanceChart: React.FC<
         />
 
         <div
-          className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted-light dark:bg-canvas-dark/80 border border-black/[0.04] dark:border-white/[0.04] p-1"
+          className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark/80 p-1"
           role="group"
           aria-label="Performance range"
         >
@@ -341,10 +341,10 @@ export const PortfolioPerformanceChart: React.FC<
                 type="button"
                 onClick={() => onRangeChange(r.value)}
                 className={[
-                  'px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer',
+                  'px-2.5 py-1 rounded-full text-xs transition-all duration-200 ease-spring cursor-pointer',
                   active
-                    ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
-                    : 'text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
+                    ? 'bg-surface-light dark:bg-surface-elevated-dark text-ink-light dark:text-ink-dark font-semibold shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
+                    : 'font-medium text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
                 ].join(' ')}
               >
                 {r.label}
@@ -355,15 +355,15 @@ export const PortfolioPerformanceChart: React.FC<
       </div>
 
       {/* KPI Summary Block */}
-      <div className="mb-3">
+      <div className="mb-4">
         {mode === 'return' ? (
           <div className="flex flex-wrap items-baseline gap-2.5">
             <span
               data-testid="return-kpi-value"
               className={[
-                'text-2xl sm:text-3xl font-bold tracking-[-0.02em] tabular-nums',
+                'text-3xl sm:text-[36px] leading-[1.1] font-bold kpi-figure',
                 (displayPoint?.twrPct ?? 0) >= 0
-                  ? 'text-[#2D7A59] dark:text-[#4EB889]'
+                  ? 'text-pine-text'
                   : 'text-[#E57373]',
               ].join(' ')}
             >
@@ -389,7 +389,7 @@ export const PortfolioPerformanceChart: React.FC<
               amount={displayPoint?.marketValue ?? 0}
               currency={currency}
               privacyMask={privacyMask}
-              className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[#111312] dark:text-[#FAF8F5]"
+              className="text-3xl sm:text-[36px] leading-[1.1] font-bold kpi-figure text-ink-light dark:text-ink-dark"
             />
             {displayPoint && (
               <PillBadge
@@ -421,7 +421,7 @@ export const PortfolioPerformanceChart: React.FC<
         )}
 
         {/* Secondary Metrics Row */}
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-muted-light dark:text-ink-muted-dark">
+        <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-muted-light dark:text-ink-muted-dark">
           {mode === 'return' && (
             <div className="flex items-center gap-1.5">
               <span>Market value</span>
@@ -459,7 +459,7 @@ export const PortfolioPerformanceChart: React.FC<
                 className={[
                   'tabular-nums font-medium',
                   unrealizedGainPct >= 0
-                    ? 'text-[#2D7A59] dark:text-[#4EB889]'
+                    ? 'text-pine-text'
                     : 'text-[#C84B31] dark:text-[#E56B52]',
                 ].join(' ')}
               >
@@ -476,7 +476,7 @@ export const PortfolioPerformanceChart: React.FC<
                 className={[
                   'tabular-nums font-semibold',
                   (displayPoint?.twrPct ?? 0) >= 0
-                    ? 'text-[#2D7A59] dark:text-[#4EB889]'
+                    ? 'text-pine-text'
                     : 'text-[#C84B31] dark:text-[#E56B52]',
                 ].join(' ')}
               >
@@ -492,13 +492,13 @@ export const PortfolioPerformanceChart: React.FC<
       {/* Scrubbable SVG Chart */}
       {series.length === 0 || !chartGeometry ? (
         <div
-          className="flex items-center justify-center rounded-2xl border border-dashed border-black/10 dark:border-white/10 text-xs text-ink-muted-light dark:text-ink-muted-dark"
+          className="flex items-center justify-center rounded-2xl bg-surface-muted-light/60 dark:bg-surface-muted-dark/50 text-xs text-ink-muted-light dark:text-ink-muted-dark"
           style={{ height }}
         >
           No portfolio snapshot history in this range yet.
         </div>
       ) : (
-        <div ref={containerRef} className="w-full">
+        <div ref={containerRef} className="w-full pt-1">
           {(() => {
             const clampedZeroY = Math.max(0, Math.min(height, chartGeometry.zeroY));
             const singlePt =
@@ -508,7 +508,7 @@ export const PortfolioPerformanceChart: React.FC<
             const scrubColor =
               activePt && mode === 'return' && activePt.point.twrPct < 0
                 ? '#E57373'
-                : '#2D7A59';
+                : '#34B37E';
 
             return (
               <svg
@@ -536,8 +536,9 @@ export const PortfolioPerformanceChart: React.FC<
                     x2="0"
                     y2="1"
                   >
-                    <stop offset="0%" stopColor="#2D7A59" stopOpacity="0.28" />
-                    <stop offset="100%" stopColor="#2D7A59" stopOpacity="0.01" />
+                    <stop offset="0%" stopColor="#34B37E" stopOpacity="0.24" />
+                    <stop offset="65%" stopColor="#34B37E" stopOpacity="0.05" />
+                    <stop offset="100%" stopColor="#34B37E" stopOpacity="0" />
                   </linearGradient>
 
                   <linearGradient
@@ -548,8 +549,8 @@ export const PortfolioPerformanceChart: React.FC<
                     x2="0"
                     y2={Math.max(PAD_TOP + 1, clampedZeroY)}
                   >
-                    <stop offset="0%" stopColor="#2D7A59" stopOpacity="0.26" />
-                    <stop offset="100%" stopColor="#2D7A59" stopOpacity="0.02" />
+                    <stop offset="0%" stopColor="#34B37E" stopOpacity="0.24" />
+                    <stop offset="100%" stopColor="#34B37E" stopOpacity="0.01" />
                   </linearGradient>
 
                   <linearGradient
@@ -560,8 +561,8 @@ export const PortfolioPerformanceChart: React.FC<
                     x2="0"
                     y2={height - PAD_BOTTOM}
                   >
-                    <stop offset="0%" stopColor="#E57373" stopOpacity="0.02" />
-                    <stop offset="100%" stopColor="#E57373" stopOpacity="0.24" />
+                    <stop offset="0%" stopColor="#E57373" stopOpacity="0.01" />
+                    <stop offset="100%" stopColor="#E57373" stopOpacity="0.22" />
                   </linearGradient>
 
                   <clipPath id={aboveClipId}>
@@ -597,7 +598,7 @@ export const PortfolioPerformanceChart: React.FC<
                           ? { strokeOpacity: 0.22 }
                           : {
                               className:
-                                'text-black/[0.08] dark:text-white/[0.10]',
+                                'text-black/[0.05] dark:text-white/[0.06]',
                             })}
                       />
                       <text
@@ -607,7 +608,7 @@ export const PortfolioPerformanceChart: React.FC<
                         dominantBaseline="middle"
                         fontSize={10}
                         fill="currentColor"
-                        fillOpacity={0.5}
+                        fillOpacity={0.44}
                         className="tabular-nums"
                       >
                         {privacyMask ? '••%' : `${t.value}%`}
@@ -627,7 +628,7 @@ export const PortfolioPerformanceChart: React.FC<
                     d={chartGeometry.investedStepPath}
                     fill="none"
                     stroke="currentColor"
-                    strokeOpacity="0.38"
+                    strokeOpacity="0.32"
                     strokeDasharray="4 4"
                     strokeWidth="1.5"
                   />
@@ -637,8 +638,8 @@ export const PortfolioPerformanceChart: React.FC<
                   <path
                     d={chartGeometry.mainPath}
                     fill="none"
-                    stroke="#2D7A59"
-                    strokeWidth="2.25"
+                    stroke="#34B37E"
+                    strokeWidth="2.5"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
@@ -658,7 +659,7 @@ export const PortfolioPerformanceChart: React.FC<
                         d={chartGeometry.mainPath}
                         fill="none"
                         stroke="#E57373"
-                        strokeWidth="2.25"
+                        strokeWidth="2.5"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
@@ -677,7 +678,8 @@ export const PortfolioPerformanceChart: React.FC<
                         d={chartGeometry.mainPath}
                         fill="none"
                         stroke="#2D7A59"
-                        strokeWidth="2.25"
+                        className="dark:stroke-pine-bright"
+                        strokeWidth="2.5"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
@@ -689,14 +691,14 @@ export const PortfolioPerformanceChart: React.FC<
                   <circle
                     cx={singlePt.x}
                     cy={singlePt.y}
-                    r="4"
+                    r="4.5"
                     fill={
                       mode === 'return' && singlePt.point.twrPct < 0
                         ? '#E57373'
-                        : '#2D7A59'
+                        : '#34B37E'
                     }
-                    className="stroke-[#FAF8F5] dark:stroke-[#1A1D1B]"
-                    strokeWidth="1.75"
+                    className="stroke-surface-light dark:stroke-surface-dark"
+                    strokeWidth="2"
                     data-testid="single-point-dot"
                   />
                 )}
@@ -709,16 +711,16 @@ export const PortfolioPerformanceChart: React.FC<
                       x2={activePt.x}
                       y2={height - PAD_BOTTOM}
                       stroke={scrubColor}
-                      strokeOpacity="0.35"
+                      strokeOpacity="0.3"
                       strokeDasharray="3 3"
                       strokeWidth="1"
                     />
                     <circle
                       cx={activePt.x}
                       cy={activePt.y}
-                      r="4.5"
+                      r="5"
                       fill={scrubColor}
-                      className="stroke-[#FAF8F5] dark:stroke-[#1A1D1B]"
+                      className="stroke-surface-light dark:stroke-surface-dark"
                       strokeWidth="2"
                     />
                   </>
@@ -727,10 +729,10 @@ export const PortfolioPerformanceChart: React.FC<
                 {/* X-axis start/end labels */}
                 <text
                   x={chartGeometry.padLeft}
-                  y={height - 4}
+                  y={height - 6}
                   fontSize="10"
                   fill="currentColor"
-                  opacity="0.55"
+                  opacity="0.45"
                   className="tabular-nums"
                 >
                   {formatPeriodLabel(series[0].period)}
@@ -738,11 +740,11 @@ export const PortfolioPerformanceChart: React.FC<
                 {series.length > 1 && (
                   <text
                     x={chartWidth - chartGeometry.padRight}
-                    y={height - 4}
+                    y={height - 6}
                     textAnchor="end"
                     fontSize="10"
                     fill="currentColor"
-                    opacity="0.55"
+                    opacity="0.45"
                     className="tabular-nums"
                   >
                     {formatPeriodLabel(series[series.length - 1].period)}
@@ -759,11 +761,11 @@ export const PortfolioPerformanceChart: React.FC<
           ) : (
             <div className="mt-1.5 flex items-center gap-4 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#2D7A59]" />
+                <span className="h-2 w-2 rounded-full bg-[#34B37E]" />
                 Market value
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-0.5 w-3 border-t border-dashed border-current opacity-60" />
+                <span className="h-0.5 w-3 border-t border-dashed border-current opacity-55" />
                 Net invested
               </span>
             </div>

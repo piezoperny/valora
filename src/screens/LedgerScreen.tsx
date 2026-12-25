@@ -42,6 +42,7 @@ import {
   type CsvImportRowInput,
 } from '../components/forms/CsvImportModal';
 import { LedgerRowActions } from '../components/ledger/LedgerRowActions';
+import { formatCategoryLabel } from '../components/ui/categoryLabel';
 import { LedgerActiveFilterBar } from '../components/ledger/LedgerActiveFilterBar';
 import { LedgerInlineCategoryPopover } from '../components/ledger/LedgerInlineCategoryPopover';
 import { LedgerTrashModal } from '../components/ledger/LedgerTrashModal';
@@ -898,7 +899,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
               type="button"
               onClick={onManageCategories}
               aria-label="Categories"
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 sm:py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark shadow-[0_1px_2px_rgba(20,25,23,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] transition-colors cursor-pointer"
             >
               <Tags className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Categories</span>
@@ -910,7 +911,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             onClick={() => setCsvImportOpen(true)}
             data-testid="ledger-import-csv-btn"
             aria-label="Import CSV"
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 sm:py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark shadow-[0_1px_2px_rgba(20,25,23,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] transition-colors cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Import CSV</span>
@@ -919,7 +920,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
           <button
             type="button"
             onClick={onAddTransaction}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 sm:py-2 text-xs font-semibold bg-sage-mint text-white hover:bg-pine-deep transition-colors cursor-pointer shadow-xs"
+            className="lg:hidden inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 sm:py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep active:scale-[0.98] transition-all ease-snappy cursor-pointer shadow-xs"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add transaction</span>
@@ -1591,7 +1592,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                       onClick={(e) => handleRowSelect(tx, e, 'row')}
                       onDoubleClick={() => onEditTransaction(tx)}
                       className={[
-                        'hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer select-none',
+                        'group hover:bg-surface-muted-light/55 dark:hover:bg-surface-muted-dark/55 transition-colors cursor-pointer select-none',
                         isSelected ? 'bg-sage-mint/[0.08]' : '',
                         tx.exclude_from_stats === 1 ? 'opacity-70' : '',
                       ].join(' ')}
@@ -1610,7 +1611,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                         />
                       </td>
                       <td className="py-2.5 px-2.5 whitespace-nowrap">
-                        <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-ink-dark border border-black/[0.05] dark:border-white/[0.06]">
+                        <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium tabular-nums bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-ink-dark">
                           {formatDatePill(tx.date)}
                         </span>
                       </td>
@@ -1631,7 +1632,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                             >
                               <Icon className="w-3 h-3" />
                             </span>
-                            <span>{tx.primary_category}</span>
+                            <span>{formatCategoryLabel(tx.primary_category)}</span>
                           </span>
                         )}
                       </td>
@@ -1748,7 +1749,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                           }
                         }}
                         className={[
-                          'px-4 py-3 flex items-center justify-between gap-3 hover:bg-surface-muted-light/50 dark:hover:bg-surface-muted-dark/50 transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sage-mint/60',
+                          'group px-4 py-3 flex items-center justify-between gap-3 hover:bg-surface-muted-light/55 dark:hover:bg-surface-muted-dark/55 transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sage-mint/60',
                           isSelected ? 'bg-sage-mint/[0.08]' : '',
                           tx.exclude_from_stats === 1 ? 'opacity-75' : '',
                         ].join(' ')}
@@ -1786,7 +1787,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
                                 />
                               ) : (
                                 <span className="text-sm font-semibold text-ink-light dark:text-ink-dark truncate">
-                                  {tx.primary_category}
+                                  {formatCategoryLabel(tx.primary_category)}
                                 </span>
                               )}
                               {tx.secondary_category && (

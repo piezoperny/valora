@@ -294,22 +294,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <div className="space-y-5" data-testid="home-screen">
-      {/* Top Bar: Period Selector + Quick Add + Customize */}
+      {/* Top Bar: Period Selector + Customize (and mobile Quick Add) */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-full bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08] px-1.5 py-1 shadow-xs">
+          <div className="inline-flex items-center gap-1 rounded-full bg-surface-light dark:bg-surface-dark px-1.5 py-1 shadow-[0_1px_2px_rgba(20,25,23,0.05)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
             <button
               type="button"
               onClick={() => stepPeriod(-1)}
               disabled={period.mode === 'all'}
               aria-label="Previous period"
-              className="p-1.5 rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+              className="p-1.5 rounded-full hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <span
               data-testid="dashboard-period-label"
-              className="px-2 text-xs font-semibold tabular-nums min-w-[84px] text-center"
+              className="px-2.5 text-xs font-semibold tabular-nums min-w-[88px] text-center"
             >
               {periodDisplayLabel}
             </span>
@@ -318,7 +318,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onClick={() => stepPeriod(1)}
               disabled={period.mode === 'all'}
               aria-label="Next period"
-              className="p-1.5 rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+              className="p-1.5 rounded-full hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -347,7 +347,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     : { ...prev, yearMonth: currentYm },
                 )
               }
-              className="rounded-full px-3 py-1.5 text-xs font-semibold bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer"
+              className="rounded-full px-3 py-1.5 text-xs font-semibold bg-sage-mint/15 text-pine-text hover:bg-sage-mint/25 transition-colors cursor-pointer"
             >
               Today
             </button>
@@ -360,7 +360,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="button"
               onClick={onAddTransaction}
               data-testid="home-add-tx-btn"
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep transition-colors cursor-pointer shadow-xs"
+              className="lg:hidden inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep active:scale-[0.98] transition-all ease-snappy cursor-pointer shadow-xs"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add transaction</span>
@@ -371,7 +371,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             type="button"
             onClick={() => setCustomizeOpen(true)}
             data-testid="customize-dashboard-btn"
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark border border-black/[0.07] dark:border-white/[0.09] hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium bg-surface-light dark:bg-surface-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark shadow-[0_1px_2px_rgba(20,25,23,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] transition-colors cursor-pointer"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>Customize</span>

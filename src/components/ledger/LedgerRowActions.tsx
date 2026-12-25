@@ -62,8 +62,15 @@ export const LedgerRowActions: React.FC<LedgerRowActionsProps> = ({
 
   return (
     <>
-      {/* Desktop inline actions */}
-      <div className="hidden sm:inline-flex items-center gap-0.5">
+      {/* Desktop inline actions (hover/focus-within revealed) */}
+      <div
+        className={[
+          'hidden sm:inline-flex items-center gap-0.5 transition-opacity duration-150',
+          isJustPinned
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+        ].join(' ')}
+      >
         {onPinAsTemplate && tx.type !== 'split_parent' && (
           <button
             type="button"

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import type { Category, Transaction } from '../../types/models';
 import { getCategoryColor, getCategoryIcon } from '../ui/CategoryIcon';
+import { formatCategoryLabel } from '../ui/categoryLabel';
 
 export interface LedgerInlineCategoryPopoverProps {
   tx: Transaction;
@@ -137,7 +138,7 @@ export const LedgerInlineCategoryPopover: React.FC<
               : 'truncate'
           }
         >
-          {tx.primary_category}
+          {formatCategoryLabel(tx.primary_category)}
         </span>
         <ChevronDown className="w-3 h-3 text-ink-muted-light dark:text-ink-muted-dark opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity shrink-0" />
       </button>

@@ -12,7 +12,7 @@ export interface SpendingPaceChartProps {
 }
 
 const DEFAULT_CHART_WIDTH = 560;
-const PAD_TOP = 16;
+const PAD_TOP = 22;
 const PAD_BOTTOM = 28;
 
 export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
@@ -142,7 +142,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
 
   const isAboveAvg =
     pace.pctVsThreeMonthAvg !== null && pace.pctVsThreeMonthAvg > 5;
-  const strokeColor = isAboveAvg ? '#E57373' : '#2D7A59';
+  const strokeColor = isAboveAvg ? '#E57373' : '#34B37E';
 
   return (
     <div ref={containerRef} className={['w-full select-none', className].filter(Boolean).join(' ')}>
@@ -206,8 +206,9 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeColor} stopOpacity={0.18} />
-            <stop offset="100%" stopColor={strokeColor} stopOpacity={0.01} />
+            <stop offset="0%" stopColor={strokeColor} stopOpacity={0.22} />
+            <stop offset="65%" stopColor={strokeColor} stopOpacity={0.05} />
+            <stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
           </linearGradient>
         </defs>
 
@@ -217,7 +218,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
           x2={chartWidth - padX}
           y2={effectiveHeight - PAD_BOTTOM}
           stroke="currentColor"
-          strokeOpacity={0.1}
+          strokeOpacity={0.06}
           strokeWidth={1}
         />
 
@@ -228,8 +229,8 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
             d={avgPath}
             fill="none"
             stroke="currentColor"
-            strokeOpacity={0.38}
-            strokeWidth={1.75}
+            strokeOpacity={0.3}
+            strokeWidth={1.6}
             strokeDasharray="4 4"
             strokeLinecap="round"
           />
@@ -240,7 +241,7 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
             d={currentPath}
             fill="none"
             stroke={strokeColor}
-            strokeWidth={2.25}
+            strokeWidth={2.5}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -263,17 +264,17 @@ export const SpendingPaceChart: React.FC<SpendingPaceChartProps> = ({
               x2={activeCoord.x}
               y2={effectiveHeight - PAD_BOTTOM}
               stroke="currentColor"
-              strokeOpacity={0.15}
+              strokeOpacity={0.14}
               strokeDasharray="2 3"
             />
             {activeCoord.curY !== null ? (
               <circle
                 cx={activeCoord.x}
                 cy={activeCoord.curY}
-                r={4}
+                r={4.5}
                 fill={strokeColor}
                 className="stroke-surface-light dark:stroke-surface-dark"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 data-testid="spending-pace-active-dot"
               />
             ) : null}

@@ -821,42 +821,21 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
   };
 
   return (
-    <div className="space-y-4" data-testid="insights-screen">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight">Analytics</h1>
-        <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-          Recap digest, spending trends, cash flow &amp; pivot explorer
-        </p>
-      </div>
+    <div className="space-y-5" data-testid="insights-screen">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-[-0.02em]">Analytics</h1>
+          <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
+            Recap digest, spending trends, cash flow &amp; pivot explorer
+          </p>
+        </div>
 
-      {/* Mobile Horizontal Pill Sub-Nav */}
-      <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-        {NAV_VIEWS.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveView(item.id)}
-              data-testid={`insights-nav-${item.id}`}
-              className={[
-                'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border',
-                isActive
-                  ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white border-black/[0.08] dark:border-white/[0.08] shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
-                  : 'bg-surface-muted-light/70 dark:bg-surface-dark/80 border-transparent text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
-              ].join(' ')}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{item.shortLabel}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex flex-col lg:flex-row gap-4 items-start">
-        {/* Desktop Left Sub-Navigation Rail */}
-        <aside className="hidden lg:flex lg:flex-col w-56 shrink-0 gap-1 rounded-2xl bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.04] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] p-2">
+        {/* Unified Horizontal Material 3 Pill Switcher */}
+        <div
+          role="tablist"
+          aria-label="Analytics views"
+          className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-muted-light dark:bg-surface-muted-dark/80 overflow-x-auto no-scrollbar max-w-full self-start sm:self-auto"
+        >
           {NAV_VIEWS.map((item) => {
             const Icon = item.icon;
             const isActive = activeView === item.id;
@@ -864,25 +843,31 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
               <button
                 key={item.id}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => setActiveView(item.id)}
                 data-testid={`insights-rail-${item.id}`}
                 className={[
-                  'w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-left transition-colors cursor-pointer',
+                  'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs whitespace-nowrap transition-all duration-200 ease-spring cursor-pointer shrink-0',
                   isActive
-                    ? 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-light dark:text-white font-semibold'
-                    : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-muted-light/60 dark:hover:bg-surface-muted-dark/60 hover:text-ink-light dark:hover:text-ink-dark',
+                    ? 'bg-surface-light dark:bg-surface-elevated-dark text-ink-light dark:text-ink-dark font-semibold shadow-[0_1px_3px_rgba(20,25,23,0.08)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_2px_6px_rgba(0,0,0,0.35)]'
+                    : 'font-medium text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
                 ].join(' ')}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span data-testid={`insights-nav-${item.id}`} className="sm:hidden">
+                  {item.shortLabel}
+                </span>
+                <span className="hidden sm:inline">{item.label}</span>
               </button>
             );
           })}
-        </aside>
+        </div>
+      </div>
 
-        {/* Active Analytics View Panel */}
-        <div className="flex-1 min-w-0 w-full space-y-4">
-          {activeView === 'recap' && (
+      {/* Full-Width Active Analytics View Panel */}
+      <div className="min-w-0 w-full space-y-5">
+        {activeView === 'recap' && (
             <RecapDigestView
               transactions={activeTxs}
               categories={categories}
@@ -1818,7 +1803,6 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
               </Card>
             </div>
           )}
-        </div>
       </div>
     </div>
   );

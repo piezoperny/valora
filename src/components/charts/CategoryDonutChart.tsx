@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import type { PrimaryCategoryBreakdown } from '../../domain/analytics';
+import { formatCategoryLabel } from '../ui/categoryLabel';
 import { TabularAmount } from '../ui/TabularAmount';
 
 export interface CategoryDonutChartProps {
@@ -16,7 +17,7 @@ export interface CategoryDonutChartProps {
 }
 
 const PASTEL_PALETTE = [
-  '#2D7A59', // botanical pine
+  '#34B37E', // emerald pine
   '#6089A8', // slate-blue
   '#E57373', // coral
   '#E6A23C', // warm amber
@@ -55,7 +56,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
     if (totalExpenses <= 0 || categories.length === 0) return [];
     const radius = 76;
     const circumference = 2 * Math.PI * radius;
-    const gapPx = categories.length <= 1 ? 0 : 2;
+    const gapPx = categories.length <= 1 ? 0 : 2.5;
     let cumulativeFraction = 0;
 
     return categories.map((cat, idx) => {
@@ -108,8 +109,8 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
             r={76}
             fill="none"
             stroke="currentColor"
-            strokeOpacity={0.07}
-            strokeWidth={22}
+            strokeOpacity={0.06}
+            strokeWidth={20}
           />
           {segments.map((seg) => {
             const isSelected = selected === seg.cat.primaryCategory;
@@ -122,12 +123,12 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
                 r={seg.radius}
                 fill="none"
                 stroke={seg.color}
-                strokeWidth={isSelected ? 26 : 22}
+                strokeWidth={isSelected ? 25 : 20}
                 strokeDasharray={seg.dashArray}
                 strokeDashoffset={seg.dashOffset}
                 strokeLinecap="butt"
-                opacity={isDimmed ? 0.35 : 1}
-                className="transition-all duration-200 cursor-pointer"
+                opacity={isDimmed ? 0.3 : 1}
+                className="transition-all duration-200 ease-snappy cursor-pointer"
                 onClick={() => handleSelect(seg.cat.primaryCategory)}
               />
             );
@@ -136,11 +137,13 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
 
         {/* Center Summary */}
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
-          <span className="text-[11px] tracking-wide text-ink-muted-light dark:text-ink-muted-dark truncate max-w-[110px]">
-            {activeItem ? activeItem.primaryCategory : 'Total Spent'}
+          <span className="text-[11px] font-normal text-ink-muted-light dark:text-ink-muted-dark truncate max-w-[110px]">
+            {activeItem
+              ? formatCategoryLabel(activeItem.primaryCategory)
+              : 'Total Spent'}
           </span>
           {privacyMask ? (
-            <span className="text-lg font-bold text-ink-light dark:text-ink-dark mt-0.5 tabular-nums">
+            <span className="text-xl font-bold text-ink-light dark:text-ink-dark mt-0.5 kpi-figure">
               {currency}••••
             </span>
           ) : (
@@ -148,11 +151,11 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
               amount={activeItem ? activeItem.amount : totalExpenses}
               currency={currency}
               decimals={0}
-              className="text-lg font-bold text-ink-light dark:text-ink-dark mt-0.5"
+              className="text-xl font-bold text-ink-light dark:text-ink-dark mt-0.5 kpi-figure"
             />
           )}
           {activeItem ? (
-            <span className="text-xs font-medium text-sage-mint dark:text-[#4EB889] tabular-nums">
+            <span className="text-xs font-medium text-pine-text tabular-nums">
               {activeItem.percentage.toFixed(1)}%
             </span>
           ) : null}
@@ -164,9 +167,9 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
           type="button"
           data-testid="donut-drilldown-btn"
           onClick={() => onDrillDownCategory(activeItem.primaryCategory)}
-          className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-sage-mint/15 text-sage-mint hover:bg-sage-mint/25 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-sage-mint/15 text-pine-text hover:bg-sage-mint/25 transition-colors cursor-pointer"
         >
-          <span>View {activeItem.primaryCategory} transactions</span>
+          <span>View {formatCategoryLabel(activeItem.primaryCategory)} transactions</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       )}
@@ -182,17 +185,17 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
                 type="button"
                 onClick={() => handleSelect(seg.cat.primaryCategory)}
                 className={[
-                  'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-all cursor-pointer border',
+                  'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-all duration-150 cursor-pointer',
                   isSelected
-                    ? 'border-ink-light/30 dark:border-ink-dark/40 bg-surface-muted-light dark:bg-surface-muted-dark font-semibold'
-                    : 'border-black/[0.06] dark:border-white/[0.08] hover:bg-surface-muted-light/60 dark:hover:bg-surface-muted-dark/60',
+                    ? 'bg-surface-elevated-light dark:bg-surface-elevated-dark text-ink-light dark:text-ink-dark font-semibold shadow-2xs'
+                    : 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 text-ink-light/85 dark:text-ink-dark/85 hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark',
                 ].join(' ')}
               >
                 <span
                   className="h-2 w-2 rounded-full shrink-0"
                   style={{ backgroundColor: seg.color }}
                 />
-                <span className="capitalize">{seg.cat.primaryCategory}</span>
+                <span>{formatCategoryLabel(seg.cat.primaryCategory)}</span>
                 <span className="text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
                   {seg.cat.percentage.toFixed(0)}%
                 </span>
@@ -200,7 +203,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
             );
           })}
           {segments.length > 8 ? (
-            <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs text-ink-muted-light dark:text-ink-muted-dark border border-black/[0.06] dark:border-white/[0.08]">
+            <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs text-ink-muted-light dark:text-ink-muted-dark bg-surface-muted-light/60 dark:bg-surface-muted-dark/60">
               +{segments.length - 8} more
             </span>
           ) : null}

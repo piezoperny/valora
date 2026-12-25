@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import type { Category, Transaction } from '../../types/models';
 import { Card, PillBadge, TabularAmount } from '../ui';
+import { formatCategoryLabel } from '../ui/categoryLabel';
 import { getCategoryColor, getCategoryIcon } from '../ui/CategoryIcon';
 import type { DashboardPeriod } from './types';
 
@@ -112,7 +113,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
         </div>
       ) : (
         <div
-          className="max-h-[360px] overflow-y-auto pr-1 divide-y divide-black/[0.04] dark:divide-white/[0.05]"
+          className="max-h-[360px] overflow-y-auto overflow-x-hidden divide-y divide-black/[0.04] dark:divide-white/[0.05]"
           data-testid="latest-transactions-scroll"
         >
           {recent.map((tx) => {
@@ -141,10 +142,10 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
                     : undefined
                 }
                 className={[
-                  'py-2.5 flex items-center justify-between gap-3',
+                  'py-2.5 flex items-center justify-between gap-3 min-w-0',
                   interactive
-                    ? 'rounded-xl -mx-2 px-2 hover:bg-surface-muted-light/60 dark:hover:bg-surface-muted-dark/60 transition-colors cursor-pointer'
-                    : '',
+                    ? 'rounded-xl px-2 hover:bg-surface-muted-light/70 dark:hover:bg-surface-muted-dark/70 transition-colors cursor-pointer'
+                    : 'px-1',
                 ].join(' ')}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -159,8 +160,8 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs font-medium text-ink-light dark:text-ink-dark truncate capitalize">
-                        {tx.primary_category || 'Uncategorized'}
+                      <span className="text-xs font-medium text-ink-light dark:text-ink-dark truncate">
+                        {formatCategoryLabel(tx.primary_category)}
                       </span>
                       {tx.secondary_category ? (
                         <span className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark truncate">
@@ -195,7 +196,7 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
                     <span
                       className={[
                         'text-xs font-semibold tabular-nums',
-                        isIncome ? 'text-sage-mint dark:text-[#4EB889]' : 'text-ink-light dark:text-ink-dark',
+                        isIncome ? 'text-pine-text' : 'text-ink-light dark:text-ink-dark',
                       ].join(' ')}
                     >
                       {isIncome ? `+${currency}••••` : `-${currency}••••`}

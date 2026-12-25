@@ -123,7 +123,7 @@ function applyThemeToDocument(mode: ThemeMode): void {
 
   root.classList.toggle('dark', isDark);
 
-  const color = isDark ? '#111312' : '#FAF8F5';
+  const color = isDark ? '#0B0F0D' : '#F7F6F2';
   const metaThemes = document.querySelectorAll('meta[name="theme-color"]');
   metaThemes.forEach((meta) => {
     meta.setAttribute('content', color);

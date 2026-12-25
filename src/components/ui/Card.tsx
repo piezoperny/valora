@@ -17,12 +17,10 @@ const PADDING_MAP: Record<CardPadding, string> = {
 };
 
 const TONE_MAP: Record<CardTone, string> = {
-  default:
-    'bg-surface-light dark:bg-surface-dark border-black/[0.06] dark:border-white/[0.04]',
-  muted:
-    'bg-surface-muted-light dark:bg-surface-muted-dark border-black/[0.04] dark:border-white/[0.04]',
-  mint: 'bg-sage-mint/[0.08] dark:bg-sage-mint/[0.10] border-sage-mint/20 dark:border-sage-mint/15',
-  lavender: 'bg-lavender/[0.08] dark:bg-lavender/[0.12] border-lavender/20 dark:border-lavender/15',
+  default: 'bg-surface-light dark:bg-surface-dark',
+  muted: 'bg-surface-muted-light dark:bg-surface-muted-dark',
+  mint: 'bg-sage-mint/[0.08] dark:bg-sage-mint/[0.11]',
+  lavender: 'bg-lavender/[0.08] dark:bg-lavender/[0.12]',
 };
 
 export const Card: React.FC<CardProps> = ({
@@ -36,11 +34,11 @@ export const Card: React.FC<CardProps> = ({
   return (
     <div
       className={[
-        'rounded-3xl border shadow-[0_2px_12px_-4px_rgba(24,26,25,0.05)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all duration-200',
+        'rounded-[26px] shadow-[0_1px_2px_rgba(20,25,23,0.04),0_8px_24px_-12px_rgba(20,25,23,0.06)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.055),0_12px_28px_-16px_rgba(0,0,0,0.55)] transition-all duration-200 ease-snappy',
         PADDING_MAP[padding],
         TONE_MAP[tone],
         interactive
-          ? 'cursor-pointer hover:shadow-[0_6px_20px_-6px_rgba(24,26,25,0.1)] dark:hover:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.10),0_6px_20px_-6px_rgba(0,0,0,0.35)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99]'
+          ? 'cursor-pointer hover:shadow-[0_4px_12px_rgba(20,25,23,0.06),0_12px_28px_-10px_rgba(20,25,23,0.09)] dark:hover:bg-surface-muted-dark/90 dark:hover:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_14px_32px_-12px_rgba(0,0,0,0.65)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99]'
           : '',
         className,
       ]

@@ -46,9 +46,9 @@ export const SpendingPaceWidget: React.FC<SpendingPaceWidgetProps> = ({
           <p className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
             Spending pace · {pace.activeYearMonth}
           </p>
-          <div className="flex items-baseline gap-2 mt-0.5">
+          <div className="flex items-baseline gap-2.5 mt-1">
             {privacyMask ? (
-              <span className="text-2xl font-bold tracking-tight tabular-nums">
+              <span className="text-2xl sm:text-[28px] font-bold kpi-figure">
                 {currency}••••
               </span>
             ) : (
@@ -56,7 +56,7 @@ export const SpendingPaceWidget: React.FC<SpendingPaceWidgetProps> = ({
                 amount={pace.currentSpentToDate}
                 currency={currency}
                 decimals={0}
-                className="text-2xl font-bold tracking-tight"
+                className="text-2xl sm:text-[28px] font-bold kpi-figure"
               />
             )}
             {pace.pctVsThreeMonthAvg !== null ? (

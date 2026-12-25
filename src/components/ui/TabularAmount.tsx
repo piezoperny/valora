@@ -82,7 +82,7 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
   if (privacyMask) {
     return (
       <span
-        className={['tabular-nums font-medium tracking-tight', className]
+        className={['tabular-nums font-medium tracking-[-0.015em]', className]
           .filter(Boolean)
           .join(' ')}
         {...rest}
@@ -95,7 +95,7 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
   if (!Number.isFinite(amount)) {
     return (
       <span
-        className={['tabular-nums font-medium tracking-tight', className]
+        className={['tabular-nums font-medium tracking-[-0.015em]', className]
           .filter(Boolean)
           .join(' ')}
         data-sign=""
@@ -124,7 +124,7 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
 
   return (
     <span
-      className={['tabular-nums font-medium tracking-tight', colorClass, className]
+      className={['tabular-nums font-medium tracking-[-0.015em]', colorClass, className]
         .filter(Boolean)
         .join(' ')}
       data-sign={sign}
@@ -134,7 +134,7 @@ export const TabularAmount: React.FC<TabularAmountProps> = ({
       {currency}
       {integerPart}
       {decimalPart ? (
-        <span className={mutedDecimals ? 'opacity-55' : ''}>{decimalPart}</span>
+        <span className={mutedDecimals ? 'opacity-50 font-medium' : ''}>{decimalPart}</span>
       ) : null}
     </span>
   );

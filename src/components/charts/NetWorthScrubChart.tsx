@@ -30,9 +30,9 @@ export interface NetWorthScrubChartProps {
 }
 
 const DEFAULT_CHART_WIDTH = 640;
-const PAD_X = 14;
-const PAD_TOP = 18;
-const PAD_BOTTOM = 22;
+const PAD_X = 16;
+const PAD_TOP = 24;
+const PAD_BOTTOM = 28;
 
 function clientToSvgX(
   svg: SVGSVGElement,
@@ -283,7 +283,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {(['6M', '1Y', 'ALL'] as const).map((tf) => {
             const active = timeframe === tf;
             return (
@@ -292,10 +292,10 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 type="button"
                 onClick={() => setTimeframe(tf)}
                 className={[
-                  'rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                  'rounded-full px-2.5 py-1 text-xs font-medium transition-all duration-150 cursor-pointer',
                   active
-                    ? 'bg-surface-light dark:bg-surface-muted-dark text-ink-light dark:text-white shadow-2xs dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
-                    : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08]',
+                    ? 'bg-surface-elevated-light dark:bg-surface-elevated-dark text-ink-light dark:text-ink-dark font-semibold shadow-2xs'
+                    : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-muted-light/70 dark:hover:bg-surface-muted-dark/70',
                 ].join(' ')}
               >
                 {tf === 'ALL' ? 'All' : tf}
@@ -308,10 +308,10 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
               onClick={toggleRunway}
               aria-pressed={showRunway}
               className={[
-                'rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer border',
+                'rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
                 showRunway
-                  ? 'bg-lavender/18 text-[#3D6582] dark:text-[#98BDD8] border-lavender/40'
-                  : 'border-black/[0.08] dark:border-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/[0.04] dark:hover:bg-white/[0.08]',
+                  ? 'bg-lavender/18 text-[#3D6582] dark:text-[#98BDD8] font-semibold'
+                  : 'bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
               ].join(' ')}
             >
               +1Y Runway
@@ -337,8 +337,9 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#2D7A59" stopOpacity="0.26" />
-              <stop offset="100%" stopColor="#2D7A59" stopOpacity="0.0" />
+              <stop offset="0%" stopColor="#34B37E" stopOpacity="0.24" />
+              <stop offset="65%" stopColor="#34B37E" stopOpacity="0.05" />
+              <stop offset="100%" stopColor="#34B37E" stopOpacity="0" />
             </linearGradient>
           </defs>
 
@@ -349,7 +350,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
             x2={chartWidth - PAD_X}
             y2={height - PAD_BOTTOM}
             stroke="currentColor"
-            strokeOpacity={0.08}
+            strokeOpacity={0.06}
             strokeWidth={1}
           />
 
@@ -363,8 +364,8 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
             <path
               d={historyPath}
               fill="none"
-              stroke="#2D7A59"
-              strokeWidth={2.5}
+              stroke="#34B37E"
+              strokeWidth={2.75}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -389,7 +390,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
               cx={coords[0].x}
               cy={coords[0].y}
               r={4.5}
-              fill={coords[0].pt.isProjection ? '#6089A8' : '#2D7A59'}
+              fill={coords[0].pt.isProjection ? '#6089A8' : '#34B37E'}
               className="stroke-surface-light dark:stroke-surface-dark"
               strokeWidth={2}
               data-testid="single-point-dot"
@@ -405,7 +406,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 x2={activeCoord.x}
                 y2={height - PAD_BOTTOM}
                 stroke="currentColor"
-                strokeOpacity={0.25}
+                strokeOpacity={0.2}
                 strokeDasharray="3 3"
                 strokeWidth={1.2}
               />
@@ -413,7 +414,7 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
                 cx={activeCoord.x}
                 cy={activeCoord.y}
                 r={5.5}
-                fill={activeCoord.pt.isProjection ? '#6089A8' : '#2D7A59'}
+                fill={activeCoord.pt.isProjection ? '#6089A8' : '#34B37E'}
                 className="stroke-surface-light dark:stroke-surface-dark"
                 strokeWidth={2}
               />
@@ -425,21 +426,21 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
             <>
               <text
                 x={coords[0].x}
-                y={height - 4}
+                y={height - 6}
                 fontSize={10}
                 textAnchor="middle"
                 fill="currentColor"
-                fillOpacity={0.45}
+                fillOpacity={0.42}
               >
                 {coords[0].pt.yearMonth}
               </text>
               <text
                 x={chartWidth - PAD_X}
-                y={12}
+                y={13}
                 fontSize={10}
                 textAnchor="end"
                 fill="currentColor"
-                fillOpacity={0.4}
+                fillOpacity={0.36}
               >
                 {privacyMask
                   ? `${currency}••••`
@@ -450,30 +451,30 @@ export const NetWorthScrubChart: React.FC<NetWorthScrubChartProps> = ({
             <>
               <text
                 x={PAD_X}
-                y={height - 4}
+                y={height - 6}
                 fontSize={10}
                 fill="currentColor"
-                fillOpacity={0.45}
+                fillOpacity={0.42}
               >
                 {coords[0].pt.yearMonth}
               </text>
               <text
                 x={chartWidth - PAD_X}
-                y={height - 4}
+                y={height - 6}
                 fontSize={10}
                 textAnchor="end"
                 fill="currentColor"
-                fillOpacity={0.45}
+                fillOpacity={0.42}
               >
                 {coords[coords.length - 1].pt.yearMonth}
               </text>
               <text
                 x={chartWidth - PAD_X}
-                y={12}
+                y={13}
                 fontSize={10}
                 textAnchor="end"
                 fill="currentColor"
-                fillOpacity={0.4}
+                fillOpacity={0.36}
               >
                 {privacyMask
                   ? `${currency}•••• / ${currency}••••`

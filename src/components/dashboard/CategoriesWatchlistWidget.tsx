@@ -9,6 +9,7 @@ import type {
 } from '../../types/models';
 import { Sparkline } from '../charts/Sparkline';
 import { Card, SegmentedControl, TabularAmount } from '../ui';
+import { formatCategoryLabel } from '../ui/categoryLabel';
 import type { DashboardPeriod } from './types';
 import { formatPctDelta } from './types';
 
@@ -250,7 +251,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
       {editorOpen ? (
         <form
           onSubmit={handleSave}
-          className="mb-3 rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-surface-muted-light/60 dark:bg-surface-muted-dark/50 p-3 space-y-2.5"
+          className="mb-3 rounded-2xl bg-surface-muted-light dark:bg-surface-muted-dark p-3.5 space-y-2.5"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold">Watchlist & budget</span>
@@ -267,11 +268,11 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
               <select
                 value={selectedPrimary}
                 onChange={(e) => setSelectedPrimary(e.target.value)}
-                className="rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]"
+                className="rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
               >
                 {availablePrimaries.map((p) => (
                   <option key={p} value={p}>
-                    {p}
+                    {formatCategoryLabel(p)}
                   </option>
                 ))}
               </select>
@@ -281,12 +282,12 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
                 value={selectedPrimary}
                 onChange={(e) => setSelectedPrimary(e.target.value)}
                 placeholder="Category name"
-                className="rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]"
+                className="rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
               />
             )}
 
             {privacyMask && !budgetRevealed ? (
-              <div className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]">
+              <div className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]">
                 <span className="tabular-nums text-ink-muted-light dark:text-ink-muted-dark">
                   {currency}••••
                 </span>
@@ -308,7 +309,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
                 value={budgetInput}
                 onChange={(e) => setBudgetInput(e.target.value)}
                 placeholder={`Monthly budget (${currency}, optional)`}
-                className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1]"
+                className="rounded-xl px-2.5 py-1.5 text-xs tabular-nums bg-surface-light dark:bg-surface-dark border border-black/[0.06] dark:border-white/[0.08]"
               />
             )}
           </div>
@@ -329,62 +330,65 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
           Pin key categories to track {trailingMonths}-month sparklines and monthly budget caps.
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {items.map((item, idx) => {
             const pct = item.budgetProgressPct ?? 0;
             const overBudget = item.budgetRatio !== null && item.budgetRatio > 1;
+            const categoryLabel = formatCategoryLabel(item.primaryCategory);
             return (
               <div
                 key={item.budget.id}
-                className="rounded-2xl border border-black/[0.05] dark:border-white/[0.07] p-2.5 space-y-2"
+                className="group rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 hover:bg-surface-muted-light dark:hover:bg-surface-muted-dark transition-colors p-3 space-y-2"
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-semibold capitalize truncate">
-                        {item.primaryCategory}
+                      <span className="text-xs font-semibold truncate">
+                        {categoryLabel}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleReorder(idx, -1)}
-                        disabled={idx === 0}
-                        aria-label={`Move ${item.primaryCategory} up`}
-                        className="p-0.5 rounded hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark disabled:opacity-30 cursor-pointer disabled:cursor-default"
-                      >
-                        <ArrowUp className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleReorder(idx, 1)}
-                        disabled={idx === items.length - 1}
-                        aria-label={`Move ${item.primaryCategory} down`}
-                        className="p-0.5 rounded hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark disabled:opacity-30 cursor-pointer disabled:cursor-default"
-                      >
-                        <ArrowDown className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openEditorFor(item.primaryCategory, item.monthlyBudget)
-                        }
-                        aria-label={`Edit ${item.primaryCategory} budget`}
-                        className="p-0.5 rounded hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleRemoveWatch(
-                            item.primaryCategory,
-                            item.monthlyBudget,
-                          )
-                        }
-                        aria-label={`Unwatch ${item.primaryCategory}`}
-                        className="p-0.5 rounded hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
+                      <div className="inline-flex items-center gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity duration-150">
+                        <button
+                          type="button"
+                          onClick={() => void handleReorder(idx, -1)}
+                          disabled={idx === 0}
+                          aria-label={`Move ${item.primaryCategory} up`}
+                          className="p-0.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleReorder(idx, 1)}
+                          disabled={idx === items.length - 1}
+                          aria-label={`Move ${item.primaryCategory} down`}
+                          className="p-0.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openEditorFor(item.primaryCategory, item.monthlyBudget)
+                          }
+                          aria-label={`Edit ${item.primaryCategory} budget`}
+                          className="p-0.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleRemoveWatch(
+                              item.primaryCategory,
+                              item.monthlyBudget,
+                            )
+                          }
+                          aria-label={`Unwatch ${item.primaryCategory}`}
+                          className="p-0.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-ink-muted-light dark:text-ink-muted-dark cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
                     <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
                       {item.pctVsPreviousPeriod !== null
@@ -397,7 +401,7 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
                     values={item.sparklineValues}
                     width={76}
                     height={24}
-                    color={overBudget ? '#E57373' : '#2D7A59'}
+                    color={overBudget ? '#E57373' : '#34B37E'}
                   />
 
                   <div className="text-right shrink-0">
@@ -432,10 +436,10 @@ export const CategoriesWatchlistWidget: React.FC<CategoriesWatchlistWidgetProps>
                 </div>
 
                 {item.monthlyBudget !== null && item.monthlyBudget > 0 ? (
-                  <div className="h-1.5 w-full rounded-full bg-surface-muted-light dark:bg-surface-muted-dark overflow-hidden">
+                  <div className="h-1.5 w-full rounded-full bg-surface-light/80 dark:bg-canvas-dark/70 overflow-hidden">
                     <div
                       className={[
-                        'h-full rounded-full transition-all',
+                        'h-full rounded-full transition-all duration-300 ease-snappy',
                         overBudget ? 'bg-coral' : 'bg-sage-mint',
                       ].join(' ')}
                       style={{ width: `${Math.min(100, pct).toFixed(1)}%` }}
