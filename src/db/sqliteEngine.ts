@@ -38,6 +38,7 @@ export interface SqliteEngineOptions {
 }
 
 const MIN_SAH_POOL_CAPACITY = 12;
+export const TARGET_SQLITE_PAGE_SIZE = 4096;
 
 const SQLITE_HEADER_BYTES = new Uint8Array([
   0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00,
@@ -389,6 +390,9 @@ export class SqliteEngine {
     }
 
     const versionBeforeDdl = detectSchemaVersion(db);
+    if (versionBeforeDdl === 0) {
+      db.exec(`PRAGMA page_size = ${TARGET_SQLITE_PAGE_SIZE};`);
+    }
     db.exec(SCHEMA_DDL);
     const currentUserVersion = Number(db.selectValue('PRAGMA user_version;') ?? 0);
     if (versionBeforeDdl < 4 || currentUserVersion < 4) {
@@ -656,6 +660,100 @@ export class SqliteEngine {
     };
   }
 
+  private rebuildInMemoryDbWithTargetPageSize(): void {
+    const sqlite3 = this.getSqlite3();
+    const oldDb = this.getRawDb();
+    const srcBytes = this.exportRawBytesNoVacuum();
+    const nextDb = new sqlite3.oo1.DB(':memory:', 'c');
+    let attached = false;
+
+    try {
+      nextDb.exec(`PRAGMA page_size = ${TARGET_SQLITE_PAGE_SIZE};`);
+      nextDb.exec('PRAGMA foreign_keys = OFF;');
+      nextDb.exec(`ATTACH ':memory:' AS "src"`);
+      attached = true;
+      this.deserializeIntoDb(nextDb, 'src', srcBytes);
+
+      const userVersion = Number(nextDb.selectValue('PRAGMA "src".user_version;') ?? 0);
+
+      const tables: Array<{ name: string; sql: string }> = [];
+      nextDb.exec({
+        sql: `SELECT name, sql FROM "src".sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL`,
+        rowMode: 'object',
+        callback: (row) => {
+          tables.push({ name: String(row.name), sql: String(row.sql) });
+        },
+      });
+
+      const indexes: string[] = [];
+      nextDb.exec({
+        sql: `SELECT sql FROM "src".sqlite_master WHERE type = 'index' AND sql IS NOT NULL`,
+        rowMode: 'array',
+        callback: (row) => {
+          indexes.push(String(row[0]));
+        },
+      });
+
+      nextDb.transaction(() => {
+        for (const table of tables) {
+          nextDb.exec(table.sql);
+          const safeTable = table.name.replace(/"/g, '""');
+          nextDb.exec(`INSERT INTO "main"."${safeTable}" SELECT * FROM "src"."${safeTable}"`);
+        }
+        for (const indexSql of indexes) {
+          nextDb.exec(indexSql);
+        }
+        if (userVersion > 0) {
+          nextDb.exec(`PRAGMA user_version = ${userVersion};`);
+        }
+      });
+
+      nextDb.exec('DETACH "src"');
+      attached = false;
+      nextDb.exec('PRAGMA foreign_keys = ON;');
+
+      const qc = nextDb.selectValue('PRAGMA quick_check;');
+      if (qc !== 'ok') {
+        throw new DatabaseIntegrityError(`Post-compaction quick_check failed: ${String(qc)}`);
+      }
+      try {
+        nextDb.exec('PRAGMA optimize;');
+      } catch {
+        // Non-fatal query planner hint
+      }
+
+      this.db = nextDb;
+      oldDb.close();
+    } catch (err) {
+      if (attached) {
+        try {
+          nextDb.exec('DETACH "src"');
+        } catch {
+          // ignore detach errors on failure
+        }
+      }
+      nextDb.close();
+      throw err;
+    }
+  }
+
+  private vacuumToTargetPageSize(): void {
+    const db = this.getRawDb();
+    const currentPageSize = Number(db.selectValue('PRAGMA page_size;') ?? TARGET_SQLITE_PAGE_SIZE);
+    if (currentPageSize !== TARGET_SQLITE_PAGE_SIZE) {
+      if (this.backend === 'opfs-sahpool') {
+        db.exec(`PRAGMA page_size = ${TARGET_SQLITE_PAGE_SIZE};`);
+        db.exec('VACUUM;');
+      } else {
+        // SQLite ignores PRAGMA page_size during VACUUM on :memory: DBs (used by IDB fallback & tests),
+        // so rebuild cleanly into a fresh 4 KB :memory: DB with quick_check verification.
+        this.rebuildInMemoryDbWithTargetPageSize();
+      }
+    } else {
+      db.exec('VACUUM;');
+    }
+  }
+
   async optimizeAndCompact(options: { vacuum?: boolean } = {}): Promise<DatabaseStats> {
     const db = this.getRawDb();
     if (!this.inTransaction) {
@@ -665,7 +763,7 @@ export class SqliteEngine {
         // ignore optimize errors
       }
       if (options.vacuum === true || this.shouldVacuumByFreelist(db)) {
-        db.exec('VACUUM;');
+        this.vacuumToTargetPageSize();
       } else {
         try {
           const autoVacuum = Number(db.selectValue('PRAGMA auto_vacuum;') ?? 0);
@@ -696,7 +794,10 @@ export class SqliteEngine {
       db.exec('PRAGMA journal_mode = DELETE;');
     }
     if (!this.inTransaction && (options.vacuum === true || this.shouldVacuumByFreelist(db))) {
-      db.exec('VACUUM;');
+      this.vacuumToTargetPageSize();
+      if (this.backend === 'idb') {
+        await this.flush();
+      }
     }
     return this.exportRawBytesNoVacuum();
   }

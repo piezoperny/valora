@@ -8,6 +8,8 @@
  * - Optionally mirrors `transactions.csv` alongside `valora.db`.
  */
 
+import { APP_VERSION, formatVersionTag } from '../utils/appVersion';
+
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
 const FILE_FIELDS = 'id,name,headRevisionId,modifiedTime,mimeType,parents,size';
@@ -537,14 +539,18 @@ export async function ensureDriveBackupFolders(
   };
 }
 
-function formatDriveBackupNames(now: Date): Record<'daily' | 'monthly' | 'yearly', string> {
+function formatDriveBackupNames(
+  now: Date,
+  version: string = APP_VERSION,
+): Record<'daily' | 'monthly' | 'yearly', string> {
   const year = String(now.getFullYear());
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');
+  const vTag = formatVersionTag(version);
   return {
-    daily: `valora-${year}-${month}-${day}.db`,
-    monthly: `valora-${year}-${month}.db`,
-    yearly: `valora-${year}.db`,
+    daily: `valora-${year}-${month}-${day}-${vTag}.db`,
+    monthly: `valora-${year}-${month}-${vTag}.db`,
+    yearly: `valora-${year}-${vTag}.db`,
   };
 }
 
@@ -555,6 +561,7 @@ export async function uploadAndPruneDriveBackups(
     valoraFolderId?: string;
     cachedFolders?: DriveBackupFolders;
     now?: Date;
+    appVersion?: string;
     dailyRetention?: number;
     monthlyRetention?: number;
   },
@@ -565,7 +572,7 @@ export async function uploadAndPruneDriveBackups(
   const folders =
     params.cachedFolders ??
     (await ensureDriveBackupFolders(accessToken, params.valoraFolderId));
-  const targetNames = formatDriveBackupNames(now);
+  const targetNames = formatDriveBackupNames(now, params.appVersion);
 
   const uploaded: string[] = [];
   const pruned: string[] = [];

@@ -12,6 +12,9 @@ import {
   SqliteEngine,
   type Repositories,
 } from '../../src/db';
+import { REDUNDANT_LEGACY_INDEXES } from '../../src/db/migrations';
+import { SCHEMA_DDL } from '../../src/db/schema.sql';
+import { TARGET_SQLITE_PAGE_SIZE } from '../../src/db/sqliteEngine';
 
 const V1_TEST_DDL = `
 PRAGMA foreign_keys = ON;
@@ -845,5 +848,90 @@ describe('M1: SQLite-WASM Engine, Schema v2, Migrations, Repositories & QuoteCac
     const reloadedTx = repos.transactions.getById(linkedTx.id)!;
     expect(reloadedTx.primary_category).toBe('NewPrimary');
     expect(reloadedTx.secondary_category).toBe('NewSecondary');
+  });
+
+  it('creates fresh blank databases with 4 KB page_size, lean indexes, and <= 180 KB footprint', async () => {
+    const stats = engine.getDatabaseStats();
+    const bytes = await engine.exportDatabaseBytes();
+
+    expect(stats.pageSize).toBe(TARGET_SQLITE_PAGE_SIZE);
+    expect(stats.freelistCount).toBe(0);
+    expect(bytes.byteLength).toBe(stats.dbSizeBytes);
+    expect(bytes.byteLength).toBeLessThanOrEqual(180 * 1024);
+
+    const indexNames = engine
+      .query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'index'`)
+      .map((r) => r.name);
+
+    for (const redundant of REDUNDANT_LEGACY_INDEXES) {
+      expect(indexNames).not.toContain(redundant);
+    }
+    // Actively used indexes remain intact
+    expect(indexNames).toContain('idx_tx_active_date_created');
+    expect(indexNames).toContain('idx_tx_parent');
+    expect(indexNames).toContain('idx_tx_refund');
+    expect(indexNames).toContain('idx_tx_cat_id');
+    expect(indexNames).toContain('idx_tx_type_date');
+    expect(indexNames).toContain('idx_hold_trades_holding_date');
+    expect(indexNames).toContain('idx_hold_trades_date_created');
+  });
+
+  it('prunes legacy redundant indexes on import and losslessly converts legacy 8 KB DBs to 4 KB on compact', async () => {
+    // Build a realistic legacy 8 KB database with all 10 redundant indexes + user data
+    const sqlite3 = await sqlite3InitModule();
+    const legacyDb = new sqlite3.oo1.DB(':memory:', 'c');
+    let legacyBytes: Uint8Array;
+    try {
+      legacyDb.exec('PRAGMA page_size = 8192;');
+      legacyDb.exec(SCHEMA_DDL);
+      legacyDb.exec(`
+        PRAGMA user_version = 4;
+        CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date) WHERE deleted_at_ms IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_tx_cat_date ON transactions(primary_category, date) WHERE deleted_at_ms IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_tx_deleted_date_created ON transactions(deleted_at_ms, date DESC, created_at_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_tx_primary_secondary_date ON transactions(primary_category, secondary_category, date DESC) WHERE deleted_at_ms IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_tx_updated ON transactions(updated_at_ms);
+        CREATE INDEX IF NOT EXISTS idx_monthly_snap_ym ON monthly_snapshots(year_month) WHERE deleted_at_ms IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_acc_snap_ym ON account_snapshots(year_month) WHERE deleted_at_ms IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_acc_snap_acc_ym ON account_snapshots(account_id, year_month) WHERE deleted_at_ms IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_hold_snap_ym ON holding_snapshots(year_month) WHERE deleted_at_ms IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_hold_snap_hold_ym ON holding_snapshots(holding_id, year_month) WHERE deleted_at_ms IS NULL;
+        INSERT INTO _sync_meta (key, value) VALUES ('db_instance_id', 'legacy-inst-1');
+        INSERT INTO accounts (id, name, group_type, is_liability, country_code, currency, metadata_json, sort_order, is_archived, updated_at_ms, deleted_at_ms)
+          VALUES ('acc-1', 'Main Checking', 'cash_liquidity', 0, 'ES', 'EUR', '{}', 1, 0, 1700000000000, NULL);
+        INSERT INTO transactions (id, date, type, amount, category_id, primary_category, secondary_category, notes, parent_tx_id, refund_of_tx_id, exclude_from_stats, created_at_ms, updated_at_ms, deleted_at_ms)
+          VALUES ('tx-1', '2026-06-15', 'withdrawal', -42.5, NULL, 'food', 'groceries', 'Supermarket', NULL, NULL, 0, 1700000000000, 1700000000000, NULL);
+      `);
+      expect(Number(legacyDb.selectValue('PRAGMA page_size;'))).toBe(8192);
+      legacyBytes = new Uint8Array(sqlite3.capi.sqlite3_js_db_export(legacyDb));
+    } finally {
+      legacyDb.close();
+    }
+
+    expect(legacyBytes.byteLength).toBeGreaterThanOrEqual(380 * 1024);
+
+    // Import into live engine: redundant indexes are pruned immediately without data loss
+    await engine.importDatabaseBytes(legacyBytes);
+    const indexesAfterImport = engine
+      .query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'index'`)
+      .map((r) => r.name);
+    for (const redundant of REDUNDANT_LEGACY_INDEXES) {
+      expect(indexesAfterImport).not.toContain(redundant);
+    }
+
+    // Optimize & compact converts 8 KB -> 4 KB losslessly
+    const compactedStats = await engine.optimizeAndCompact({ vacuum: true });
+    expect(compactedStats.pageSize).toBe(TARGET_SQLITE_PAGE_SIZE);
+    expect(compactedStats.freelistCount).toBe(0);
+    expect(compactedStats.dbSizeBytes).toBeLessThan(legacyBytes.byteLength * 0.5);
+
+    // Verify full integrity and 100% row preservation
+    expect(engine.getRawDb().selectValue('PRAGMA quick_check;')).toBe('ok');
+    expect(Number(engine.getRawDb().selectValue('PRAGMA user_version;'))).toBe(4);
+    expect(repos.accounts.list().map((a) => a.name)).toEqual(['Main Checking']);
+    const tx = repos.transactions.getById('tx-1');
+    expect(tx).not.toBeNull();
+    expect(tx?.amount).toBe(-42.5);
+    expect(tx?.notes).toBe('Supermarket');
   });
 });

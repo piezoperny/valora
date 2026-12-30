@@ -40,11 +40,24 @@ export const IDB_BACKUP_BLOBS_STORE = 'backup_blobs';
 const IDB_BACKUP_VERSION = 2;
 
 export function extractPeriodKeyFromFileName(fileName: string): string {
-  const gfsMatch = /^valora-(\d{4}(?:-\d{2}(?:-\d{2})?)?)\.db$/.exec(fileName);
+  const gfsMatch = /^valora-(\d{4}(?:-\d{2}(?:-\d{2})?)?)(?:-v[0-9A-Za-z._-]+)?\.db$/.exec(
+    fileName,
+  );
   if (gfsMatch) return gfsMatch[1];
-  const preSyncMatch = /^valora-presync-(.+)\.db$/.exec(fileName);
+  const preSyncMatch = /^valora-presync-(.+?)(?:-v[0-9A-Za-z._-]+)?\.db$/.exec(fileName);
   if (preSyncMatch) return preSyncMatch[1];
   return fileName.replace(/^valora-|\.db$/g, '');
+}
+
+export function compareBackupMetaDesc(
+  a: Pick<BackupMetadata<BackupStoreTier>, 'periodKey' | 'createdAtMs' | 'fileName'>,
+  b: Pick<BackupMetadata<BackupStoreTier>, 'periodKey' | 'createdAtMs' | 'fileName'>,
+): number {
+  return (
+    b.periodKey.localeCompare(a.periodKey) ||
+    b.createdAtMs - a.createdAtMs ||
+    b.fileName.localeCompare(a.fileName)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -72,7 +85,7 @@ export function createMemoryBackupStore(): LocalBackupStore {
         });
       }
     }
-    return out.sort((a, b) => b.periodKey.localeCompare(a.periodKey));
+    return out.sort(compareBackupMetaDesc);
   }
 
   return {
@@ -197,7 +210,7 @@ export function createIdbBackupStore(dbName = IDB_BACKUP_DB): LocalBackupStore {
           createdAtMs: r.createdAtMs,
           sizeBytes: r.sizeBytes,
         }))
-        .sort((a, b) => b.periodKey.localeCompare(a.periodKey));
+        .sort(compareBackupMetaDesc);
     } finally {
       db.close();
     }
@@ -306,7 +319,7 @@ export function createOpfsBackupStore(): LocalBackupStore {
         });
       }
     }
-    return out.sort((a, b) => b.periodKey.localeCompare(a.periodKey));
+    return out.sort(compareBackupMetaDesc);
   }
 
   return {

@@ -74,20 +74,49 @@ describe('Recursive GFS Backups (M1)', () => {
 
     const now = new Date(2026, 11, 1); // 2026-12-01 local
     const res = await manager.runBackupCycle({ now });
+    const expectedDaily = formatBackupFileName('daily', now);
+    const expectedMonthly = formatBackupFileName('monthly', now);
+    const expectedYearly = formatBackupFileName('yearly', now);
 
     expect(res.written.map((w) => w.fileName)).toEqual([
-      'valora-2026-12-01.db',
-      'valora-2026-12.db',
-      'valora-2026.db',
+      expectedDaily,
+      expectedMonthly,
+      expectedYearly,
     ]);
 
     const all = await manager.listAllBackups();
     expect(all.daily).toHaveLength(30);
-    expect(all.daily[0].fileName).toBe('valora-2026-12-01.db');
+    expect(all.daily[0].fileName).toBe(expectedDaily);
     expect(all.monthly).toHaveLength(24);
-    expect(all.monthly[0].fileName).toBe('valora-2026-12.db');
+    expect(all.monthly[0].fileName).toBe(expectedMonthly);
     expect(all.yearly).toHaveLength(6); // 2021..2026 all kept!
     expect(all.yearly.map((y) => y.periodKey)).toContain('2021');
+  });
+
+  it('keeps older-version and new-version backups side-by-side when upgrading on the same day', async () => {
+    const manager = createBackupManager({ dbClient, store });
+    const dummyBytes = await dbClient.exportDatabaseBytes({ vacuum: true });
+    const now = new Date(2026, 11, 30, 12, 0, 0);
+
+    // Simulate an earlier same-day backup from v1.0.0
+    const oldVersionFile = formatBackupFileName('daily', now, '1.0.0');
+    await store.writeBackup({
+      tier: 'daily',
+      fileName: oldVersionFile,
+      periodKey: '2026-12-30',
+      createdAtMs: now.getTime() - 60_000,
+      sizeBytes: dummyBytes.byteLength,
+      bytes: dummyBytes,
+    });
+
+    // Running a cycle on the new version writes a distinct version-tagged file without overwriting v1.0.0
+    const res = await manager.runBackupCycle({ now });
+    const newVersionFile = formatBackupFileName('daily', now);
+    expect(newVersionFile).not.toBe(oldVersionFile);
+    expect(res.written.map((w) => w.fileName)).toContain(newVersionFile);
+
+    const daily = (await manager.listAllBackups()).daily;
+    expect(daily.map((b) => b.fileName)).toEqual([newVersionFile, oldVersionFile]);
   });
 
   it('restores database state from a stored GFS backup', async () => {
@@ -189,20 +218,20 @@ describe('Recursive GFS Backups (M1)', () => {
 
     vi.stubGlobal('fetch', fetchMock);
 
+    const backupDate = new Date(2026, 11, 1);
     const res = await uploadAndPruneDriveBackups('tok-1', {
       dbBytes: new Uint8Array([1, 2, 3]),
-      now: new Date(2026, 11, 1),
+      now: backupDate,
     });
+    const expectedDaily = formatBackupFileName('daily', backupDate);
+    const expectedMonthly = formatBackupFileName('monthly', backupDate);
+    const expectedYearly = formatBackupFileName('yearly', backupDate);
 
-    expect(uploadedNames).toEqual([
-      'valora-2026-12-01.db',
-      'valora-2026-12.db',
-      'valora-2026.db',
-    ]);
+    expect(uploadedNames).toEqual([expectedDaily, expectedMonthly, expectedYearly]);
     expect(res.uploaded).toEqual([
-      'daily/valora-2026-12-01.db',
-      'monthly/valora-2026-12.db',
-      'yearly/valora-2026.db',
+      `daily/${expectedDaily}`,
+      `monthly/${expectedMonthly}`,
+      `yearly/${expectedYearly}`,
     ]);
     // 31 existing + 1 uploaded = 32 daily -> oldest 2 pruned!
     expect(res.pruned).toEqual([

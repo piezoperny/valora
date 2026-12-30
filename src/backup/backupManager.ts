@@ -1,6 +1,8 @@
 import type { ValoraDbClient } from '../db/dbClient';
+import { APP_VERSION, formatVersionTag } from '../utils/appVersion';
 import {
   BACKUP_TIERS,
+  compareBackupMetaDesc,
   createLocalBackupStore,
   type BackupMetadata,
   type BackupStoreTier,
@@ -40,8 +42,12 @@ export function getPeriodKey(tier: BackupTier, date: Date = new Date()): string 
   }
 }
 
-export function formatBackupFileName(tier: BackupTier, date: Date = new Date()): string {
-  return `valora-${getPeriodKey(tier, date)}.db`;
+export function formatBackupFileName(
+  tier: BackupTier,
+  date: Date = new Date(),
+  version: string = APP_VERSION,
+): string {
+  return `valora-${getPeriodKey(tier, date)}-${formatVersionTag(version)}.db`;
 }
 
 export interface BackupCycleResult {
@@ -150,9 +156,7 @@ export class BackupManager {
       const limit = getTierRetentionLimit(tier);
       if (!Number.isFinite(limit)) continue;
 
-      const list = [...existingByTier[tier]].sort((a, b) =>
-        b.periodKey.localeCompare(a.periodKey),
-      );
+      const list = [...existingByTier[tier]].sort(compareBackupMetaDesc);
       if (list.length > limit) {
         const expired = list.slice(limit);
         await Promise.all(
@@ -178,7 +182,7 @@ export class BackupManager {
     const iso = now.toISOString().replace(/[:.]/g, '-');
     const seq = String(++this.preSyncSeq).padStart(4, '0');
     const periodKey = `${iso}-${seq}`;
-    const fileName = `valora-presync-${periodKey}.db`;
+    const fileName = `valora-presync-${periodKey}-${formatVersionTag()}.db`;
 
     const existing = await this.store.listBackups('pre-sync');
     const meta: BackupMetadata<'pre-sync'> = {
@@ -193,8 +197,8 @@ export class BackupManager {
       bytes: dbBytes,
     });
 
-    const combined = [...existing.filter((item) => item.fileName !== fileName), meta].sort((a, b) =>
-      b.periodKey.localeCompare(a.periodKey),
+    const combined = [...existing.filter((item) => item.fileName !== fileName), meta].sort(
+      compareBackupMetaDesc,
     );
     if (combined.length > PRE_SYNC_RETENTION) {
       const expired = combined.slice(PRE_SYNC_RETENTION);

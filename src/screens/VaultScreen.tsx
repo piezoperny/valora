@@ -13,7 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { getDbClient } from '../db/dbClient';
-import type { BackupManager } from '../backup/backupManager';
+import { formatBackupFileName, type BackupManager } from '../backup/backupManager';
 import type { BackupMetadata, BackupTier } from '../backup/localBackupStore';
 import { exportTransactionsToCsv } from '../importers/csvExporter';
 import {
@@ -857,11 +857,12 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     try {
       const bytes = await getDbClient().exportDatabaseBytes();
       const copy = new Uint8Array(bytes);
+      const fileName = formatBackupFileName('daily');
       triggerDownload(
         new Blob([copy], { type: 'application/x-sqlite3' }),
-        'valora.db',
+        fileName,
       );
-      setIoMsg('Downloaded valora.db.');
+      setIoMsg(`Downloaded ${fileName}.`);
     } catch (err) {
       setIoError(
         err instanceof Error ? err.message : 'Failed to export valora.db.',

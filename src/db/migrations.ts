@@ -448,42 +448,49 @@ export function migrateV3ToV4(db: Database, schemaName = 'main'): boolean {
 }
 
 /**
- * Idempotently ensures all long-term composite performance indexes exist on an
- * existing Schema v4+ database without altering any synced table columns or
- * breaking backward-compatible Google Drive row merging.
+ * Legacy indexes that are strictly shadowed by UNIQUE/composite indexes or unused
+ * by repository SQL queries. Dropped idempotently on existing databases so space
+ * is reclaimed on the next VACUUM without affecting schema_version or Drive sync.
+ */
+export const REDUNDANT_LEGACY_INDEXES = [
+  'idx_tx_date',
+  'idx_tx_cat_date',
+  'idx_tx_primary_secondary_date',
+  'idx_tx_deleted_date_created',
+  'idx_tx_updated',
+  'idx_monthly_snap_ym',
+  'idx_acc_snap_ym',
+  'idx_acc_snap_acc_ym',
+  'idx_hold_snap_ym',
+  'idx_hold_snap_hold_ym',
+] as const;
+
+/**
+ * Idempotently ensures all actively used performance indexes exist on an
+ * existing Schema v4+ database and drops strictly redundant/unused legacy
+ * indexes without altering any synced table columns or breaking
+ * backward-compatible Google Drive row merging.
  */
 export function ensurePerformanceIndexes(db: Database, schemaName = 'main'): void {
   const s = schemaName.replace(/"/g, '""');
   const tables = getTableSet(db, schemaName);
 
-  const ddl: string[] = [];
+  const ddl: string[] = REDUNDANT_LEGACY_INDEXES.map(
+    (idx) => `DROP INDEX IF EXISTS "${s}"."${idx}";`,
+  );
+
   if (tables.has('transactions')) {
     ddl.push(
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_parent ON transactions(parent_tx_id) WHERE parent_tx_id IS NOT NULL;`,
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_refund ON transactions(refund_of_tx_id) WHERE refund_of_tx_id IS NOT NULL;`,
       `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_active_date_created ON transactions(date DESC, created_at_ms DESC) WHERE deleted_at_ms IS NULL;`,
-      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_deleted_date_created ON transactions(deleted_at_ms, date DESC, created_at_ms DESC);`,
       `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_cat_id ON transactions(category_id) WHERE category_id IS NOT NULL;`,
-      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_primary_secondary_date ON transactions(primary_category, secondary_category, date DESC) WHERE deleted_at_ms IS NULL;`,
       `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_type_date ON transactions(type, date DESC) WHERE deleted_at_ms IS NULL;`,
-      `CREATE INDEX IF NOT EXISTS "${s}".idx_tx_updated ON transactions(updated_at_ms);`,
-    );
-  }
-  if (tables.has('monthly_snapshots')) {
-    ddl.push(
-      `CREATE INDEX IF NOT EXISTS "${s}".idx_monthly_snap_ym ON monthly_snapshots(year_month) WHERE deleted_at_ms IS NULL;`,
-    );
-  }
-  if (tables.has('account_snapshots')) {
-    ddl.push(
-      `CREATE INDEX IF NOT EXISTS "${s}".idx_acc_snap_acc_ym ON account_snapshots(account_id, year_month) WHERE deleted_at_ms IS NULL;`,
-    );
-  }
-  if (tables.has('holding_snapshots')) {
-    ddl.push(
-      `CREATE INDEX IF NOT EXISTS "${s}".idx_hold_snap_hold_ym ON holding_snapshots(holding_id, year_month) WHERE deleted_at_ms IS NULL;`,
     );
   }
   if (tables.has('holding_trades')) {
     ddl.push(
+      `CREATE INDEX IF NOT EXISTS "${s}".idx_hold_trades_holding_date ON holding_trades(holding_id, date) WHERE deleted_at_ms IS NULL;`,
       `CREATE INDEX IF NOT EXISTS "${s}".idx_hold_trades_date_created ON holding_trades(date DESC, created_at_ms DESC) WHERE deleted_at_ms IS NULL;`,
     );
   }
