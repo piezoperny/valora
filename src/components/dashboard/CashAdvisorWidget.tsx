@@ -326,6 +326,40 @@ export const CashAdvisorWidget: React.FC<CashAdvisorWidgetProps> = ({
               />
             ) : null}
           </div>
+
+          <div
+            className="flex items-center justify-between gap-2 text-[11px] mt-1.5 tabular-nums text-ink-muted-light dark:text-ink-muted-dark"
+            data-testid="cash-advisor-bar-legend"
+          >
+            <span>
+              <span className="lowercase">Cash</span>{' '}
+              <span className="font-medium text-ink-light/80 dark:text-ink-dark/80">
+                {privacyMask ? (
+                  `${currency}••••`
+                ) : (
+                  <TabularAmount
+                    amount={advisor.availableCash}
+                    currency={currency}
+                    decimals={0}
+                  />
+                )}
+              </span>
+            </span>
+            <span>
+              <span className="lowercase">Target</span>{' '}
+              <span className="font-medium text-ink-light/80 dark:text-ink-dark/80">
+                {privacyMask ? (
+                  `${currency}••••`
+                ) : (
+                  <TabularAmount
+                    amount={advisor.totalCashTarget}
+                    currency={currency}
+                    decimals={0}
+                  />
+                )}
+              </span>
+            </span>
+          </div>
         </div>
       ) : (
         <div className="mb-3 rounded-2xl bg-surface-muted-light/70 dark:bg-surface-muted-dark/70 px-3 py-2.5 text-xs text-ink-muted-light dark:text-ink-muted-dark flex items-center justify-between gap-2">

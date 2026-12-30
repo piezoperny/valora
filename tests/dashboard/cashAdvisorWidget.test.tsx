@@ -36,6 +36,9 @@ describe('CashAdvisorWidget', () => {
       '€10,500',
     );
     expect(card.textContent).toContain('Emergency fund');
+    const barLegend = screen.getByTestId('cash-advisor-bar-legend');
+    expect(barLegend.textContent).toContain('Cash €21,800');
+    expect(barLegend.textContent).toContain('Target €11,127');
     expect(card.textContent).toContain('Avg expense');
     expect(card.textContent).toContain('(12M)');
   });
@@ -119,8 +122,12 @@ describe('CashAdvisorWidget', () => {
     );
 
     const card = screen.getByTestId('widget-cash-advisor');
+    const barLegend = screen.getByTestId('cash-advisor-bar-legend');
     expect(card.textContent).toContain('€••••');
     expect(card.textContent).toContain('•• mo / 9 mo');
+    expect(barLegend.textContent).toContain('Cash €••••');
+    expect(barLegend.textContent).toContain('Target €••••');
     expect(card.textContent).not.toContain('€10,500');
+    expect(card.textContent).not.toContain('€21,800');
   });
 });
