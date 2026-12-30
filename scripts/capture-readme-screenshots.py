@@ -123,6 +123,30 @@ def main() -> None:
                 )
                 page = context.new_page()
 
+                # 0. First-time setup screenshots (fresh, empty local valora.db)
+                page.goto(BASE_URL, wait_until="networkidle")
+                page.wait_for_selector('[data-testid="home-screen"]', timeout=20000)
+                page.wait_for_timeout(500)
+                save_optimized_webp(page, "setup-fresh-dashboard.webp")
+
+                page.click('[data-testid="nav-vault"]')
+                page.wait_for_selector('[data-testid="vault-screen"]', timeout=15000)
+                page.wait_for_timeout(400)
+                manual_keys_btn = page.locator("button", has_text="Manual Keys").first
+                if manual_keys_btn.is_visible():
+                    manual_keys_btn.click()
+                    page.wait_for_timeout(300)
+                save_optimized_webp(page, "setup-gdrive-manual-keys.webp")
+
+                data_tab_fresh = page.locator("button", has_text="Data & Health").first
+                data_tab_fresh.click()
+                page.wait_for_timeout(500)
+                dropzone = page.locator('[data-testid="db-dropzone"]').first
+                if dropzone.count() > 0:
+                    dropzone.scroll_into_view_if_needed()
+                    page.wait_for_timeout(300)
+                save_optimized_webp(page, "setup-vault-data-health.webp")
+
                 # 1. Seed DB with realistic demo dataset
                 seed_browser_via_vault_import(page, demo_db)
 
@@ -136,11 +160,25 @@ def main() -> None:
                     page.wait_for_timeout(500)
                 save_optimized_webp(page, "dashboard-desktop.webp")
 
-                # 3. Transactions Ledger (Desktop)
+                # 3. Transactions Ledger (Desktop) + CSV Import modal
                 page.click('[data-testid="nav-ledger"]')
                 page.wait_for_selector('[data-testid="ledger-screen"]', timeout=15000)
                 page.wait_for_timeout(600)
                 save_optimized_webp(page, "transactions-ledger.webp")
+
+                csv_btn = page.locator('[data-testid="ledger-import-csv-btn"]').first
+                if csv_btn.is_visible():
+                    csv_btn.click()
+                    page.wait_for_timeout(500)
+                    save_optimized_webp(page, "setup-csv-import.webp")
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(300)
+
+                # 3b. Snapshots Matrix (Desktop)
+                page.click('[data-testid="nav-snapshots"]')
+                page.wait_for_selector('[data-testid="snapshots-screen"]', timeout=15000)
+                page.wait_for_timeout(600)
+                save_optimized_webp(page, "setup-snapshots-matrix.webp")
 
                 # 4. Portfolio View (Desktop)
                 page.click('[data-testid="nav-portfolio"]')
