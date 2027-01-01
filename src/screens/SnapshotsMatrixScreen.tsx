@@ -177,7 +177,17 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
   }, [monthlySnapshots, currentYear]);
 
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
-  const [matrixView, setMatrixView] = useState<MatrixViewMode>('CURRENT_1M');
+  const [matrixView, setMatrixView] = useState<MatrixViewMode>(() => {
+    const hasCurrentMonth =
+      accountSnapshots.some((s) => s.deleted_at_ms === null && s.year_month === currentYm) ||
+      Boolean(holdingSnapshots?.some((s) => s.deleted_at_ms === null && s.year_month === currentYm)) ||
+      monthlySnapshots.some((s) => s.deleted_at_ms === null && s.year_month === currentYm);
+    const hasAnyPrior =
+      accountSnapshots.some((s) => s.deleted_at_ms === null && s.year_month < currentYm) ||
+      Boolean(holdingSnapshots?.some((s) => s.deleted_at_ms === null && s.year_month < currentYm)) ||
+      monthlySnapshots.some((s) => s.deleted_at_ms === null && s.year_month < currentYm);
+    return !hasCurrentMonth && hasAnyPrior ? 'ROLLING_6M' : 'CURRENT_1M';
+  });
   const handleYearChange = (yr: number) => {
     setSelectedYear(yr);
     setMatrixView(yr === currentYear ? 'CURRENT_1M' : 'FULL_YEAR');
@@ -1271,18 +1281,20 @@ export const SnapshotsMatrixScreen: React.FC<SnapshotsMatrixScreenProps> = ({
         </div>
       </div>
 
-      <MonthlyCheckInBanner
-        accounts={accounts}
-        holdings={holdings}
-        accountSnapshots={accountSnapshots}
-        holdingSnapshots={resolvedHoldingSnapshots}
-        holdingTrades={holdingTrades}
-        targetYearMonth={currentYm}
-        onStartCheckIn={(ym) => {
-          setMobileMonth(ym);
-          setDesktopCheckInOpen(true);
-        }}
-      />
+      <div className="hidden lg:block">
+        <MonthlyCheckInBanner
+          accounts={accounts}
+          holdings={holdings}
+          accountSnapshots={accountSnapshots}
+          holdingSnapshots={resolvedHoldingSnapshots}
+          holdingTrades={holdingTrades}
+          targetYearMonth={currentYm}
+          onStartCheckIn={(ym) => {
+            setMobileMonth(ym);
+            setDesktopCheckInOpen(true);
+          }}
+        />
+      </div>
 
       {saveError && (
         <div

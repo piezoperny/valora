@@ -62,6 +62,7 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 | **Phase 7** | Vault Overhaul, Sync Clarity & Data Health | `DONE` | Tabbed Vault IA, clearer Sync status & conflict UX, Data-Health & Cleanup tools | Split `VaultScreen.tsx` into `< 450`-line tab modules + `src/domain/dataHealth.ts` |
 | **Phase 8** | Interactive Cross-App Drill-Downs | `DONE` | 1-click drill-down from Insights (Pivot, Recap, Sankey, Trends) to filtered Ledger + Back pill | `App.tsx` filter handoff, `LedgerScreen.tsx`, `InsightsScreen.tsx` |
 | **Phase 9** | Cross-App Craft, Privacy Audit & Ergonomics | `DONE` | Focus traps & stacked-`Escape` fix, privacy leak sweep, unified scrubbing, shortcuts & skeletons | `BottomSheetOrModal.tsx`, `App.tsx`, `PortfolioScreen.tsx`, `SnapshotsMatrixScreen.tsx` |
+| **Phase 10** | Visual Polish, Chart Craft & Mobile Ergonomics | `DONE` | Sticky Quick-Add footer, Ledger badge & mobile row fixes, unified chart colors & gridlines, dark-mode button harmony, PWA font cache | `QuickAddTransactionModal.tsx`, `LedgerScreen.tsx`, `CashflowBarChart.tsx`, `CategoryDonutChart.tsx`, `VaultScreen.tsx` |
 
 *(Ongoing whenever touched: modularize remaining monoliths into focused `< 500`-line sub-modules.)*
 
@@ -265,6 +266,37 @@ To prevent scope creep and keep Valora focused, **do not add or re-introduce**:
 
 ---
 
+### Phase 10 — Visual Polish, Chart Craft & Mobile Ergonomics
+**Status:** `DONE`
+
+**Why:** A full-app visual inspection across Desktop & Mobile (Light & Dark modes) surfaced high-impact polish opportunities: clipped Quick-Add Save actions, stacked Ledger badge icons, colliding mobile chart labels, inconsistent category colors across Donut vs. Trends/Sankey, stark white dark-mode buttons in Vault/Pivot, and mobile layout redundancies.
+
+#### Tasks
+- [x] **Quick-Add & Modal Polish (`QuickAddTransactionModal.tsx`, `BottomSheetOrModal.tsx`, `GuidedCheckInModal.tsx`, `CustomizeDashboardDrawer.tsx`)**:
+  - Pin Quick-Add's Save / Save & another / Delete / Duplicate bar into `BottomSheetOrModal`'s sticky `footer` slot so primary actions are always visible without scrolling; replace noisy `"0.00 or 1.7+2"` placeholder with clean `"0.00"`.
+  - Focus dialog container (`panelRef`) on open instead of the `×` close button so dialogs without inputs don't show an unsolicited focus ring on `×`.
+  - Wrap `GuidedCheckInModal`'s live MoM delta in a calm `PillBadge` (`vs prev`); trim truncated widget descriptions in `CustomizeDashboardDrawer` (`types.ts`).
+- [x] **Ledger Badges & Mobile Row Ergonomics (`LedgerScreen.tsx`, `LedgerRowActions.tsx`)**:
+  - Pass Lucide icons via `PillBadge`'s `icon` prop so `excluded`, `refund`, `split`, and `split item` badges render cleanly on one line.
+  - Collapse mobile `Edit` and `Duplicate` into the `•••` overflow menu (tapping the row already opens Edit), add a subtle right-edge fade cue on the horizontally scrollable mobile type filter strip, and lift desktop table action icons to `opacity-35 group-hover:opacity-100`.
+- [x] **Chart Craft & Color Harmony (`CategoryDonutChart.tsx`, `CashflowBarChart.tsx`, `BalanceTrendWidget.tsx`, `PortfolioPerformanceChart.tsx`)**:
+  - Unify `CategoryDonutChart` onto the shared semantic category palette (`getCategoryColor`) used by Trends, Recap, and Sankey.
+  - Fix `CashflowBarChart` mobile X-axis label thinning (`slotW`-aware step) and render a visible dashed reference line + dot when `movingAvg12m` has a single point.
+  - Add subtle horizontal reference gridlines and muted min/max Y-axis ticks (respecting `privacyMask`) to `BalanceTrendWidget` and `PortfolioPerformanceChart`.
+- [x] **Vault, Pivot, Home, Snapshots & Mobile Chrome Polish (`VaultScreen.tsx`, `VaultPreferencesTab.tsx`, `InsightsScreen.tsx`, `SnapshotsMatrixScreen.tsx`, `HomeScreen.tsx`, `BalanceTrendWidget.tsx`, `LatestTransactionsWidget.tsx`, `AppSidebar.tsx`, `SegmentedControl.tsx`)**:
+  - Replace stark `dark:bg-ink-dark` pure-white buttons in Vault & Pivot with Botanical Pine tokens; preserve case on `CHF` currency chip.
+  - Fix mobile Pivot `From`/`To` date-range container overflow; add `whitespace-nowrap` to `SegmentedControl` tabs so multi-word tabs stay crisp on one line.
+  - Fix `AppSidebar` compact mobile sync pill centering; remove redundant mobile `+ add transaction` button on Ledger, soften mobile Home CTA, and hide redundant Check-In banner on mobile Snapshots.
+  - Fix empty Home `BalanceTrendWidget` duplicate `"Total Net Worth"` subtitle, clarify `LatestTransactionsWidget` fallback subtitle when the selected month is empty, and default `SnapshotsMatrixScreen` to `Rolling 6M` when the current month has 0 snapshots yet.
+- [x] **PWA & Offline Typography Alignment (`vite.config.ts`)**:
+  - Align `manifest.theme_color` / `background_color` to `#F7F6F2` and add Workbox `runtimeCaching` for Google Fonts so `Plus Jakarta Sans` stays crisp offline.
+
+#### Acceptance Criteria
+- Visual re-inspection across Desktop & Mobile (Light & Dark) confirms sticky Quick-Add Save CTA, single-line Ledger badges, zero colliding chart labels, unified Donut/Sankey/Trends category colors, and calm dark-mode Vault buttons.
+- `npm run typecheck`, `npm test`, and `npm run build` pass cleanly.
+
+---
+
 ## Icebox (Explicitly Parked — Do Not Build Unless Promoted)
 
 Ideas intentionally kept out of active phases to protect Valora's minimalism:
@@ -292,3 +324,4 @@ Ideas intentionally kept out of active phases to protect Valora's minimalism:
 - **10-Year Scale Performance, Bundle Modularization & Dark-Mode README Refresh** — Added idempotent composite SQLite indexes (`ensurePerformanceIndexes`), `PRAGMA optimize` + on-demand `VACUUM` & storage quota health (`VaultStorageHealthSection`), prepared-statement-cached `executeBatch`, O(M+N) CSV duplicate detection, SQL `count`/`getMonthlySummary` helpers, decoupled main-thread `@sqlite.org/sqlite-wasm` with Vite `manualChunks` + lazy `PortfolioScreen`/modals + hover/idle prefetching (`index.js` `1,007 kB -> 330 kB`), leading+trailing rAF chart scrubbing, `useDeferredValue` filtering, `React.memo` dashboard/chart wrappers, modular hooks/helpers extracted from `App.tsx`, `LedgerScreen.tsx`, `SnapshotsMatrixScreen.tsx`, and `InsightsScreen.tsx`, a 10-year 25k-row/120-snapshot stress benchmark (`tests/performance/tenYearStress.test.ts`), reusable dark-mode Playwright demo screenshot generator (`scripts/capture-readme-screenshots.py`), and a minimalist `README.md` refresh.
 - **v1.0.0 Release Polish & CI Quality Gate** — Hardened OPFS browser storage persistence (`src/utils/storagePersistence.ts` + `navigator.storage.persist()` during storage init + live persistence status & request button in `VaultStorageHealthSection.tsx`); added native PWA app shortcuts (`add transaction`, `transactions`, `analytics`) in `vite.config.ts` with mount URL parsing and `history.replaceState` cleanup (`src/utils/pwaShortcuts.ts`, `tests/utils/pwaShortcuts.test.ts`); compressed all 6 README screenshots to crisp WebP (`1.73 MB -> 669 KB`) and updated `capture-readme-screenshots.py`; enforced full CI quality gate (`npx tsc --noEmit`, full Vitest suite, production build) before GitHub Pages deploy; tagged and published `v1.0.0`.
 - **v1.1.0 SQLite Footprint Optimization & Versioned Backups** — Lowered SQLite `page_size` from `8192` to `4096` for fresh DBs and lossless in-place compaction on existing OPFS & IndexedDB DBs (`optimizeAndCompact` / `exportDatabaseBytes`), pruned 10 strictly redundant/unused indexes (`schema.sql.ts`, `ensurePerformanceIndexes`) cutting blank DB size by 60% (`400 KB -> 160 KB`) and 25k-row DB size by 41% (`7.14 MB -> 4.20 MB`); added single-source `APP_VERSION` (`src/utils/appVersion.ts`) and embedded `-v<version>` tags in local GFS, `pre-sync`, Drive GFS, and manual `.db` backup filenames while preserving legacy backup parsing/pruning.
+- **Phase 10 — Visual Polish, Chart Craft & Mobile Ergonomics** — Pinned Quick-Add Save actions into `BottomSheetOrModal`'s sticky footer with cleaner `0.00` placeholder and container-level initial modal focus; fixed stacked Ledger `PillBadge` icons and collapsed mobile row actions into a single calm `•••` menu with horizontal scroll fade; unified `CategoryDonutChart` onto the shared semantic `getCategoryColor` palette; fixed `CashflowBarChart` mobile X-axis label thinning and single-point `12M Avg` reference line; added subtle horizontal reference gridlines and privacy-safe min/max ticks to `BalanceTrendWidget` and `PortfolioPerformanceChart`; harmonized Vault & Pivot dark-mode buttons to Botanical Pine, preserved `CHF` casing, fixed mobile Pivot date-range overflow, centered mobile compact sync icon, removed redundant mobile Ledger/Snapshots CTAs, smart-defaulted `SnapshotsMatrixScreen` to `Rolling 6M` on empty current month, and aligned PWA manifest `#F7F6F2` colors + Workbox Google Fonts caching.

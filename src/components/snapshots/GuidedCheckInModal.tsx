@@ -255,7 +255,7 @@ export const GuidedCheckInModal: React.FC<GuidedCheckInModalProps> = ({
             <span className="text-xs font-medium text-ink-muted-light dark:text-ink-muted-dark">
               Live Net Worth preview
             </span>
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-center gap-2">
               <TabularAmount
                 amount={liveTotals.netWorth}
                 currency={currency}
@@ -263,14 +263,25 @@ export const GuidedCheckInModal: React.FC<GuidedCheckInModalProps> = ({
                 className="text-lg font-bold"
               />
               {liveTotals.momDelta !== null && (
-                <TabularAmount
-                  amount={liveTotals.momDelta}
-                  currency={currency}
-                  privacyMask={privacyMask}
-                  showSign
-                  colorize
-                  className="text-xs font-semibold"
-                />
+                <PillBadge
+                  size="sm"
+                  variant={
+                    liveTotals.momDelta > 0
+                      ? 'mint'
+                      : liveTotals.momDelta < 0
+                        ? 'coral'
+                        : 'neutral'
+                  }
+                >
+                  <TabularAmount
+                    amount={liveTotals.momDelta}
+                    currency={currency}
+                    privacyMask={privacyMask}
+                    showSign
+                    className="text-[11px] font-semibold"
+                  />{' '}
+                  vs prev
+                </PillBadge>
               )}
             </div>
           </div>

@@ -37,7 +37,7 @@ export const DEFAULT_DASHBOARD_LAYOUT: readonly DashboardWidgetConfig[] = [
   {
     id: 'cash_flow',
     label: 'Cash flow',
-    description: 'Income, expenses, savings rate & previous periods trend',
+    description: 'Income, expenses, savings rate & recent trend',
     visible: true,
     colSpan: 'half',
   },
@@ -72,7 +72,7 @@ export const DEFAULT_DASHBOARD_LAYOUT: readonly DashboardWidgetConfig[] = [
   {
     id: 'cash_advisor',
     label: 'Cash & invest advisor',
-    description: 'Liquid cash runway vs target emergency fund & investable surplus',
+    description: 'Emergency cash runway & investable surplus',
     visible: true,
     colSpan: 'half',
   },

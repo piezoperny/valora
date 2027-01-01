@@ -1453,20 +1453,20 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                     ]}
                   />
 
-                  <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]">
+                  <div className="inline-flex flex-wrap items-center gap-1.5 max-w-full rounded-2xl sm:rounded-full px-3 py-1.5 text-xs bg-surface-muted-light dark:bg-surface-muted-dark border border-black/[0.06] dark:border-white/[0.08]">
                     <span className="text-ink-muted-light dark:text-ink-muted-dark">From</span>
                     <input
                       type="month"
                       value={pivotFrom}
                       onChange={(e) => setPivotFrom(e.target.value)}
-                      className="bg-transparent text-xs tabular-nums focus:outline-none"
+                      className="bg-transparent text-xs tabular-nums focus:outline-none max-w-[130px]"
                     />
                     <span className="text-ink-muted-light dark:text-ink-muted-dark">To</span>
                     <input
                       type="month"
                       value={pivotTo}
                       onChange={(e) => setPivotTo(e.target.value)}
-                      className="bg-transparent text-xs tabular-nums focus:outline-none"
+                      className="bg-transparent text-xs tabular-nums focus:outline-none max-w-[130px]"
                     />
                   </div>
 
@@ -1493,7 +1493,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                       className={[
                         'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
                         pivotCats.length === 0
-                          ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                          ? 'bg-pine text-white'
                           : 'bg-surface-muted-light dark:bg-surface-muted-dark text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark',
                       ].join(' ')}
                     >

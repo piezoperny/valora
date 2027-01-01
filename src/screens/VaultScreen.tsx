@@ -1175,7 +1175,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     className={[
                       'rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer',
                       step1Tab === 'bundle'
-                        ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                        ? 'bg-pine text-white hover:bg-pine-deep'
                         : 'text-ink-muted-light dark:text-ink-muted-dark',
                     ].join(' ')}
                   >
@@ -1187,7 +1187,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     className={[
                       'rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer',
                       step1Tab === 'manual'
-                        ? 'bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark'
+                        ? 'bg-pine text-white hover:bg-pine-deep'
                         : 'text-ink-muted-light dark:text-ink-muted-dark',
                     ].join(' ')}
                   >
@@ -1290,7 +1290,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 type="button"
                 disabled={driveBusy}
                 onClick={handleConnectDrive}
-                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
                 <Cloud className="w-3.5 h-3.5" />
                 Sign in with Google
@@ -1412,7 +1412,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                   type="button"
                   disabled={driveBusy}
                   onClick={handleConnectDrive}
-                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
                   <Cloud className="w-3.5 h-3.5" />
                   Sign in with Google
@@ -1887,7 +1887,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     onClick={() =>
                       setPendingRestoreBackup({ tier: b.tier, fileName: b.fileName })
                     }
-                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-pine text-white hover:bg-pine-deep cursor-pointer"
                   >
                     Restore
                   </button>
@@ -2019,7 +2019,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             <button
               type="submit"
               disabled={ioBusy || !backupPassphrase}
-              className="rounded-full px-5 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark disabled:opacity-50 cursor-pointer"
+              className="rounded-full px-5 py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep disabled:opacity-50 cursor-pointer"
             >
               {backupModalMode === 'export' ? 'Encrypt & Download' : 'Decrypt & Restore'}
             </button>

@@ -150,7 +150,7 @@ export const VaultPreferencesTab: React.FC<VaultPreferencesTabProps> = ({
                   );
                 }}
                 className={[
-                  'px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer',
+                  'px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer preserve-case',
                   currencyInput === sym
                     ? 'bg-sage-mint text-white'
                     : 'bg-surface-muted-light dark:bg-surface-muted-dark',
@@ -199,7 +199,7 @@ export const VaultPreferencesTab: React.FC<VaultPreferencesTabProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="submit"
-              className="rounded-full px-4 py-2 text-xs font-semibold bg-ink-light text-surface-light dark:bg-ink-dark dark:text-canvas-dark cursor-pointer"
+              className="rounded-full px-4 py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep transition-colors cursor-pointer"
             >
               {pinConfigured ? 'Update PIN' : 'Enable PIN'}
             </button>

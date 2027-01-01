@@ -249,34 +249,73 @@ export const CashflowBarChart: React.FC<CashflowBarChartProps> = ({
                   fill="#E57373"
                   fillOpacity={hoveredIdx !== null && !isActive ? 0.55 : 0.9}
                 />
-                {(visible.length <= 12 || i % 2 === 0) && (
-                  <text
-                    x={b.centerX}
-                    y={height - 8}
-                    textAnchor="middle"
-                    fontSize={9.5}
-                    fill="currentColor"
-                    fillOpacity={isActive ? 0.9 : 0.45}
-                  >
-                    {b.point.yearMonth.slice(2)}
-                  </text>
-                )}
+                {(() => {
+                  const labelStep =
+                    slotW < 34 ? 3 : slotW < 48 || visible.length > 12 ? 2 : 1;
+                  const showLabel =
+                    labelStep === 1 ||
+                    i % labelStep === 0 ||
+                    (i === visible.length - 1 && (visible.length - 1) % labelStep >= labelStep - 1);
+                  if (!showLabel) return null;
+                  return (
+                    <text
+                      x={b.centerX}
+                      y={height - 8}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fill="currentColor"
+                      fillOpacity={isActive ? 0.9 : 0.45}
+                    >
+                      {b.point.yearMonth.slice(2)}
+                    </text>
+                  );
+                })()}
               </g>
             );
           })}
 
-          {/* 12M Moving Average Trendline */}
-          {trendPath ? (
-            <path
-              d={trendPath}
-              fill="none"
-              stroke="#6089A8"
-              strokeWidth={2.25}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="pointer-events-none"
-            />
-          ) : null}
+          {/* 12M Moving Average Trendline (or single-point reference line + dot) */}
+          {(() => {
+            const avgBars = bars.filter((b) => b.avgY !== null);
+            if (avgBars.length >= 2 && trendPath) {
+              return (
+                <path
+                  d={trendPath}
+                  fill="none"
+                  stroke="#6089A8"
+                  strokeWidth={2.25}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="pointer-events-none"
+                />
+              );
+            }
+            if (avgBars.length === 1) {
+              const only = avgBars[0];
+              const y = only.avgY as number;
+              return (
+                <g className="pointer-events-none">
+                  <line
+                    x1={PAD_X}
+                    y1={y}
+                    x2={chartWidth - PAD_X}
+                    y2={y}
+                    stroke="#6089A8"
+                    strokeOpacity={0.55}
+                    strokeWidth={1.5}
+                    strokeDasharray="4 4"
+                  />
+                  <circle
+                    cx={only.centerX}
+                    cy={y}
+                    r={3.5}
+                    fill="#6089A8"
+                  />
+                </g>
+              );
+            }
+            return null;
+          })()}
 
           {/* Max label */}
           <text

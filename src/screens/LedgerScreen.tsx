@@ -708,21 +708,18 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
     return (
       <span className="inline-flex items-center gap-1 flex-wrap">
         {isSplit && (
-          <PillBadge size="sm" variant="lavender">
-            <GitBranch className="w-2.5 h-2.5" />
-            <span>{tx.type === 'split_parent' ? 'Split' : 'Split item'}</span>
+          <PillBadge size="sm" variant="lavender" icon={<GitBranch className="w-2.5 h-2.5" />}>
+            {tx.type === 'split_parent' ? 'Split' : 'Split item'}
           </PillBadge>
         )}
         {isRefund && (
-          <PillBadge size="sm" variant="mint">
-            <Undo2 className="w-2.5 h-2.5" />
-            <span>Refund</span>
+          <PillBadge size="sm" variant="mint" icon={<Undo2 className="w-2.5 h-2.5" />}>
+            Refund
           </PillBadge>
         )}
         {isExcluded && (
-          <PillBadge size="sm" variant="amber">
-            <EyeOff className="w-2.5 h-2.5" />
-            <span>Excluded</span>
+          <PillBadge size="sm" variant="amber" icon={<EyeOff className="w-2.5 h-2.5" />}>
+            Excluded
           </PillBadge>
         )}
       </span>
@@ -852,15 +849,6 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             <Upload className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Import CSV</span>
           </button>
-
-          <button
-            type="button"
-            onClick={onAddTransaction}
-            className="lg:hidden inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 sm:py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep active:scale-[0.98] transition-all ease-snappy cursor-pointer shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add transaction</span>
-          </button>
         </div>
       </div>
 
@@ -977,7 +965,7 @@ export const LedgerScreen: React.FC<LedgerScreenProps> = ({
             </button>
           </div>
 
-          <div className="overflow-x-auto no-scrollbar">
+          <div className="overflow-x-auto no-scrollbar [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none]">
             <SegmentedControl<TypeBadgeFilter>
               size="sm"
               value={typeFilter}

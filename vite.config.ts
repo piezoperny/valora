@@ -33,8 +33,8 @@ export default defineConfig({
         short_name: 'Valora',
         description: 'Offline-first Personal Finance PWA with Google Drive SQLite sync',
         start_url: './',
-        theme_color: '#FAF8F5',
-        background_color: '#FAF8F5',
+        theme_color: '#F7F6F2',
+        background_color: '#F7F6F2',
         display: 'standalone',
         icons: [
           {
@@ -101,6 +101,33 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'valora-google-fonts-stylesheets',
+              expiration: {
+                maxEntries: 8,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'valora-google-fonts-webfonts',
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+              expiration: {
+                maxEntries: 16,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+            },
+          },
+        ],
       },
     }),
   ],

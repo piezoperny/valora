@@ -599,7 +599,7 @@ export const PortfolioScreen: React.FC<PortfolioScreenProps> = ({
                           </td>
 
                           <td className="py-3 px-4 text-right">
-                            <div className="inline-flex items-center gap-1 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity duration-150">
+                            <div className="inline-flex items-center gap-1 md:opacity-35 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity duration-150">
                               <button
                                 type="button"
                                 onClick={() => openNewTrade(pos.holding.id)}

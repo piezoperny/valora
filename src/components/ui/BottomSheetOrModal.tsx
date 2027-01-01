@@ -79,16 +79,13 @@ export const BottomSheetOrModal: React.FC<BottomSheetOrModalProps> = ({
     acquireBodyScrollLock();
 
     // Move initial focus inside dialog if nothing inside is already focused
+    // (focus the dialog container rather than the Close X button so dialogs
+    // without autoFocus inputs don't display an unsolicited focus ring on X).
     const focusTimer = window.requestAnimationFrame(() => {
       const panel = panelRef.current;
       if (!panel) return;
       if (!panel.contains(document.activeElement)) {
-        const focusables = getFocusableElements(panel);
-        if (focusables.length > 0) {
-          focusables[0].focus({ preventScroll: true });
-        } else {
-          panel.focus({ preventScroll: true });
-        }
+        panel.focus({ preventScroll: true });
       }
     });
 

@@ -102,78 +102,147 @@ const SidebarSyncPill: React.FC<{
   compact?: boolean;
   onClick?: () => void;
 }> = ({ state, dirtyCount = 0, lastSyncedAtMs = null, compact = false, onClick }) => {
+  const renderCompactIcon = (
+    icon: React.ReactNode,
+    toneClass: string,
+    label: string,
+    clickable = true,
+  ) =>
+    clickable ? (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${toneClass}`}
+        data-testid="sync-status-pill"
+        aria-label={label}
+        title={label}
+      >
+        {icon}
+      </button>
+    ) : (
+      <span
+        className={`w-8 h-8 rounded-full inline-flex items-center justify-center ${toneClass}`}
+        data-testid="sync-status-pill"
+        aria-label={label}
+        title={label}
+      >
+        {icon}
+      </span>
+    );
+
   if (state === 'offline') {
+    const label = 'Offline — changes are saved locally';
+    if (compact) {
+      return renderCompactIcon(
+        <WifiOff className="w-3.5 h-3.5" />,
+        'bg-amber-pastel/15 text-[#9E6816] dark:bg-amber-pastel/20 dark:text-[#F5C77E]',
+        label,
+      );
+    }
     return (
       <button
         type="button"
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
-        aria-label="Offline — changes are saved locally"
-        title="Offline — changes are saved locally"
+        aria-label={label}
+        title={label}
       >
         <PillBadge variant="amber" icon={<WifiOff className="w-3 h-3" />}>
-          {compact ? '' : `Offline${dirtyCount > 0 ? ' · unsaved' : ''}`}
+          {`Offline${dirtyCount > 0 ? ' · unsaved' : ''}`}
         </PillBadge>
       </button>
     );
   }
   if (state === 'syncing') {
+    const label = 'Syncing with Google Drive';
+    if (compact) {
+      return renderCompactIcon(
+        <RefreshCw className="w-3.5 h-3.5 animate-spin" />,
+        'bg-lavender/15 text-[#3D6582] dark:bg-lavender/20 dark:text-[#98BDD8]',
+        label,
+        false,
+      );
+    }
     return (
       <PillBadge
         variant="lavender"
         icon={<RefreshCw className="w-3 h-3 animate-spin" />}
         data-testid="sync-status-pill"
-        aria-label="Syncing with Google Drive"
+        aria-label={label}
       >
-        {compact ? '' : 'Syncing…'}
+        Syncing…
       </PillBadge>
     );
   }
   if (state === 'conflict') {
+    const label = 'Resolve sync conflicts';
+    if (compact) {
+      return renderCompactIcon(
+        <AlertTriangle className="w-3.5 h-3.5" />,
+        'bg-coral/14 text-[#B84545] dark:bg-coral/18 dark:text-[#F49A9A]',
+        label,
+      );
+    }
     return (
       <button
         type="button"
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
-        aria-label="Resolve sync conflicts"
-        title="Resolve sync conflicts"
+        aria-label={label}
+        title={label}
       >
         <PillBadge variant="coral" icon={<AlertTriangle className="w-3 h-3" />}>
-          {compact ? '' : 'Conflicts'}
+          Conflicts
         </PillBadge>
       </button>
     );
   }
   if (state === 'reconnect') {
+    const label = 'Click to reconnect Google Drive';
+    if (compact) {
+      return renderCompactIcon(
+        <CloudOff className="w-3.5 h-3.5" />,
+        'bg-coral/14 text-[#B84545] dark:bg-coral/18 dark:text-[#F49A9A]',
+        label,
+      );
+    }
     return (
       <button
         type="button"
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
-        aria-label="Click to reconnect Google Drive"
-        title="Click to reconnect Google Drive"
+        aria-label={label}
+        title={label}
       >
         <PillBadge variant="coral" icon={<CloudOff className="w-3 h-3" />}>
-          {compact ? '' : 'Reconnect'}
+          Reconnect
         </PillBadge>
       </button>
     );
   }
   if (state === 'unlinked') {
+    const label = 'Link Google Drive in Vault';
+    if (compact) {
+      return renderCompactIcon(
+        <Cloud className="w-3.5 h-3.5" />,
+        'bg-black/[0.05] text-ink-muted-light dark:bg-white/[0.08] dark:text-ink-muted-dark',
+        label,
+      );
+    }
     return (
       <button
         type="button"
         onClick={onClick}
         className="cursor-pointer"
         data-testid="sync-status-pill"
-        aria-label="Link Google Drive in Vault"
-        title="Link Google Drive in Vault"
+        aria-label={label}
+        title={label}
       >
         <PillBadge variant="neutral" icon={<Cloud className="w-3 h-3" />}>
-          {compact ? '' : 'Not linked'}
+          Not linked
         </PillBadge>
       </button>
     );
@@ -185,6 +254,19 @@ const SidebarSyncPill: React.FC<{
     dirtyCount > 0
       ? 'Pending changes (auto-syncs 30s after last edit) · Click to sync now'
       : `${lastSyncLabel} · Click to sync now`;
+  if (compact) {
+    return dirtyCount > 0
+      ? renderCompactIcon(
+          <CloudUpload className="w-3.5 h-3.5" />,
+          'bg-amber-pastel/15 text-[#9E6816] dark:bg-amber-pastel/20 dark:text-[#F5C77E]',
+          titleText,
+        )
+      : renderCompactIcon(
+          <CheckCircle2 className="w-3.5 h-3.5" />,
+          'bg-sage-mint/14 text-[#1E6144] dark:bg-sage-mint/18 dark:text-pine-text',
+          titleText,
+        );
+  }
   return (
     <button
       type="button"
@@ -196,11 +278,11 @@ const SidebarSyncPill: React.FC<{
     >
       {dirtyCount > 0 ? (
         <PillBadge variant="amber" icon={<CloudUpload className="w-3 h-3" />}>
-          {compact ? '' : 'Pending'}
+          Pending
         </PillBadge>
       ) : (
         <PillBadge variant="mint" icon={<CheckCircle2 className="w-3 h-3" />}>
-          {compact ? '' : 'Synced'}
+          Synced
         </PillBadge>
       )}
     </button>

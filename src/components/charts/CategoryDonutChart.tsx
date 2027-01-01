@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import type { PrimaryCategoryBreakdown } from '../../domain/analytics';
+import { getCategoryColor } from '../ui/CategoryIcon';
 import { formatCategoryLabel } from '../ui/categoryLabel';
 import { TabularAmount } from '../ui/TabularAmount';
 
@@ -16,21 +17,6 @@ export interface CategoryDonutChartProps {
   maxLegendItems?: number;
   className?: string;
 }
-
-const PASTEL_PALETTE = [
-  '#34B37E', // emerald pine
-  '#6089A8', // slate-blue
-  '#E57373', // coral
-  '#E6A23C', // warm amber
-  '#7CC6FE', // sky pastel
-  '#B39DDB', // soft violet
-  '#F48FB1', // rose pastel
-  '#80CBC4', // teal mint
-  '#FFAB91', // peach
-  '#A5D6A7', // light sage
-  '#90CAF9', // periwinkle
-  '#CE93D8', // orchid
-];
 
 export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
   categories,
@@ -61,7 +47,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
     const gapPx = categories.length <= 1 ? 0 : 2.5;
     let cumulativeFraction = 0;
 
-    return categories.map((cat, idx) => {
+    return categories.map((cat) => {
       const fraction = Math.max(0, cat.amount / totalExpenses);
       const rawLen = fraction * circumference;
       const dashLength =
@@ -75,7 +61,7 @@ export const CategoryDonutChart: React.FC<CategoryDonutChartProps> = ({
 
       return {
         cat,
-        color: PASTEL_PALETTE[idx % PASTEL_PALETTE.length],
+        color: getCategoryColor(cat.primaryCategory),
         radius,
         circumference,
         dashArray: `${dashLength.toFixed(2)} ${circumference.toFixed(2)}`,

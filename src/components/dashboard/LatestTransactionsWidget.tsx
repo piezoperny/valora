@@ -80,7 +80,9 @@ export const LatestTransactionsWidget: React.FC<LatestTransactionsWidgetProps> =
           </h3>
           <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark lowercase">
             {period.mode === 'month'
-              ? period.yearMonth
+              ? recent.length > 0 && !recent[0].date.startsWith(period.yearMonth)
+                ? `${period.yearMonth} · showing latest`
+                : period.yearMonth
               : period.mode === 'year'
                 ? period.year
                 : 'All time'}

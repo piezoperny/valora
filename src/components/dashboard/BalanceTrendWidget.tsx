@@ -198,7 +198,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
     [series],
   );
 
-  const { linePath, areaPath, projPath, coords, minIdx, maxIdx } = useMemo(() => {
+  const { linePath, areaPath, projPath, coords, minIdx, maxIdx, gridLines } = useMemo(() => {
     if (series.length === 0) {
       return {
         linePath: '',
@@ -207,6 +207,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
         coords: [],
         minIdx: -1,
         maxIdx: -1,
+        gridLines: [] as Array<{ y: number; value: number }>,
       };
     }
 
@@ -258,6 +259,12 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       .map((m, idx) => `${idx === 0 ? 'M' : 'L'} ${m.x.toFixed(1)} ${m.y.toFixed(1)}`)
       .join(' ');
 
+    const gridLines = [
+      { y: PAD_TOP, value: hi },
+      { y: PAD_TOP + innerH / 2, value: (hi + lo) / 2 },
+      { y: PAD_TOP + innerH, value: lo },
+    ];
+
     return {
       linePath: histPath,
       areaPath: area,
@@ -265,6 +272,7 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
       coords: mapped,
       minIdx: minI,
       maxIdx: maxI,
+      gridLines,
     };
   }, [series, chartWidth, effectiveHeight, padX]);
 
@@ -351,17 +359,17 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
                 </option>
               ))}
             </select>
-            <span className="hidden sm:inline text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-              {activePoint
-                ? `${activePoint.yearMonth}${activePoint.isProjection ? ' · Projected' : ''}`
-                : filterLabel}
-            </span>
+            {activePoint ? (
+              <span className="hidden sm:inline text-xs text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+                {`${activePoint.yearMonth}${activePoint.isProjection ? ' · Projected' : ''}`}
+              </span>
+            ) : null}
           </div>
-          <span className="block sm:hidden mt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
-            {activePoint
-              ? `${activePoint.yearMonth}${activePoint.isProjection ? ' · Projected' : ''}`
-              : filterLabel}
-          </span>
+          {activePoint ? (
+            <span className="block sm:hidden mt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark tabular-nums">
+              {`${activePoint.yearMonth}${activePoint.isProjection ? ' · Projected' : ''}`}
+            </span>
+          ) : null}
 
           <div className="mt-2 flex flex-wrap items-baseline gap-2.5">
             {onOpenBreakdown ? (
@@ -523,6 +531,44 @@ export const BalanceTrendWidget: React.FC<BalanceTrendWidgetProps> = ({
               />
             </linearGradient>
           </defs>
+
+          {gridLines.map((gl, idx) => {
+            const abs = Math.abs(gl.value);
+            const sign = gl.value < 0 ? '-' : '';
+            const compact =
+              abs >= 1_000_000
+                ? `${sign}${currency}${(abs / 1_000_000).toFixed(1)}M`
+                : abs >= 1_000
+                  ? `${sign}${currency}${(abs / 1_000).toFixed(abs >= 100_000 ? 0 : 1)}k`
+                  : `${sign}${currency}${Math.round(abs)}`;
+            const isEdge = idx === 0 || idx === gridLines.length - 1;
+            return (
+              <g key={`bt-grid-${idx}`} className="pointer-events-none">
+                <line
+                  x1={padX}
+                  y1={gl.y}
+                  x2={chartWidth - padX}
+                  y2={gl.y}
+                  stroke="currentColor"
+                  strokeWidth={1}
+                  className="text-black/[0.045] dark:text-white/[0.055]"
+                />
+                {isEdge && (
+                  <text
+                    x={chartWidth - padX}
+                    y={gl.y - 4}
+                    textAnchor="end"
+                    fontSize={9.5}
+                    fill="currentColor"
+                    fillOpacity={0.38}
+                    className="tabular-nums"
+                  >
+                    {privacyMask ? `${currency}••••` : compact}
+                  </text>
+                )}
+              </g>
+            );
+          })}
 
           {areaPath ? <path d={areaPath} fill={`url(#${gradId})`} /> : null}
 

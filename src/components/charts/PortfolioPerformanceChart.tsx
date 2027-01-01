@@ -210,6 +210,7 @@ export const PortfolioPerformanceChart: React.FC<
       const pad = (maxVal - minVal) * 0.08;
       minVal -= pad;
       maxVal += pad;
+      rawTicks = [minVal, (minVal + maxVal) / 2, maxVal];
     } else {
       const rawValues = series.map((p) =>
         Number.isFinite(p.twrPct) ? p.twrPct : 0,
@@ -583,6 +584,45 @@ export const PortfolioPerformanceChart: React.FC<
                     />
                   </clipPath>
                 </defs>
+
+                {mode === 'value' &&
+                  chartGeometry.yTicks.map((t, idx) => {
+                    const abs = Math.abs(t.value);
+                    const sign = t.value < 0 ? '-' : '';
+                    const compact =
+                      abs >= 1_000_000
+                        ? `${sign}${currency}${(abs / 1_000_000).toFixed(1)}M`
+                        : abs >= 1_000
+                          ? `${sign}${currency}${(abs / 1_000).toFixed(abs >= 100_000 ? 0 : 1)}k`
+                          : `${sign}${currency}${Math.round(abs)}`;
+                    const isEdge = idx === 0 || idx === chartGeometry.yTicks.length - 1;
+                    return (
+                      <g key={`val-grid-${idx}`} className="pointer-events-none">
+                        <line
+                          x1={chartGeometry.padLeft}
+                          y1={t.y}
+                          x2={chartWidth - chartGeometry.padRight}
+                          y2={t.y}
+                          stroke="currentColor"
+                          strokeWidth={1}
+                          className="text-black/[0.045] dark:text-white/[0.055]"
+                        />
+                        {isEdge && (
+                          <text
+                            x={chartWidth - chartGeometry.padRight}
+                            y={t.y - 4}
+                            textAnchor="end"
+                            fontSize={9.5}
+                            fill="currentColor"
+                            fillOpacity={0.38}
+                            className="tabular-nums"
+                          >
+                            {privacyMask ? `${currency}••••` : compact}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
 
                 {mode === 'return' &&
                   chartGeometry.yTicks.map((t) => (

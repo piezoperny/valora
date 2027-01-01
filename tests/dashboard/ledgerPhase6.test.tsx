@@ -236,16 +236,18 @@ describe('Phase 6 — ToastHost, QuickAdd Save & Another, and Ledger Ergonomics'
       />,
     );
 
-    fireEvent.click(screen.getByTestId('ledger-row-duplicate-mobile-tx-1'));
-    expect(onDuplicate).toHaveBeenCalledWith(TRANSACTIONS[0]);
-
-    fireEvent.click(screen.getByTestId('ledger-row-edit-mobile-tx-1'));
-    expect(onEdit).toHaveBeenCalledWith(TRANSACTIONS[0]);
-
     fireEvent.click(screen.getByTestId('ledger-row-more-tx-1'));
     const menu = screen.getByTestId('ledger-row-menu-tx-1');
     expect(menu).toBeTruthy();
 
+    fireEvent.click(screen.getByTestId('ledger-row-duplicate-mobile-tx-1'));
+    expect(onDuplicate).toHaveBeenCalledWith(TRANSACTIONS[0]);
+
+    fireEvent.click(screen.getByTestId('ledger-row-more-tx-1'));
+    fireEvent.click(screen.getByTestId('ledger-row-edit-mobile-tx-1'));
+    expect(onEdit).toHaveBeenCalledWith(TRANSACTIONS[0]);
+
+    fireEvent.click(screen.getByTestId('ledger-row-more-tx-1'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin as template' }));
     expect(onSaveSetting).toHaveBeenCalledTimes(1);
     expect(onNotify).toHaveBeenCalledWith('Pinned as template');

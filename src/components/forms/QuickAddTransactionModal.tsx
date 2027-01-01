@@ -784,6 +784,83 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
     }
   };
 
+  const modalFooter = (
+    <div className="space-y-2">
+      {errorMsg && (
+        <p className="text-xs text-coral font-medium">{errorMsg}</p>
+      )}
+      {savedAnotherCount > 0 && !isEditing && (
+        <p
+          data-testid="tx-saved-another-status"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-sage-mint"
+        >
+          <Check className="w-3.5 h-3.5" />
+          <span>
+            {savedAnotherCount === 1
+              ? 'Saved · ready for next'
+              : `Saved ${savedAnotherCount} · ready for next`}
+          </span>
+        </p>
+      )}
+      <div className="flex items-center gap-2">
+        {isEditing && onDelete && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleDelete}
+            aria-label="Delete transaction"
+            className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-3 text-sm font-medium text-coral bg-coral/10 hover:bg-coral/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>Delete</span>
+          </button>
+        )}
+        {isEditing && onDuplicate && initialTransaction && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => onDuplicate(initialTransaction)}
+            aria-label="Duplicate transaction"
+            data-testid="tx-duplicate-btn"
+            className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-3 text-sm font-medium text-ink-light dark:text-ink-dark bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+          >
+            <Copy className="w-4 h-4" />
+            <span>Duplicate</span>
+          </button>
+        )}
+        {!isEditing && (
+          <button
+            type="button"
+            disabled={submitting}
+            data-testid="tx-save-another-btn"
+            onClick={() => void submitForm(true)}
+            className="inline-flex items-center justify-center rounded-full px-4 py-3 text-sm font-medium text-ink-light dark:text-ink-dark bg-surface-light dark:bg-surface-dark border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            Save &amp; another
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={submitting}
+          data-testid="tx-submit-btn"
+          onClick={() => void submitForm(false)}
+          className={[
+            'flex-1 rounded-full px-5 py-3 text-sm font-semibold text-white shadow-sm hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50',
+            txType === 'withdrawal' ? 'bg-coral' : 'bg-sage-mint',
+          ].join(' ')}
+        >
+          {submitting
+            ? 'Saving…'
+            : isEditing
+              ? 'Update Transaction'
+              : txType === 'withdrawal'
+                ? 'Save Expense'
+                : 'Save Income'}
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <BottomSheetOrModal
       open={open}
@@ -800,9 +877,11 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           ? 'Log an expense or purchase'
           : 'Log salary, refund, or income'
       }
+      footer={modalFooter}
       maxWidthClass="sm:max-w-md"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
         <SegmentedControl<'withdrawal' | 'deposit'>
           fullWidth
           ariaLabel="Transaction type"
@@ -918,7 +997,7 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
               type="text"
               inputMode="text"
               autoFocus
-              placeholder="0.00 or 1.7+2"
+              placeholder="0.00"
               value={amountStr}
               onChange={(e) => {
                 const v = e.target.value;
@@ -1185,80 +1264,6 @@ export const QuickAddTransactionModal: React.FC<QuickAddTransactionModalProps> =
           </div>
         )}
 
-        {errorMsg && (
-          <p className="text-xs text-coral font-medium">{errorMsg}</p>
-        )}
-
-        {savedAnotherCount > 0 && !isEditing && (
-          <p
-            data-testid="tx-saved-another-status"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-sage-mint"
-          >
-            <Check className="w-3.5 h-3.5" />
-            <span>
-              {savedAnotherCount === 1
-                ? 'Saved · ready for next'
-                : `Saved ${savedAnotherCount} · ready for next`}
-            </span>
-          </p>
-        )}
-
-        {/* Oversized Pill Actions */}
-        <div className="flex items-center gap-2 pt-1">
-          {isEditing && onDelete && (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={handleDelete}
-              aria-label="Delete transaction"
-              className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-3 text-sm font-medium text-coral bg-coral/10 hover:bg-coral/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Delete</span>
-            </button>
-          )}
-          {isEditing && onDuplicate && initialTransaction && (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => onDuplicate(initialTransaction)}
-              aria-label="Duplicate transaction"
-              data-testid="tx-duplicate-btn"
-              className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-3 text-sm font-medium text-ink-light dark:text-ink-dark bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <Copy className="w-4 h-4" />
-              <span>Duplicate</span>
-            </button>
-          )}
-          {!isEditing && (
-            <button
-              type="button"
-              disabled={submitting}
-              data-testid="tx-save-another-btn"
-              onClick={() => void submitForm(true)}
-              className="inline-flex items-center justify-center rounded-full px-4 py-3.5 text-sm font-medium text-ink-light dark:text-ink-dark bg-surface-muted-light dark:bg-surface-muted-dark hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              Save &amp; another
-            </button>
-          )}
-          <button
-            type="submit"
-            disabled={submitting}
-            data-testid="tx-submit-btn"
-            className={[
-              'flex-1 rounded-full px-5 py-3.5 text-sm font-semibold text-white shadow-sm hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50',
-              txType === 'withdrawal' ? 'bg-coral' : 'bg-sage-mint',
-            ].join(' ')}
-          >
-            {submitting
-              ? 'Saving…'
-              : isEditing
-                ? 'Update Transaction'
-                : txType === 'withdrawal'
-                  ? 'Save Expense'
-                  : 'Save Income'}
-          </button>
-        </div>
       </form>
     </BottomSheetOrModal>
   );

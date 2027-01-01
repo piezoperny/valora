@@ -393,7 +393,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="button"
               onClick={onAddTransaction}
               data-testid="home-add-tx-btn"
-              className="lg:hidden inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-pine text-white hover:bg-pine-deep active:scale-[0.98] transition-all ease-snappy cursor-pointer shadow-xs"
+              className="lg:hidden inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold bg-sage-mint/14 text-pine-text hover:bg-sage-mint/22 active:scale-[0.98] transition-all ease-snappy cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add transaction</span>

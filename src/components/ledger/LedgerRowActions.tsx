@@ -68,7 +68,7 @@ export const LedgerRowActions: React.FC<LedgerRowActionsProps> = ({
           'hidden sm:inline-flex items-center gap-0.5 transition-opacity duration-150',
           isJustPinned
             ? 'opacity-100'
-            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+            : 'opacity-35 group-hover:opacity-100 group-focus-within:opacity-100',
         ].join(' ')}
       >
         {onPinAsTemplate && tx.type !== 'split_parent' && (
@@ -136,38 +136,8 @@ export const LedgerRowActions: React.FC<LedgerRowActionsProps> = ({
         </button>
       </div>
 
-      {/* Mobile inline frequent actions (Duplicate & Edit) + overflow menu for Pin & Delete */}
-      <div className="relative inline-flex items-center gap-0.5 sm:hidden" ref={menuRef}>
-        {onDuplicateTransaction && (
-          <button
-            type="button"
-            data-testid={`ledger-row-duplicate-mobile-${tx.id}`}
-            title="Duplicate"
-            aria-label={`Duplicate transaction ${label}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onDuplicateTransaction(tx);
-            }}
-            className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-sage-mint hover:bg-sage-mint/10 transition-colors cursor-pointer"
-          >
-            <Copy className="w-3.5 h-3.5" />
-          </button>
-        )}
-        {onEditTransaction && (
-          <button
-            type="button"
-            data-testid={`ledger-row-edit-mobile-${tx.id}`}
-            title="Edit"
-            aria-label={`Edit transaction ${label}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onEditTransaction(tx);
-            }}
-            className="p-1.5 rounded-full text-ink-muted-light dark:text-ink-muted-dark hover:text-ink-light dark:hover:text-ink-dark hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
-        )}
+      {/* Mobile calm overflow menu (row tap already edits; menu holds Edit, Duplicate, Pin, Delete) */}
+      <div className="relative inline-flex items-center sm:hidden" ref={menuRef}>
         <button
           type="button"
           data-testid={`ledger-row-more-${tx.id}`}
@@ -190,6 +160,36 @@ export const LedgerRowActions: React.FC<LedgerRowActionsProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="absolute right-0 top-full mt-1 w-44 rounded-2xl bg-surface-light dark:bg-surface-muted-dark border border-black/[0.08] dark:border-white/[0.1] shadow-xl p-1.5 z-30 space-y-0.5 text-xs"
           >
+            {onEditTransaction && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid={`ledger-row-edit-mobile-${tx.id}`}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onEditTransaction(tx);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-white/[0.08] cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5 text-ink-muted-light dark:text-ink-muted-dark" />
+                <span>Edit</span>
+              </button>
+            )}
+            {onDuplicateTransaction && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid={`ledger-row-duplicate-mobile-${tx.id}`}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onDuplicateTransaction(tx);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-ink-light dark:text-ink-dark hover:bg-surface-muted-light dark:hover:bg-white/[0.08] cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-sage-mint" />
+                <span>Duplicate</span>
+              </button>
+            )}
             {onPinAsTemplate && tx.type !== 'split_parent' && (
               <button
                 type="button"
@@ -208,9 +208,7 @@ export const LedgerRowActions: React.FC<LedgerRowActionsProps> = ({
                 <span>{isJustPinned ? 'Pinned' : 'Pin as template'}</span>
               </button>
             )}
-            {onPinAsTemplate && tx.type !== 'split_parent' && (
-              <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
-            )}
+            <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
             <button
               type="button"
               role="menuitem"
